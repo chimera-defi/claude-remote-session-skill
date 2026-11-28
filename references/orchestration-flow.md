@@ -63,6 +63,11 @@ A worker has no other context, so the brief carries it. Four parts:
 3. **Tools and sources.** Which files, commands and sources to use.
 4. **Boundaries.** What not to touch, as concrete anti-patterns ("open the PR from `origin/main`, do not merge").
 
+Every brief that creates files also says: **one worktree per task, removed when the work merges**
+(`crss reap NAME` for a spawned session; for a hand-made one, `git worktree remove` after the PR
+merges, keeping the branch), and the worker lists what it created in its report. Stale copies make
+later agents read the wrong tree and burn quota.
+
 Also restate any rule the brief depends on; a worker will not infer it. Shapes for each case:
 [kickoff-templates](../handoff/references/kickoff-templates.md).
 
