@@ -106,16 +106,16 @@ exists (escalation channel, guardrails). Shapes:
   numbered options with a recommendation. Otherwise name the host's channel from `$CRSS_HOME/local.md`,
   since `crss send` can't reach it. A question sitting in a pane raises no notification; builders send
   the exact blocked command or decision to the launcher and print a final `BLOCKED:` line.
-- **Waking a launcher `crss send` can't reach.** A post to a stored channel can sit unread until the
-  launcher polls it. If ListAgents shows the launcher (a Claude session on the same machine, such as a
-  Desktop one), post the report to the host's channel as the record, then SendMessage the launcher a
-  one-line pointer to it. A delivered send does not mean it was read, so the record stays the source.
-  Scripts and timers have no SendMessage tool: they use the host's channel or `crss send` to a crss
-  session.
   `crss spawn` records its caller, so a child finds its launcher with `crss ls NAME --json | jq -r '.[0].by'`.
   That prints a NAME you can `crss send` to when the caller is a live crss session; otherwise it is a
   conversation title (a Desktop session, or one cleared or reaped since) or a systemd unit.
   `CRSS_BY=name crss spawn ...` overrides what is recorded.
+- **Nudging a launcher `crss send` can't reach.** A post to a stored channel can sit unread until the
+  launcher polls it. If ListAgents shows the launcher (a Claude session on the same machine, such as a
+  Desktop one), post the report to the host's channel as the record, then SendMessage the launcher a
+  one-line pointer to it. A delivered send does not mean it was read, and a launcher in another
+  permission mode may hold it for its user's approval, so the record stays the source. Scripts and
+  timers have no SendMessage tool: they use the host's channel or `crss send` to a crss session.
 - **Concrete anti-patterns:** "don't branch from local `main`", "no deploys without explicit human
   approval in this session". Specific mistakes beat "be careful".
 - **Builders:** record the model that ran.

@@ -6,7 +6,7 @@ Read `$CRSS_HOME/local.md` first if it exists.
 Slots: `{goal}` the outcome in one sentence; `{why}` one clause of real motivation;
 `{finish_line}` the checkable state that means done; `{escalation_channel}` a concrete command, such
 as `crss send <launcher> --file F` (a launcher that is not a crss session is not reachable that
-way; name its channel from `$CRSS_HOME/local.md`, plus a SendMessage wake if ListAgents shows it); `{project_guardrails}` the project's own `CLAUDE.md` or
+way; name its channel from `$CRSS_HOME/local.md`, plus a SendMessage nudge if ListAgents shows it); `{project_guardrails}` the project's own `CLAUDE.md` or
 `AGENTS.md` rules. For a Claude child whose workdir is inside the repo, name the section (it
 auto-loads); for anything else, paste the block or give a readable path.
 
