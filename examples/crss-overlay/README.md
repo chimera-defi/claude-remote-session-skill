@@ -43,7 +43,7 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CRSS_STATE` | `crss` | folder for per-session state files (`${XDG_STATE_HOME:-~/.local/state}/crss`) |
 | `CRSS_DEFAULT_ARGS` | `crss spawn` | launch arguments every new session starts with; copied into the session's state file at spawn |
 | `CRSS_CLAUDE` | restart loop | the claude command (`claude`) |
-| `CRSS_TMUX` | `crss` | the tmux command (`tmux`) |
+| `CRSS_TMUX` | `crss` | the tmux command (`env -u TMUX tmux`: always the default server) |
 | `CRSS_NO_SYSTEMD` | `crss` | set to skip `systemd-run` scoping of new tmux sessions |
 | `CRSS_NAMES` | `crss spawn` | `auto` (default): Claude titles the session; `plain`: it is named `ah-NAME`. Any other value is an error; `--title` forces `auto`. `auto` is written to the state file as `NAMES=auto`; a state file without it (older sessions) keeps `ah-NAME` |
 | `CRSS_POLL` | `crss wait` | seconds between status polls (2) |
