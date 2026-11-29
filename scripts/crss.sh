@@ -6,7 +6,7 @@ SELF=$(readlink -f "${BASH_SOURCE[0]}")
 cfg=${CRSS_CONFIG:-$HOME/.config/crss/crss.env}
 if [ -f "$cfg" ]; then . "$cfg"; fi
 CRSS_STATE=${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}
-CRSS_TMUX=${CRSS_TMUX:-tmux}
+CRSS_TMUX=${CRSS_TMUX:-env -u TMUX tmux} # one server: a caller inside another one must not make a second copy
 CRSS_CLAUDE=${CRSS_CLAUDE:-claude}
 
 usage() {

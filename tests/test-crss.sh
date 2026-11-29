@@ -353,4 +353,19 @@ idle pc1; touch -d '-2 hours' "$PF"; out=$("$C" send pc1 /rename Still-works 2>&
 idle pc1; bigline 200000; echo '{"type":"system","subtype":"compact_boundary"}' >>"$PF"; touch -d '-2 hours' "$PF"; "$C" send pc1 "after compact" >/dev/null 2>&1
 check "send: usage from before the last compact does not count" [ "$(ncompact)" = 1 ]
 unset CRSS_PRECOMPACT_WAIT
+
+# a caller inside another tmux server must not get its own copy: every command uses the default one.
+# Here a private TMUX_TMPDIR holds both servers, and CRSS_TMUX is unset so the real default applies.
+mkdir -p "$T/tm"
+two() { env -u CRSS_TMUX TMUX_TMPDIR="$T/tm" CRSS_STATE="$T/state2" "$@"; }
+dtm() { env -u TMUX TMUX_TMPDIR="$T/tm" tmux "$@"; }
+trap 'dtm kill-server 2>/dev/null; dtm -L other kill-server 2>/dev/null; tmux -L $SOCK kill-server 2>/dev/null; rm -rf "$T"' EXIT
+dtm -L other new-session -d -s phone "sleep 600"
+inside=$(dtm -L other display-message -p -t phone '#{socket_path},#{pid},0')
+two TMUX="$inside" "$C" spawn two1 "$T/work" >/dev/null
+check "two servers: a spawn from another server lands on the default one" dtm has-session -t =ah_two1
+check "two servers: nothing is created on the caller's server" bash -c '! env -u TMUX TMUX_TMPDIR="$1" tmux -L other has-session -t =ah_two1 2>/dev/null' _ "$T/tm"
+check "two servers: the timer's up starts no second copy" [ -z "$(two "$C" up)" ]
+two TMUX="$inside" "$C" reap two1 --force >/dev/null
+check "two servers: reap from another server closes the session" bash -c '! env -u TMUX TMUX_TMPDIR="$1" tmux has-session -t =ah_two1 2>/dev/null' _ "$T/tm"
 exit $F
