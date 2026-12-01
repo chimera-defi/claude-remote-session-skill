@@ -1,5 +1,5 @@
 [Unit]
-Description=crss: start every session that has a state file and no tmux session
+Description=crss: start every session that has a state file and no tmux session; compact big idle ones before the cache expires
 
 [Service]
 Type=oneshot

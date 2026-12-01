@@ -63,6 +63,7 @@ while True:
             tr.close()
             w("shell" if msg == "run-shell" else "busy"); threading.Timer(2, w, ["idle"]).start()
         else: buf, d = buf + ("\n" if d[0] == "\r" else d[0]), d[1:]
+    os.write(1, ("\r\n\x1b[39m\u276f \xa0" + (buf or "\x1b[2mghost text\x1b[22m")).encode())  # the input box, as the TUI draws it
 PY
 chmod +x "$T/claude"
 
@@ -364,6 +365,11 @@ sweep '2 hours'; check "sweep: idle 2 h is left to the send path" [ "$(n0)" = 0 
 sweep '55 minutes' 1000; check "sweep: a small context is left alone" [ "$(n0)" = 0 ]
 idle pc1; echo '{"type":"assistant","message":{"stop_reason":"end_turn","usage":{"input_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":200000,"cache_creation":{"ephemeral_5m_input_tokens":200000,"ephemeral_1h_input_tokens":0}}}}' >>"$PF"; touch -d '-55 minutes' "$PF"
 N0=$(ncompact); "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a 5-minute cache TTL is left alone" [ "$(n0)" = 0 ]
+setup '55 minutes'; tmux -L "$SOCK" send-keys -t =ah_pc1: -l 'half a thought'; wait_for 5 '[[ $(tmux -L "$SOCK" capture-pane -p -t =ah_pc1:) == *"half a"* ]]'
+out=$("$C" compact-idle pc1 2>&1); check "sweep: a typed draft is left alone (not sent)" [ "$(n0)" = 0 ]
+check "sweep: it says why" grep -q '^pc1: not compacting: its input box is not empty$' <<<"$out"
+check "sweep: the draft was not submitted" bash -c '! grep -q "half a thought" "$1"' _ "$FAKE_LOG"
+tmux -L "$SOCK" send-keys -t =ah_pc1: Enter; sleep 1
 setup '55 minutes'; CRSS_PRECOMPACT_SKIP="x pc1" "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_PRECOMPACT_SKIP is honoured" [ "$(n0)" = 0 ]
 CRSS_NO_PRECOMPACT_SWEEP=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT_SWEEP is honoured" [ "$(n0)" = 0 ]
 CRSS_NO_PRECOMPACT=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT is honoured" [ "$(n0)" = 0 ]

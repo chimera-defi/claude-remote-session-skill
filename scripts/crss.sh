@@ -13,7 +13,7 @@ usage() {
   cat <<'H'
 crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [-- extra claude args]
 crss up [NAME...]                 start sessions that have an env file but no tmux session
-crss compact-idle [NAME...]       compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it; off: CRSS_NO_PRECOMPACT_SWEEP; CRSS_PRECOMPACT_SWEEP_FROM/_TO/_TOKENS)
+crss compact-idle [NAME...]       compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it; skips a typed draft; off: CRSS_NO_PRECOMPACT_SWEEP; knobs CRSS_PRECOMPACT_SWEEP_FROM/_TO, CRSS_PRECOMPACT_TOKENS)
 crss ls [NAME...] [--json]        NAME STATUS VERSION SID DIR TITLE (also ah_* sessions started by other tools); --json adds by (who spawned it); exit 2 for an unknown NAME
                                   STATUS parked: the turn is over, a background command it started still runs
 crss ls --all [--hours N] [--tmp]   also transcripts no crss session has (Desktop app, plain claude) with a message in the last N (30) hours:
@@ -102,8 +102,7 @@ by_of() { # recorded caller: a crss session's NAME, else a transcript title, els
   if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
 }
 paste_to() { # NAME FILE
-  tm load-buffer -b "crss-$$" "$2"
-  tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:"
+  tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
   sleep 0.3
   tm send-keys -t "=ah_$1:" Enter
 }
@@ -411,7 +410,14 @@ idle_ctx() { # SESSION-ID
 
 # Once, shortly before the 1h cache expires, a big idle session is compacted while its cache is warm (reads
 # cached, not full price). Run by cmd_up with no names. Knobs CRSS_PRECOMPACT_SWEEP_FROM (3000 s), _TO (3420),
-# _TOKENS; off with CRSS_NO_PRECOMPACT, CRSS_NO_PRECOMPACT_SWEEP or NAME in CRSS_PRECOMPACT_SKIP. Never waits.
+# CRSS_PRECOMPACT_TOKENS; skips a pane whose input box is not empty (a draft would be sent with it); off with
+# CRSS_NO_PRECOMPACT, CRSS_NO_PRECOMPACT_SWEEP or NAME in CRSS_PRECOMPACT_SKIP. Never waits.
+box_empty() { # NAME: the last ❯ line holds no typed text (dim ESC[2m suggestion and NBSP allowed); fails closed
+  local l
+  l=$(tm capture-pane -p -e -t "=ah_$1:" 2>/dev/null | grep '❯' | tail -1) && [ -n "$l" ] || return 1
+  l=$(sed -E $'s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\[[0-9;]*m//g; s/\xc2\xa0//g; s/[[:space:]]//g' <<<"${l#*❯}")
+  [ -z "$l" ]
+}
 cmd_compact_idle() { # [NAME...]
   local n f t tok ttl age
   [ -z "${CRSS_NO_PRECOMPACT:-}${CRSS_NO_PRECOMPACT_SWEEP:-}" ] || return 0
@@ -422,8 +428,9 @@ cmd_compact_idle() { # [NAME...]
     age=$(($(date +%s) - t))
     [ "$age" -ge "${CRSS_PRECOMPACT_SWEEP_FROM:-3000}" ] && [ "$age" -lt "${CRSS_PRECOMPACT_SWEEP_TO:-3420}" ] || continue
     [ "$tok" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] && [ "$ttl" != 5m ] || continue
+    box_empty "$n" || { echo "$n: not compacting: its input box is not empty"; continue; }
     echo "$n: idle $((age / 60))m with a ${tok}-token context: compacting before the cache expires"
-    f=$(mktemp) && printf /compact >"$f" && { paste_to "$n" "$f" || true; }; rm -f "$f"
+    f=$(mktemp) && printf /compact >"$f" && paste_to "$n" "$f"; rm -f "$f"
   done
   return 0
 }

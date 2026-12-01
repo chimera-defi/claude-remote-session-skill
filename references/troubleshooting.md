@@ -52,7 +52,8 @@ tests: `others()` and `cmd_adopt` in `scripts/crss.sh`, section 8 of `tests/test
 - **Don't paste onto a draft.** An idle prompt can hold an unsent draft or dim autosuggest text;
   `tmux capture-pane -p -e -t =ah_NAME:` shows dim as `ESC[2m` (placeholder, safe) versus real text;
   `crss peek` prints plain text, so it can't tell them apart.
-  `crss send` checks status only, not the input box.
+  `crss send` checks status only, not the input box; the timer's sweep skips a pane whose `❯` line
+  holds anything but dim text (`box_empty` in `scripts/crss.sh`).
 
 ### Auto-compact
 
