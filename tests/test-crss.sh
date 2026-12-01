@@ -352,6 +352,26 @@ out=$("$C" send pc1 "real task" 2>&1); check "send: a big session idle over an h
 idle pc1; touch -d '-2 hours' "$PF"; out=$("$C" send pc1 /rename Still-works 2>&1); check "send: a slash command is not preceded by a compact" [ "$(ncompact)" = 1 ]
 idle pc1; bigline 200000; echo '{"type":"system","subtype":"compact_boundary"}' >>"$PF"; touch -d '-2 hours' "$PF"; "$C" send pc1 "after compact" >/dev/null 2>&1
 check "send: usage from before the last compact does not count" [ "$(ncompact)" = 1 ]
+# 9b. the sweep (crss compact-idle, run by "crss up" with no names): once, 50-57 min idle, big, warm 1h cache
+n0() { echo $(($(ncompact) - ${N0:-0})); }
+setup() { idle pc1; bigline "${2:-200000}"; touch -d "-$1" "$PF"; N0=$(ncompact); }
+sweep() { setup "$@"; out=$("$C" compact-idle pc1 2>&1); }
+sweep '55 minutes'; check "sweep: a big session idle 55 min is compacted once" [ "$(n0)" = 1 ]
+check "sweep: it says so" grep -q '^pc1: idle 55m with a 200005-token context: compacting before the cache expires$' <<<"$out"
+sleep 1; touch -d '-56 minutes' "$PF"; "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a second run after the compact does not compact again" [ "$(n0)" = 1 ]
+sweep '30 minutes'; check "sweep: idle 30 min is left alone" [ "$(n0)" = 0 ]
+sweep '2 hours'; check "sweep: idle 2 h is left to the send path" [ "$(n0)" = 0 ]
+sweep '55 minutes' 1000; check "sweep: a small context is left alone" [ "$(n0)" = 0 ]
+idle pc1; echo '{"type":"assistant","message":{"stop_reason":"end_turn","usage":{"input_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":200000,"cache_creation":{"ephemeral_5m_input_tokens":200000,"ephemeral_1h_input_tokens":0}}}}' >>"$PF"; touch -d '-55 minutes' "$PF"
+N0=$(ncompact); "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a 5-minute cache TTL is left alone" [ "$(n0)" = 0 ]
+setup '55 minutes'; CRSS_PRECOMPACT_SKIP="x pc1" "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_PRECOMPACT_SKIP is honoured" [ "$(n0)" = 0 ]
+CRSS_NO_PRECOMPACT_SWEEP=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT_SWEEP is honoured" [ "$(n0)" = 0 ]
+CRSS_NO_PRECOMPACT=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT is honoured" [ "$(n0)" = 0 ]
+"$C" up pc1 >/dev/null 2>&1; sleep 2; check "sweep: crss up NAME does not sweep" [ "$(n0)" = 0 ]
+"$C" up >/dev/null 2>&1; check "sweep: crss up with no names does" wait_for 5 '[ "$(n0)" = 1 ]'
+idle pc1; "$C" send pc1 park >/dev/null 2>&1; wait_for 10 '[ "$(st pc1)" != busy ]'; bigline 200000; touch -d '-55 minutes' "$PF"
+N0=$(ncompact); "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a parked session is left alone" [ "$(n0)" = 0 ]
+# a busy session is not faked here: status_of reads busy only mid-turn, which the fake holds for 2 s
 unset CRSS_PRECOMPACT_WAIT
 
 # a caller inside another tmux server must not get its own copy: every command uses the default one.
