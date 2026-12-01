@@ -53,7 +53,7 @@ tests: `others()` and `cmd_adopt` in `scripts/crss.sh`, section 8 of `tests/test
   `tmux capture-pane -p -e -t =ah_NAME:` shows dim as `ESC[2m` (placeholder, safe) versus real text;
   `crss peek` prints plain text, so it can't tell them apart.
   `crss send` checks status only, not the input box; the timer's sweep skips a pane whose `❯` line
-  holds anything but dim text (`box_empty` in `scripts/crss.sh`).
+  holds anything but dim text (`box_is` in `scripts/crss.sh`); after pasting it presses Enter only if the box then holds just `/compact`.
 
 ### Auto-compact
 
