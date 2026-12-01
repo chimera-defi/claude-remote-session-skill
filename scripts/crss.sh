@@ -416,8 +416,8 @@ idle_ctx() { # SESSION-ID
 box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down to its closing ─ rule) holds exactly TEXT,
   # ignoring whitespace, NBSP and dim ESC[2m suggestion text; fails closed (no box, no rule, anything else)
   tm capture-pane -p -e -t "=ah_$1:" 2>/dev/null | sed -E $'s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\[[0-9;]*m//g; s/\xc2\xa0/ /g' |
-    awk -v want="$2" '/^❯/ { b = substr($0, length("❯") + 1); on = 1; ok = 0; next } on && /^─/ { on = 0; ok = 1 } on { b = b $0 }
-      END { gsub(/[[:space:]]/, "", b); exit !(ok && b == want) }'
+    want=$2 awk '/^❯/ { b = substr($0, length("❯") + 1); on = 1; ok = 0; next } on && /^─/ { on = 0; ok = 1 } on { b = b $0 }
+      END { gsub(/[[:space:]]/, "", b); exit !(ok && b == ENVIRON["want"]) }'
 }
 cmd_compact_idle() { # [NAME...]
   local n f t tok ttl age
