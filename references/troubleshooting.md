@@ -30,13 +30,15 @@ tests: `others()` and `cmd_adopt` in `scripts/crss.sh`, section 8 of `tests/test
 - **Check size before routing.** A `/clear to save NNNk tokens` hint with six figures in the pane means
   bloated. Don't send a one-shot into a bloated, stale session (the next message pays full price to
   reload the prefix): extract the facts, recycle it, and hand a compact brief to a fresh spawn.
-- **Not under about 60 minutes idle.** The prompt cache has a 1-hour sliding TTL; inside it a
-  resume reads the cache at about 0.1x, so compacting then is the most expensive moment. Compact
-  lazily, when someone is about to message a stale session.
-- **Automatic:** `crss send` compacts first when the session is idle, its last message is over an hour old
-  and its last answer used 120k+ tokens, then sends (refuses with exit 2 if the compact does not finish).
-  Off: `CRSS_NO_PRECOMPACT=1`, or list names in `CRSS_PRECOMPACT_SKIP`; knobs `CRSS_PRECOMPACT_IDLE`,
-  `_TOKENS`, `_WAIT`. Rules and tests: `precompact()` in `scripts/crss.sh`, section 9 of `tests/test-crss.sh`.
+- **Just before the cache expires.** The prompt cache has a 1-hour sliding TTL. A `/compact` on a warm
+  session reads the context from cache; after the TTL it reads it at full input price. The `crss up`
+  timer compacts a big idle session once, between 50 and 57 minutes idle. Earlier is waste: a session
+  that resumes inside the hour reads its cache at about 0.1x.
+- **Automatic:** besides that sweep, `crss send` compacts first when the session is idle, its last message
+  is over an hour old and its last answer used 120k+ tokens, then sends (refuses with exit 2 if the compact
+  does not finish). Off: `CRSS_NO_PRECOMPACT=1` (both), `CRSS_NO_PRECOMPACT_SWEEP=1` (sweep only), or list
+  names in `CRSS_PRECOMPACT_SKIP`; knobs `CRSS_PRECOMPACT_IDLE`, `_TOKENS`, `_WAIT`, `_SWEEP_FROM`, `_SWEEP_TO`.
+  Rules and tests: `precompact()` and `cmd_compact_idle()` in `scripts/crss.sh`, section 9 of `tests/test-crss.sh`.
 - **Recycle:** commit what should survive (`git -C DIR add -A && git -C DIR commit -m "WIP: before recycle"`),
   `crss reap NAME`, `crss spawn NAME-2 DIR --brief next-brief.md`. Put the prior branch and
   in-progress work in the brief. A `--worktree` name stays taken while its `session/NAME` branch exists.
@@ -50,7 +52,8 @@ tests: `others()` and `cmd_adopt` in `scripts/crss.sh`, section 8 of `tests/test
 - **Don't paste onto a draft.** An idle prompt can hold an unsent draft or dim autosuggest text;
   `tmux capture-pane -p -e -t =ah_NAME:` shows dim as `ESC[2m` (placeholder, safe) versus real text;
   `crss peek` prints plain text, so it can't tell them apart.
-  `crss send` checks status only, not the input box.
+  `crss send` checks status only, not the input box; the timer's sweep skips a pane whose `❯` line
+  holds anything but dim text (`box_empty` in `scripts/crss.sh`).
 
 ### Auto-compact
 

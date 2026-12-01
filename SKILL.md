@@ -12,7 +12,7 @@ and comes back after a crash or reboot.
 State is one file per session, `~/.local/state/crss/NAME.env` (folder, launch arguments,
 conversation id). No registry, no per-session units: `crss-up.timer` runs
 `crss up` at boot and every 5 minutes; it starts any session whose file exists and whose tmux
-session doesn't.
+session doesn't, and compacts a big idle session once just before its 1-hour cache expires.
 
 ## Commands
 

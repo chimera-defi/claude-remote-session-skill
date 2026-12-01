@@ -7,7 +7,7 @@ The whole tool is one script, `scripts/crss.sh`. Each session is a tmux session 
 `claude --remote-control` in a restart loop that resumes the same conversation after a crash,
 restart or reboot. State is one env file per session in `~/.local/state/crss/`; `crss-up.timer`
 runs `crss up` at boot and every 5 minutes, which starts any
-session that should run and isn't.
+session that should run and isn't and compacts a big idle one once before its cache expires.
 
 ```bash
 crss spawn my-lane ~/workspace/my-repo --model sonnet --worktree --brief brief.md

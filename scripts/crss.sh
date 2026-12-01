@@ -13,6 +13,7 @@ usage() {
   cat <<'H'
 crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [-- extra claude args]
 crss up [NAME...]                 start sessions that have an env file but no tmux session
+crss compact-idle [NAME...]       compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it; skips a typed draft; off: CRSS_NO_PRECOMPACT_SWEEP; knobs CRSS_PRECOMPACT_SWEEP_FROM/_TO, CRSS_PRECOMPACT_TOKENS)
 crss ls [NAME...] [--json]        NAME STATUS VERSION SID DIR TITLE (also ah_* sessions started by other tools); --json adds by (who spawned it); exit 2 for an unknown NAME
                                   STATUS parked: the turn is over, a background command it started still runs
 crss ls --all [--hours N] [--tmp]   also transcripts no crss session has (Desktop app, plain claude) with a message in the last N (30) hours:
@@ -101,8 +102,7 @@ by_of() { # recorded caller: a crss session's NAME, else a transcript title, els
   if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
 }
 paste_to() { # NAME FILE
-  tm load-buffer -b "crss-$$" "$2"
-  tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:"
+  tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
   sleep 0.3
   tm send-keys -t "=ah_$1:" Enter
 }
@@ -283,6 +283,7 @@ cmd_up() {
     "${scope[@]}" $CRSS_TMUX new-session -d -s "ah_$n" -x 220 -y 50 -c "$DIR" "$cmd"
     echo "$n: started"
   done
+  [ $# -gt 0 ] || cmd_compact_idle || true # the timer path: compact big sessions about to lose their cache
 }
 
 # A transcript no crss session has becomes one: an env file with its id, and cmd_loop resumes it.
@@ -392,6 +393,48 @@ cmd_wait() {
   return $rc
 }
 
+# For a session id: "t<TAB>tok<TAB>ttl": last real message time (the app appends metadata to
+# old transcripts; file mtime if none), the context its last answer used after the last compact, and that
+# answer's cache TTL (5m when it only wrote 5-minute cache entries, else 1h).
+idle_ctx() { # SESSION-ID
+  local f t tok ttl
+  f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true); [ -n "$f" ] || return 1
+  IFS=$'\t' read -r t tok ttl < <(tail -n 400 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects] as $l
+    | ($l | (map(.subtype? == "compact_boundary") | rindex(true) // -1) as $b | .[$b + 1:] | map(select(.type == "assistant" and .isSidechain != true and .message.usage != null) | .message.usage) | last // {}) as $u
+    | [($l | map(real) | map(select(. != null)) | last | .timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // 0),
+       (($u.input_tokens // 0) + ($u.cache_read_input_tokens // 0) + ($u.cache_creation_input_tokens // 0)),
+       (if ($u.cache_creation.ephemeral_5m_input_tokens // 0) > 0 and ($u.cache_creation.ephemeral_1h_input_tokens // 0) == 0 then "5m" else "1h" end)] | @tsv' 2>/dev/null) || return 1
+  [ "${t:-0}" != 0 ] || t=$(date -r "$f" +%s)
+  printf '%s\t%s\t%s\n' "$t" "${tok:-0}" "${ttl:-1h}"
+}
+
+# Once, shortly before the 1h cache expires, a big idle session is compacted while its cache is warm (reads
+# cached, not full price). Run by cmd_up with no names. Knobs CRSS_PRECOMPACT_SWEEP_FROM (3000 s), _TO (3420),
+# CRSS_PRECOMPACT_TOKENS; skips a pane whose input box is not empty (a draft would be sent with it); off with
+# CRSS_NO_PRECOMPACT, CRSS_NO_PRECOMPACT_SWEEP or NAME in CRSS_PRECOMPACT_SKIP. Never waits.
+box_empty() { # NAME: the input box (from the last line starting with ❯ down to its closing ─ rule) holds no typed text;
+  # dim ESC[2m suggestion text and NBSP allowed; fails closed (no box, no rule, anything else)
+  tm capture-pane -p -e -t "=ah_$1:" 2>/dev/null | sed -E $'s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\[[0-9;]*m//g; s/\xc2\xa0/ /g' |
+    awk '/^❯/ { b = substr($0, length("❯") + 1); on = 1; ok = 0; next } on && /^─/ { on = 0; ok = 1 } on { b = b $0 }
+      END { gsub(/[[:space:]]/, "", b); exit !(ok && b == "") }'
+}
+cmd_compact_idle() { # [NAME...]
+  local n f t tok ttl age
+  [ -z "${CRSS_NO_PRECOMPACT:-}${CRSS_NO_PRECOMPACT_SWEEP:-}" ] || return 0
+  for n in $(names "$@"); do
+    [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || continue
+    tm has-session -t "=ah_$n" 2>/dev/null && [ "$(status_of "$n")" = idle ] || continue
+    IFS=$'\t' read -r t tok ttl < <(idle_ctx "$(jf "$(rec "$n")" sessionId)") || continue
+    age=$(($(date +%s) - t))
+    [ "$age" -ge "${CRSS_PRECOMPACT_SWEEP_FROM:-3000}" ] && [ "$age" -lt "${CRSS_PRECOMPACT_SWEEP_TO:-3420}" ] || continue
+    [ "$tok" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] && [ "$ttl" != 5m ] || continue
+    box_empty "$n" || { echo "$n: not compacting: its input box is not empty"; continue; }
+    echo "$n: idle $((age / 60))m with a ${tok}-token context: compacting before the cache expires"
+    f=$(mktemp) && printf /compact >"$f" && { paste_to "$n" "$f" || echo "$n: paste failed"; }; rm -f "$f"
+  done
+  return 0
+}
+
 # A session idle past the 1h cache TTL pays full price to rebuild its context on the next message, so a big
 # one is compacted before the message goes in (references/troubleshooting.md#compact-or-recycle).
 # Off with CRSS_NO_PRECOMPACT=1 or NAME in CRSS_PRECOMPACT_SKIP; CRSS_PRECOMPACT_IDLE (3600 s), _TOKENS (120000), _WAIT (900 s).
@@ -402,12 +445,7 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || return 0
   [[ $(<"$2") != /* ]] || return 0 # a slash command is not a task: /compact, /clear, /rename run as they are
   f=$(compgen -G "$HOME/.claude/projects/*/$3.jsonl" | head -1 || true); [ -n "$f" ] || return 0
-  # last real message time (the app appends metadata to old transcripts) and the context its last answer used
-  IFS=$'\t' read -r t tok < <(tail -n 400 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects] as $l
-    | [($l | map(real) | map(select(. != null)) | last | .timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // 0),
-       ($l | (map(.subtype? == "compact_boundary") | rindex(true) // -1) as $b | .[$b + 1:] | map(select(.type == "assistant" and .isSidechain != true and .message.usage != null) | .message.usage
-          | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)) | last // 0)] | @tsv' 2>/dev/null) || return 0
-  [ "${t:-0}" != 0 ] || t=$(date -r "$f" +%s)
+  IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
   [ $(($(date +%s) - t)) -ge "${CRSS_PRECOMPACT_IDLE:-3600}" ] && [ "${tok:-0}" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] || return 0
   echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
   sz=$(wc -c <"$f"); printf /compact >"$2.c"; paste_to "$n" "$2.c"; rm -f "$2.c"
@@ -532,6 +570,7 @@ if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then if [ "$c" != _loop ]; then u
 case $c in
   spawn) cmd_spawn "$@" ;;
   _loop) cmd_loop "$@" ;;
+  compact-idle) cmd_compact_idle "$@" ;;
   up) cmd_up "$@" ;;
   ls) cmd_ls "$@" ;;
   adopt) cmd_adopt "$@" ;;
