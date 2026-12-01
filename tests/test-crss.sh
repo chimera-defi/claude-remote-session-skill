@@ -63,7 +63,7 @@ while True:
             tr.close()
             w("shell" if msg == "run-shell" else "busy"); threading.Timer(2, w, ["idle"]).start()
         else: buf, d = buf + ("\n" if d[0] == "\r" else d[0]), d[1:]
-    os.write(1, ("\r\n\x1b[39m\u276f \xa0" + (buf or "\x1b[2mghost text\x1b[22m")).encode())  # the input box, as the TUI draws it
+    os.write(1, ("\r\n\x1b[39m\u276f \xa0" + ("" if buf or os.path.exists(os.environ["FAKE_LOG"] + ".noghost") else "\x1b[2mghost text\x1b[22m") + buf.replace("\n", "\r\n") + "\r\n" + "\u2500" * 20).encode())  # the input box, as the TUI draws it
 PY
 chmod +x "$T/claude"
 
@@ -370,6 +370,10 @@ out=$("$C" compact-idle pc1 2>&1); check "sweep: a typed draft is left alone (no
 check "sweep: it says why" grep -q '^pc1: not compacting: its input box is not empty$' <<<"$out"
 check "sweep: the draft was not submitted" bash -c '! grep -q "half a thought" "$1"' _ "$FAKE_LOG"
 tmux -L "$SOCK" send-keys -t =ah_pc1: Enter; sleep 1
+touch "$FAKE_LOG.noghost"; setup '55 minutes'; printf '\nsecond line' >"$T/nl"; tmux -L "$SOCK" load-buffer -b nl "$T/nl"; tmux -L "$SOCK" paste-buffer -p -d -b nl -t =ah_pc1:; sleep 1
+"$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a draft on the second line of the box is left alone" [ "$(n0)" = 0 ]
+tmux -L "$SOCK" send-keys -t =ah_pc1: Enter; sleep 1
+setup '55 minutes'; "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a plain empty box (no suggestion) is compacted" [ "$(n0)" = 1 ]; rm -f "$FAKE_LOG.noghost"
 setup '55 minutes'; CRSS_PRECOMPACT_SKIP="x pc1" "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_PRECOMPACT_SKIP is honoured" [ "$(n0)" = 0 ]
 CRSS_NO_PRECOMPACT_SWEEP=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT_SWEEP is honoured" [ "$(n0)" = 0 ]
 CRSS_NO_PRECOMPACT=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT is honoured" [ "$(n0)" = 0 ]

@@ -412,11 +412,11 @@ idle_ctx() { # SESSION-ID
 # cached, not full price). Run by cmd_up with no names. Knobs CRSS_PRECOMPACT_SWEEP_FROM (3000 s), _TO (3420),
 # CRSS_PRECOMPACT_TOKENS; skips a pane whose input box is not empty (a draft would be sent with it); off with
 # CRSS_NO_PRECOMPACT, CRSS_NO_PRECOMPACT_SWEEP or NAME in CRSS_PRECOMPACT_SKIP. Never waits.
-box_empty() { # NAME: the last ❯ line holds no typed text (dim ESC[2m suggestion and NBSP allowed); fails closed
-  local l
-  l=$(tm capture-pane -p -e -t "=ah_$1:" 2>/dev/null | grep '❯' | tail -1) && [ -n "$l" ] || return 1
-  l=$(sed -E $'s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\[[0-9;]*m//g; s/\xc2\xa0//g; s/[[:space:]]//g' <<<"${l#*❯}")
-  [ -z "$l" ]
+box_empty() { # NAME: the input box (from the last line starting with ❯ down to its closing ─ rule) holds no typed text;
+  # dim ESC[2m suggestion text and NBSP allowed; fails closed (no box, no rule, anything else)
+  tm capture-pane -p -e -t "=ah_$1:" 2>/dev/null | sed -E $'s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\[[0-9;]*m//g; s/\xc2\xa0/ /g' |
+    awk '/^❯/ { b = substr($0, length("❯") + 1); on = 1; ok = 0; next } on && /^─/ { on = 0; ok = 1 } on { b = b $0 }
+      END { gsub(/[[:space:]]/, "", b); exit !(ok && b == "") }'
 }
 cmd_compact_idle() { # [NAME...]
   local n f t tok ttl age
@@ -430,7 +430,7 @@ cmd_compact_idle() { # [NAME...]
     [ "$tok" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] && [ "$ttl" != 5m ] || continue
     box_empty "$n" || { echo "$n: not compacting: its input box is not empty"; continue; }
     echo "$n: idle $((age / 60))m with a ${tok}-token context: compacting before the cache expires"
-    f=$(mktemp) && printf /compact >"$f" && paste_to "$n" "$f"; rm -f "$f"
+    f=$(mktemp) && printf /compact >"$f" && { paste_to "$n" "$f" || echo "$n: paste failed"; }; rm -f "$f"
   done
   return 0
 }
