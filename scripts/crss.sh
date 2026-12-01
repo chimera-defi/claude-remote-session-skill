@@ -101,9 +101,10 @@ by_of() { # recorded caller: a crss session's NAME, else a transcript title, els
   local f t; [ -n "$1" ] || return 0; f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
   if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
 }
-paste_to() { # NAME FILE
+paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
   tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
   sleep 0.3
+  if [ $# -gt 2 ]; then "$3" "$1" "${@:4}" || return 1; fi
   tm send-keys -t "=ah_$1:" Enter
 }
 
@@ -412,11 +413,11 @@ idle_ctx() { # SESSION-ID
 # cached, not full price). Run by cmd_up with no names. Knobs CRSS_PRECOMPACT_SWEEP_FROM (3000 s), _TO (3420),
 # CRSS_PRECOMPACT_TOKENS; skips a pane whose input box is not empty (a draft would be sent with it); off with
 # CRSS_NO_PRECOMPACT, CRSS_NO_PRECOMPACT_SWEEP or NAME in CRSS_PRECOMPACT_SKIP. Never waits.
-box_empty() { # NAME: the input box (from the last line starting with ❯ down to its closing ─ rule) holds no typed text;
-  # dim ESC[2m suggestion text and NBSP allowed; fails closed (no box, no rule, anything else)
+box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down to its closing ─ rule) holds exactly TEXT,
+  # ignoring whitespace, NBSP and dim ESC[2m suggestion text; fails closed (no box, no rule, anything else)
   tm capture-pane -p -e -t "=ah_$1:" 2>/dev/null | sed -E $'s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\[[0-9;]*m//g; s/\xc2\xa0/ /g' |
-    awk '/^❯/ { b = substr($0, length("❯") + 1); on = 1; ok = 0; next } on && /^─/ { on = 0; ok = 1 } on { b = b $0 }
-      END { gsub(/[[:space:]]/, "", b); exit !(ok && b == "") }'
+    awk -v want="$2" '/^❯/ { b = substr($0, length("❯") + 1); on = 1; ok = 0; next } on && /^─/ { on = 0; ok = 1 } on { b = b $0 }
+      END { gsub(/[[:space:]]/, "", b); exit !(ok && b == want) }'
 }
 cmd_compact_idle() { # [NAME...]
   local n f t tok ttl age
@@ -428,9 +429,12 @@ cmd_compact_idle() { # [NAME...]
     age=$(($(date +%s) - t))
     [ "$age" -ge "${CRSS_PRECOMPACT_SWEEP_FROM:-3000}" ] && [ "$age" -lt "${CRSS_PRECOMPACT_SWEEP_TO:-3420}" ] || continue
     [ "$tok" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] && [ "$ttl" != 5m ] || continue
-    box_empty "$n" || { echo "$n: not compacting: its input box is not empty"; continue; }
+    box_is "$n" "" || { echo "$n: not compacting: its input box is not empty"; continue; }
     echo "$n: idle $((age / 60))m with a ${tok}-token context: compacting before the cache expires"
-    f=$(mktemp) && printf /compact >"$f" && { paste_to "$n" "$f" || echo "$n: paste failed"; }; rm -f "$f"
+    # Enter only if the box then holds just /compact: text typed (or sent) meanwhile must not be submitted with it
+    f=$(mktemp) && printf /compact >"$f" &&
+      { paste_to "$n" "$f" box_is /compact || echo "$n: /compact not sent (paste failed or the box held more; left as it is)"; }
+    rm -f "$f"
   done
   return 0
 }

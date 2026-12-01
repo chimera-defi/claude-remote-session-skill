@@ -30,7 +30,9 @@ while True:
     d += os.read(0, 4096).decode()
     while d:
         if d.startswith("\x1b[200~"): paste, d = True, d[6:]
-        elif d.startswith("\x1b[201~"): paste, d = False, d[6:]
+        elif d.startswith("\x1b[201~"):  # $FAKE_LOG.late: someone types right after a paste lands
+            paste, d = False, d[6:]
+            if os.path.exists(os.environ["FAKE_LOG"] + ".late"): buf += "late"
         elif d[0] in "\r\n" and not paste:
             msg, buf, d = buf, "", d[1:]
             if msg == "/exit": os.remove(rec); sys.exit(0)
@@ -374,6 +376,11 @@ touch "$FAKE_LOG.noghost"; setup '55 minutes'; printf '\nsecond line' >"$T/nl"; 
 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a draft on the second line of the box is left alone" [ "$(n0)" = 0 ]
 tmux -L "$SOCK" send-keys -t =ah_pc1: Enter; sleep 1
 setup '55 minutes'; "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a plain empty box (no suggestion) is compacted" [ "$(n0)" = 1 ]; rm -f "$FAKE_LOG.noghost"
+touch "$FAKE_LOG.late"; setup '55 minutes'; out=$("$C" compact-idle pc1 2>&1); rm -f "$FAKE_LOG.late"
+check "sweep: text typed after the check is not sent with /compact" [ "$(n0)" = 0 ]
+check "sweep: it says it did not send" grep -q '^pc1: /compact not sent' <<<"$out"
+check "sweep: the mixed text was not submitted" bash -c '! grep -q "late" "$1"' _ "$FAKE_LOG"
+tmux -L "$SOCK" send-keys -t =ah_pc1: Enter; sleep 1
 setup '55 minutes'; CRSS_PRECOMPACT_SKIP="x pc1" "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_PRECOMPACT_SKIP is honoured" [ "$(n0)" = 0 ]
 CRSS_NO_PRECOMPACT_SWEEP=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT_SWEEP is honoured" [ "$(n0)" = 0 ]
 CRSS_NO_PRECOMPACT=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT is honoured" [ "$(n0)" = 0 ]
