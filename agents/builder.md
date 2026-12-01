@@ -43,8 +43,8 @@ consult `advisor` at a genuine fork. Stop and return early, saying why, only whe
 - Check a config key, CLI flag or API against the installed tool (`--help`, source, schema), not memory.
 - Write large step output to a scratchpad file; keep only what you need to reason.
 - Monitor and other deferred tools have no schema until loaded: call ToolSearch with
-  `select:Monitor` first (that string is ToolSearch's input), then Monitor with its own required
-  fields, `description` and `timeout_ms`. Tool names are case-sensitive: `Bash`, not `bash`.
+  `select:Monitor` first (that string is ToolSearch's input), then Monitor with `description`,
+  `timeout_ms` and either `command` or `ws`. Tool names are case-sensitive: `Bash`, not `bash`.
 
 ## What to return
 
