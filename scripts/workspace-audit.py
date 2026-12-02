@@ -21,7 +21,7 @@ def owners(repo):
 
 rows, now = [], time.time()
 for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
-    st = [l for l in run("git", "status", "--porcelain", cwd=repo).splitlines()]
+    st = [l for l in run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()]
     untracked = [l[3:].rstrip("/") for l in st if l.startswith("??")]
     old = big = 0
     for u in untracked:
