@@ -396,7 +396,7 @@ unset CRSS_PRECOMPACT_WAIT
 mkdir -p "$T/tm"
 two() { env -u CRSS_TMUX TMUX_TMPDIR="$T/tm" CRSS_STATE="$T/state2" "$@"; }
 dtm() { env -u TMUX TMUX_TMPDIR="$T/tm" tmux "$@"; }
-trap 'dtm kill-server 2>/dev/null; dtm -L other kill-server 2>/dev/null; tmux -L $SOCK kill-server 2>/dev/null; rm -rf "$T"' EXIT
+trap 'tmux -L $SOCK-old kill-server 2>/dev/null; dtm kill-server 2>/dev/null; dtm -L other kill-server 2>/dev/null; tmux -L $SOCK kill-server 2>/dev/null; rm -rf "$T"' EXIT
 dtm -L other new-session -d -s phone "sleep 600"
 inside=$(dtm -L other display-message -p -t phone '#{socket_path},#{pid},0')
 two TMUX="$inside" "$C" spawn two1 "$T/work" >/dev/null
@@ -405,4 +405,16 @@ check "two servers: nothing is created on the caller's server" bash -c '! env -u
 check "two servers: the timer's up starts no second copy" [ -z "$(two "$C" up)" ]
 two TMUX="$inside" "$C" reap two1 --force >/dev/null
 check "two servers: reap from another server closes the session" bash -c '! env -u TMUX TMUX_TMPDIR="$1" tmux has-session -t =ah_two1 2>/dev/null' _ "$T/tm"
+# 12-02 incident: claude for a session id still alive under another tmux server must not get a twin
+"$C" spawn tw1 "$T/work" >/dev/null; idle tw1; TWS=$(sid tw1)
+OLDPID=$(basename "$(grep -l "$TWS" "$HOME"/.claude/sessions/*.json | head -1)" .json)
+rm -f "$HOME/.claude/sessions/$OLDPID.json"
+tmux -L "$SOCK" kill-session -t =ah_tw1; wait_for 5 '! kill -0 '"$OLDPID"' 2>/dev/null'
+tmux -L "$SOCK" kill-server 2>/dev/null
+tmux -L "$SOCK-old" new-session -d -s old "exec $T/claude --session-id $TWS"; wait_for 5 'grep -lq "$TWS" "$HOME"/.claude/sessions/*.json'; : >"$FAKE_LOG.args"
+"$C" up tw1 2>/dev/null
+check "twin guard: up skips a session whose claude lives under another tmux server" bash -c '! tmux -L "$1" has-session -t =ah_tw1 2>/dev/null && [ ! -s "$2.args" ]' _ "$SOCK" "$FAKE_LOG"
+tmux -L "$SOCK-old" kill-server 2>/dev/null; rm -f "$HOME/.claude/sessions"/*.json
+"$C" up tw1 >/dev/null
+check "twin guard: once the old claude is gone, up starts it" wait_for 10 'tmux -L "$SOCK" has-session -t =ah_tw1 2>/dev/null && grep -q "$TWS" "$FAKE_LOG.args"'
 exit $F
