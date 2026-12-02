@@ -230,12 +230,37 @@ sys.exit(1)
 P
 }
 
+# pid of a live claude holding session id SID under any tmux server (or none): a second copy on the
+# same transcript forks the conversation. Session records name the id; kill -0 drops stale ones.
+live_sid() { # SID
+  local f p ps st
+  for f in "$HOME"/.claude/sessions/*.json; do
+    [ -f "$f" ] || continue
+    [ "$(jq -r '.sessionId // empty' "$f" 2>/dev/null || true)" = "$1" ] || continue
+    p=$(jq -r '.pid // empty' "$f" 2>/dev/null || true)
+    [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null || continue
+    # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
+    ps=$(jq -r '.procStart // empty' "$f" 2>/dev/null || true)
+    if [ -n "$ps" ]; then
+      st=$(sed 's/^.*) //' "/proc/$p/stat" 2>/dev/null | cut -d' ' -f20 || true)
+      [ "$st" = "$ps" ] || continue
+    fi
+    echo "$p"; return 0
+  done
+  return 0
+}
+
 # runs inside the pane
 cmd_loop() {
   local n=$1 t0 a rc first
   set -m # claude gets its own foreground process group, so the pane reports "claude", not "bash"
   while [ -f "$(envf "$n")" ]; do
     load "$n"; t0=$SECONDS
+    # claude for this id still runs outside this pane (another tmux server): wait, never start a twin
+    if [ ${#CMD[@]} -eq 0 ] && [ -n "$(live_sid "$SID")" ]; then
+      echo "crss: $n: session $SID is live as pid $(live_sid "$SID") outside this pane; not starting a second copy"
+      sleep "${CRSS_PAUSE:-5}"; continue
+    fi
     if [ ${#CMD[@]} -gt 0 ]; then
       rc=0; "${CMD[@]}" || rc=$?
     else
@@ -280,6 +305,9 @@ cmd_up() {
     ( load "$n" ) || { echo "$n: bad env file, skipped" >&2; continue; }
     load "$n"
     if tm has-session -t "=ah_$n" 2>/dev/null; then sync_sid "$n"; continue; fi
+    if [ ${#CMD[@]} -eq 0 ] && [ -n "$(live_sid "$SID")" ]; then
+      echo "$n: not started, claude $(live_sid "$SID") already runs session $SID outside tmux ah_$n" >&2; continue
+    fi
     cmd="env CRSS_STATE=$(printf %q "$CRSS_STATE") ${CRSS_CONFIG:+CRSS_CONFIG=$(printf %q "$CRSS_CONFIG")} $(printf %q "$SELF") _loop $n"
     "${scope[@]}" $CRSS_TMUX new-session -d -s "ah_$n" -x 220 -y 50 -c "$DIR" "$cmd"
     echo "$n: started"
