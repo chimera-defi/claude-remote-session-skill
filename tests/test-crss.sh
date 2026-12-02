@@ -417,4 +417,18 @@ check "twin guard: up skips a session whose claude lives under another tmux serv
 tmux -L "$SOCK-old" kill-server 2>/dev/null; rm -f "$HOME/.claude/sessions"/*.json
 "$C" up tw1 >/dev/null
 check "twin guard: once the old claude is gone, up starts it" wait_for 10 'tmux -L "$SOCK" has-session -t =ah_tw1 2>/dev/null && grep -q "$TWS" "$FAKE_LOG.args"'
+# a record naming a live but reused pid (wrong procStart) blocks nothing
+sleep 300 & RP=$!; echo '{"pid":'"$RP"',"sessionId":"'"$TWS"'","procStart":"1"}' >"$HOME/.claude/sessions/$RP.json"
+"$C" up tw1 >/dev/null
+check "twin guard: a live pid with a wrong procStart does not block up" wait_for 10 'tmux -L "$SOCK" has-session -t =ah_tw1 2>/dev/null'
+kill "$RP"; rm -f "$HOME/.claude/sessions/$RP.json"
+# the loop waits while a foreign copy holds the id, then starts
+"$C" spawn tw2 "$T/work" >/dev/null; idle tw2; TWS2=$(sid tw2)
+rm -f "$HOME/.claude/sessions/$(basename "$(grep -l "$TWS2" "$HOME"/.claude/sessions/*.json | head -1)" .json).json"
+tmux -L "$SOCK" kill-session -t =ah_tw2; sleep 1
+tmux -L "$SOCK-old" new-session -d -s old2 "exec $T/claude --session-id $TWS2"; wait_for 5 'grep -lq "$TWS2" "$HOME"/.claude/sessions/*.json'; : >"$FAKE_LOG.args"
+tmux -L "$SOCK" new-session -d -s ah_tw2 "$C _loop tw2"; sleep 4
+check "twin guard: the loop starts no second copy of a live id" bash -c '[ ! -s "$1.args" ]' _ "$FAKE_LOG"
+tmux -L "$SOCK-old" kill-server 2>/dev/null; rm -f "$HOME/.claude/sessions"/*.json
+check "twin guard: the loop starts it once the old claude is gone" wait_for 15 'grep -q "$TWS2" "$FAKE_LOG.args"'
 exit $F

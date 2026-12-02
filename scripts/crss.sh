@@ -233,12 +233,19 @@ P
 # pid of a live claude holding session id SID under any tmux server (or none): a second copy on the
 # same transcript forks the conversation. Session records name the id; kill -0 drops stale ones.
 live_sid() { # SID
-  local f p
+  local f p ps st
   for f in "$HOME"/.claude/sessions/*.json; do
     [ -f "$f" ] || continue
     [ "$(jq -r '.sessionId // empty' "$f" 2>/dev/null || true)" = "$1" ] || continue
     p=$(jq -r '.pid // empty' "$f" 2>/dev/null || true)
-    if [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null; then echo "$p"; return 0; fi
+    [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null || continue
+    # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
+    ps=$(jq -r '.procStart // empty' "$f" 2>/dev/null || true)
+    if [ -n "$ps" ]; then
+      st=$(sed 's/^.*) //' "/proc/$p/stat" 2>/dev/null | cut -d' ' -f20 || true)
+      [ "$st" = "$ps" ] || continue
+    fi
+    echo "$p"; return 0
   done
   return 0
 }
