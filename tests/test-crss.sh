@@ -418,6 +418,7 @@ tmux -L "$SOCK-old" kill-server 2>/dev/null; rm -f "$HOME/.claude/sessions"/*.js
 "$C" up tw1 >/dev/null
 check "twin guard: once the old claude is gone, up starts it" wait_for 10 'tmux -L "$SOCK" has-session -t =ah_tw1 2>/dev/null && grep -q "$TWS" "$FAKE_LOG.args"'
 # a record naming a live but reused pid (wrong procStart) blocks nothing
+tmux -L "$SOCK" kill-session -t =ah_tw1; sleep 1; rm -f "$HOME/.claude/sessions"/*.json
 sleep 300 & RP=$!; echo '{"pid":'"$RP"',"sessionId":"'"$TWS"'","procStart":"1"}' >"$HOME/.claude/sessions/$RP.json"
 "$C" up tw1 >/dev/null
 check "twin guard: a live pid with a wrong procStart does not block up" wait_for 10 'tmux -L "$SOCK" has-session -t =ah_tw1 2>/dev/null'
