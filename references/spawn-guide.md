@@ -123,6 +123,9 @@ exists (escalation channel, guardrails). Shapes:
   [role](orchestration-flow.md#roles). Only the prompt crosses over: brief fully, have another
   reader verify, write large output to files and return a summary and path.
 - **Long runs:** `TASKS.md` with the finish line on top, re-read after compaction.
+- **Leave no mess (end every brief with this).** "Before reporting done: close every browser tab you opened
+  (`tabs_close_mcp`), remove scratch files and temp dirs by literal full path, leave worktrees to
+  `crss reap`, and list what you created and whether each is gone or kept."
 - Leave out "think carefully", "step by step", ALL-CAPS and "MUST": give a reason instead.
 
 Add mid-run context with `crss send`; respawning discards the work. On a done report, first unblock
