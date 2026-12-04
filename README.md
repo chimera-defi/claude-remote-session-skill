@@ -22,7 +22,7 @@ Commands, receipts and safety rules: [`SKILL.md`](SKILL.md).
 
 ## Requirements and install
 
-Linux with systemd user services, tmux, jq, git, and the Claude Code CLI on `PATH`.
+Linux with systemd user services, tmux, jq, git, python3, and the Claude Code CLI on `PATH`.
 
 ```bash
 git clone https://github.com/chimera-defi/claude-remote-session-skill.git
