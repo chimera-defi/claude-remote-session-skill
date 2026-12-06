@@ -26,7 +26,7 @@ printf '#!/bin/sh\necho boom >&2; exit 3\n' >"$T/bin/systemctl"
 o2=$(PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" all); rc=$?
 [ $rc = 1 ] || { echo "FAIL exit $rc, want 1"; fail=1; }
 grep -q 'UNAVAILABLE: systemctl --user list-timers exit 3: boom' <<<"$o2" || { echo "FAIL no UNAVAILABLE"; fail=1; }
-grep -A2 '## TIMERS' <<<"$o2" | grep -q none && { echo "FAIL empty none"; fail=1; }
+tsec=$(grep -A2 '## TIMERS' <<<"$o2"); grep -q none <<<"$tsec" && { echo "FAIL empty none"; fail=1; }
 grep -q '## ASKS' <<<"$o2" || { echo "FAIL other sections dropped"; fail=1; }
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail
