@@ -12,7 +12,7 @@ import json, os, subprocess, sys
 H = os.path.expanduser("~")
 STATE = os.environ.get("PR_WATCH_STATE") or f"{os.environ.get('XDG_STATE_HOME') or H + '/.local/state'}/crss/pr-watch.json"
 NOTIFY = os.environ.get("PR_WATCH_NOTIFY") or f"{H}/.local/bin/notify-op"
-CAP = 50
+CAP = 200  # a search that returns CAP rows may be truncated: that is an error, never a silent drop
 
 def gh(*a):
     p = subprocess.run(("gh",) + a, capture_output=True, text=True, timeout=60)
@@ -30,8 +30,11 @@ def checks(rollup):
 
 def snapshot():
     snap = {}
-    for p in gh("search", "prs", "--author", "@me", "--state", "open", "--limit", str(CAP),
-                "--json", "repository,number,title") or []:
+    found = gh("search", "prs", "--author", "@me", "--state", "open", "--limit", str(CAP),
+                "--json", "repository,number,title") or []
+    if len(found) >= CAP:
+        raise RuntimeError(f"gh search prs returned {len(found)} rows (cap {CAP}); list may be truncated")
+    for p in found:
         repo = p["repository"]["nameWithOwner"]
         v = gh("pr", "view", str(p["number"]), "-R", repo, "--json", "statusCheckRollup,reviewDecision") or {}
         snap[f"{repo}#{p['number']}"] = dict(title=p["title"], checks=checks(v.get("statusCheckRollup")),
@@ -41,12 +44,14 @@ def snapshot():
 def final_state(ref):
     repo, _, n = ref.rpartition("#")
     try:
-        return (gh("pr", "view", n, "-R", repo, "--json", "state") or {}).get("state", "closed").lower()
+        st = ((gh("pr", "view", n, "-R", repo, "--json", "state") or {}).get("state") or "").lower()
     except (RuntimeError, ValueError, subprocess.SubprocessError):
-        return "closed"
+        return None
+    return st if st in ("merged", "closed") else None
 
 def changes(old, new):
-    out = []
+    """(messages, entries kept from old): a PR gone from the search is reported only when a lookup says merged/closed."""
+    out, keep = [], {}
     for ref, n in new.items():
         o = old.get(ref)
         if o is None:
@@ -57,8 +62,10 @@ def changes(old, new):
             out.append(f"{ref} review {o['review'].lower()} -> {n['review'].lower()}: {n['title']}")
     for ref, o in old.items():
         if ref not in new:
-            out.append(f"{ref} {final_state(ref)}: {o['title']}")
-    return out
+            st = final_state(ref)
+            if st: out.append(f"{ref} {st}: {o['title']}")
+            else: keep[ref] = o
+    return out, keep
 
 def main():
     try:
@@ -66,15 +73,20 @@ def main():
         old = None
         if os.path.exists(STATE):
             with open(STATE) as f: old = json.load(f)
-        msgs = changes(old, new) if old is not None else []
+        msgs, keep = changes(old, new) if old is not None else ([], {})
+        new.update(keep)
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
         print(f"pr-watch: UNAVAILABLE: {type(e).__name__}: {e}", file=sys.stderr); return 1
+    bad = 0
+    for m in msgs:
+        try: bad += subprocess.run([NOTIFY, m], check=False).returncode != 0
+        except OSError as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); bad += 1
+    if bad:
+        print(f"pr-watch: {bad} notify call(s) failed; state not written, changes resend next run", file=sys.stderr); return 1
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp"
     with open(tmp, "w") as f: json.dump(new, f)
     os.replace(tmp, STATE)
-    for m in msgs:
-        subprocess.run([NOTIFY, m], check=False)
     print(f"pr-watch: {len(new)} open PRs, {len(msgs)} changes" + (" (first run, state written)" if old is None else ""))
     return 0
 

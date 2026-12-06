@@ -102,6 +102,8 @@ After merge, for each changed deployable:
 | `hooks/chrome-tabs-stop.py` | `~/.claude/hooks/chrome-tabs-stop/stop.py`, registered as a `Stop` hook in `~/.claude/settings.json` (back it up first) | `diff` first, then `install -m 755` |
 | `scripts/workspace-audit.py` | `~/.local/bin/crss-workspace-audit` | `diff` first, then `install -m 755` |
 | `systemd/workspace-audit.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
+| `scripts/pr-watch.py` | `~/.local/bin/crss-pr-watch` | `diff` first, then `install -m 755` |
+| `systemd/pr-watch.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
 | `agents/<name>.md` | `~/.claude/agents/<name>.md` | `diff` first, then `install -m 644` |
 | `SKILL.md`, `handoff/`, `references/`, `.claude/commands/create-session.md` | symlinked from the canonical checkout | canonical checkout must be on `origin/main` |
 

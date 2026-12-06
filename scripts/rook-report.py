@@ -212,14 +212,17 @@ def checks(rollup):
                "pass" if v in ("SUCCESS", "NEUTRAL", "SKIPPED") else "pending")
     return "fail" if "fail" in st else "pending" if "pending" in st else "pass" if st else "none"
 
-def prs(cap=25):
-    raw = sh("gh", "search", "prs", "--author", "@me", "--state", "open", "--limit", str(cap),
+PRS_TOTAL = [0]
+
+def prs(cap=25, fetch=200):
+    raw = sh("gh", "search", "prs", "--author", "@me", "--state", "open", "--limit", str(fetch),
              "--json", "repository,number,title,updatedAt")
     try:
         found = json.loads(raw or "[]")
     except ValueError:
         FAILED.setdefault("gh", "UNAVAILABLE: gh search prs malformed output"); return []
     out = []
+    PRS_TOTAL[0] = f"{len(found)}+" if len(found) >= fetch else len(found)
     for p in found[:cap]:
         repo = p["repository"].get("nameWithOwner", "?")
         try:
@@ -293,26 +296,28 @@ def sec_money(B):
 
 def sec_prs(P):
     if down("PRS", "gh"): return
-    print(f"## PRS  ({len(P)} open, operator-authored; checks | review | age since update)")
+    tot = PRS_TOTAL[0]
+    print(f"## PRS  ({len(P)} shown of {tot} open, operator-authored; checks | review | age since update)")
     for p in P:
         print(f"  {trunc(p['ref'], 36):<36} {p['checks']:<7} {p['review'].lower():<17} {age(p['age']):>4}  {trunc(p['title'], 40)}")
     if not P: print("  none")
     print()
 
 def sec_branches(S):
-    if down("BRANCHES", "git", "crss"): return
-    print("## BRANCHES  (sessions with unpushed commits or dirty files)")
-    n = tot = 0
+    rows, n, tot = [], 0, 0
     for s in S:
         d = s["dir"]
         if not d or not os.path.exists(f"{d}/.git"): continue
         n += 1
         if not sh("git", "-C", d, "remote").strip():
-            print(f"  {s['name']:<24} no remote"); continue
+            rows.append(f"  {s['name']:<24} no remote"); continue
         ahead = len(sh("git", "-C", d, "log", "HEAD", "--not", "--remotes", "--oneline").splitlines())
         dirty = len(sh("git", "-C", d, "status", "--porcelain").splitlines())
         if ahead or dirty:
-            tot += 1; print(f"  {s['name']:<24} unpushed {ahead}  dirty {dirty}")
+            tot += 1; rows.append(f"  {s['name']:<24} unpushed {ahead}  dirty {dirty}")
+    if down("BRANCHES", "git", "crss"): return
+    print("## BRANCHES  (sessions with unpushed commits or dirty files)")
+    print("\n".join(rows))
     print(f"  total: {tot} of {n} git sessions have unsaved work\n")
 
 def sec_timercost(T, hours=48):

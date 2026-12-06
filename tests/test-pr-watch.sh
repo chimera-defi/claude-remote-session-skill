@@ -7,9 +7,11 @@ mkdir -p "$T/bin"; fail=0
 cat >"$T/bin/gh" <<'X'
 #!/bin/sh
 [ -f "$FAKE/down" ] && { echo "gh: boom" >&2; exit 4; }
+[ -f "$FAKE/viewdown" ] && case "$*" in *"--json state"*) true;; *) false;; esac && { echo "gh: view boom" >&2; exit 5; }
+[ -f "$FAKE/viewopen" ] && case "$*" in *"--json state"*) true;; *) false;; esac && { echo '{"state":"OPEN"}'; exit 0; }
 case "$1 $2" in
   "search prs") cat "$FAKE/search.json" ;;
-  "pr view") case "$*" in *state*) echo '{"state":"MERGED"}' ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
+  "pr view") case "$*" in *"--json state"*) echo '{"state":"MERGED"}' ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
 esac
 X
 printf '#!/bin/sh\necho "$1" >>"$FAKE/sent"\n' >"$T/bin/notify"; chmod +x "$T/bin/"*
@@ -31,4 +33,24 @@ cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL state changed on fail
 rm "$T/down"; echo '[]' >"$T/search.json"
 python3 "$S" >/dev/null; chk "merged notifies" "$(sent)" 2
 grep -q 'o/r#7 merged' "$T/sent" || { echo "FAIL merged text"; fail=1; }
+# blocker: a PR missing from search whose lookup fails, or is still open, keeps its entry and sends nothing
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
+python3 "$S" >/dev/null; n=$(sent)
+echo '[]' >"$T/search.json"; touch "$T/viewdown"
+python3 "$S" >/dev/null; chk "lookup fail silent" "$(sent)" "$n"
+grep -q 'o/r#7' "$PR_WATCH_STATE" || { echo "FAIL lookup fail dropped entry"; fail=1; }
+rm "$T/viewdown"; touch "$T/viewopen"
+python3 "$S" >/dev/null; chk "still open silent" "$(sent)" "$n"
+grep -q 'o/r#7' "$PR_WATCH_STATE" || { echo "FAIL still-open dropped entry"; fail=1; }
+rm "$T/viewopen"
+# blocker: a search that hits the cap is an error
+python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"t"} for i in range(200)]))' >"$T/search.json"
+python3 "$S" >/dev/null 2>"$T/err"; chk "cap exit" $? 1; grep -q truncated "$T/err" || { echo "FAIL cap msg"; fail=1; }
+# blocker: notify failure leaves state unwritten so the change resends
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":8,"title":"New"}]' >"$T/search.json"; echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$T/view-8.json"
+cp "$PR_WATCH_STATE" "$T/state.before"; n=$(sent)
+printf '#!/bin/sh\nexit 1\n' >"$T/bin/notify-bad"; chmod +x "$T/bin/notify-bad"
+PR_WATCH_NOTIFY="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1; chk "notify fail exit" $? 1
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL state written after notify failure"; fail=1; }
+python3 "$S" >/dev/null; chk "resend after notify fix" "$(sent)" $((n+2))
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail
