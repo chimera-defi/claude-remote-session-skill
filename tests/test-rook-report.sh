@@ -45,5 +45,10 @@ printf '#!/bin/sh\necho boom >&2; exit 4\n' >"$T/bin/crss"
 OUT=$(run forgotten); RC=$?; chk "forgotten w/ crss down" 1 'UNAVAILABLE: crss ls --json exit 4: boom'
 grep -q 'FORGOTTEN' <<<"$OUT" && grep -q '  none' <<<"$OUT" && { echo "FAIL forgotten none"; fail=1; }
 cp "$T/crss.good" "$T/bin/crss"
+printf '#!/bin/sh\necho boom >&2; exit 4\n' >"$T/bin/crss"
+OUT=$(run timers); RC=$?; chk "timers w/ crss down" 1 'UNAVAILABLE: crss ls --json exit 4: boom'
+cp "$T/crss.good" "$T/bin/crss"
+printf '#!/bin/sh\n[ "$2" = cat ] && [ $# -lt 3 ] && { echo "Too few arguments." >&2; exit 1; }\necho "[]"\n' >"$T/bin/systemctl"
+OUT=$(run timers); RC=$?; chk "empty timer list" 0 '  none'
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail

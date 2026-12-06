@@ -174,7 +174,7 @@ def timers(names):
     except ValueError:
         tl = []
     units = [t["unit"] for t in tl if t.get("next")]
-    cat = sh("systemctl", "--user", "cat", *[u for t in units for u in (t, t.replace(".timer", ".service"))])
+    cat = sh("systemctl", "--user", "cat", *[u for t in units for u in (t, t.replace(".timer", ".service"))]) if units else ""
     blocks, cur = {}, None
     for ln in cat.splitlines():
         m = re.match(r"# (\S+)", ln)
@@ -244,7 +244,7 @@ def sec_clusters(S, A):
     print(f"  source: {src('ASKS.md', 1)} ({len(A)} rows parsed)\n")
 
 def sec_timers(T, limit=10):
-    if down("TIMERS", "systemctl"): return
+    if down("TIMERS", "systemctl", "crss"): return
     print(f"## TIMERS  (next {limit} dated/send timers, UTC; now {UTC:%m-%d %H:%MZ})")
     for t in T[:limit]:
         w = "WAKES session" if t["wakes"] else ("no session found" if t["tgt"] != "(script)" else "script, no wake")
