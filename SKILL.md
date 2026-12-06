@@ -126,3 +126,7 @@ export CLAUDE_CODE_AUTO_COMPACT_WINDOW=234000
 
 Between Claude sessions on one machine, the SendMessage tool with `to: "uds:<socket>"` delivers
 directly (the socket is `messagingSocketPath` in `~/.claude/sessions/<pid>.json`).
+
+## Launcher report
+
+`python3 scripts/rook-report.py [fleet|clusters|timers|asks|blockers|forgotten|all]` prints one report for the launcher: sessions by cluster (state, model, idle, title, spawner), roll-up with open ASKS per cluster, the next dated timers and whether they wake a session, open ASKS and overdue deadlines, unchecked operator to-dos, and forgotten items. Read-only; it reads `crss ls --json`, the ledger folder (`LAUNCHER_LEDGER`, default `~/.sessions/launcher-ledger`), `CRSS_STATE` and `systemctl --user`. Every item ends with its source file:line. Test: `tests/test-rook-report.sh`.

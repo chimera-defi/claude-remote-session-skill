@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""rook-report [fleet|clusters|timers|asks|blockers|forgotten|all]: one scannable report for the launcher.
+
+Reads, never writes: `crss ls --json`, $CRSS_STATE/NAME.env (model), session transcripts (idle time),
+`systemctl --user` timers, and the ledger files ASKS.md, DEADLINES.tsv, OPERATOR_TODO.md, FLEET_TABLE.md.
+Env: LAUNCHER_LEDGER (default ~/.sessions/launcher-ledger), CRSS_STATE (default ~/.local/state/crss),
+CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g. 2027-01-02T00:00Z),
+ROOK_REPORT_CLUSTERS (extra name prefixes, "Cluster=prefix,Cluster=prefix"; default none). A failed read prints
+UNAVAILABLE for its section and the exit code is 1. Every item ends with its source file:line.
+"""
+import json, os, re, subprocess, sys, time
+from datetime import datetime, timezone
+
+H = os.path.expanduser("~")
+LED = os.environ.get("LAUNCHER_LEDGER", f"{H}/.sessions/launcher-ledger")
+STATE = os.environ.get("CRSS_STATE", f"{H}/.local/state/crss")
+PROJ = os.environ.get("CLAUDE_PROJECTS", f"{H}/.claude/projects")
+def _now():
+    v = os.environ.get("ROOK_REPORT_NOW")
+    return datetime.strptime(v, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp() if v else time.time()
+NOW = _now()
+FAILED = {}  # cmd -> "UNAVAILABLE: ..." text
+UTC = datetime.fromtimestamp(NOW, timezone.utc)
+STALE_DAYS, PARK_H = 3, 24
+
+CLUSTERS = [  # first match wins
+    ("PQ", ["ethpq-"]), ("SharedStake", ["sharedstake-"]), ("Wren", ["wren-"]),
+    ("Film", ["iris-", "flow-bench-", "price-speed-bench-"]),
+    ("Crypto", ["crypto-", "kestrel-", "mev-build-"]),
+    ("Sterling", ["sterling-"]),
+    ("Tooling", ["mcp-owner-", "self-improve-", "token-reduce-", "cleanup-enforce-", "eth2-pass-", "x-reach-", "meshproof-"]),
+    ("Orchestrators", ["co-orch-", "rook-"]),
+]
+
+for _kv in filter(None, os.environ.get("ROOK_REPORT_CLUSTERS", "").split(",")):
+    _c, _, _p = _kv.partition("=")
+    if _p:
+        for _i, (_n, _ps) in enumerate(CLUSTERS):
+            if _n == _c:
+                CLUSTERS[_i] = (_n, _ps + [_p]); break
+        else:
+            CLUSTERS.insert(0, (_c, [_p]))
+
+WORDS = {"rook": "Orchestrators", "sterling": "Sterling", "wren": "Wren", "kestrel": "Crypto", "iris": "Film"}
+
+def cluster(name):
+    for c, ps in CLUSTERS:
+        if any(name.startswith(p) for p in ps):
+            return c
+    return "Other"
+
+def sh(*a):
+    cmd = " ".join(a[:3])
+    try:
+        p = subprocess.run(a, capture_output=True, text=True, timeout=30)
+    except Exception as e:
+        FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} {type(e).__name__}: {e}")
+        return ""
+    if p.returncode != 0:
+        err = (p.stderr.strip().splitlines() or [""])[0]
+        FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} exit {p.returncode}: {err}")
+        return ""
+    return p.stdout
+
+def lines(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+def need(path, key):
+    """Read a required ledger file; a missing or unreadable one is recorded as UNAVAILABLE under key."""
+    try:
+        with open(path, errors="replace") as f:
+            return f.read().splitlines()
+    except OSError as e:
+        FAILED.setdefault(key, f"UNAVAILABLE: {path} {type(e).__name__}: {e.strerror or e}")
+        return []
+
+def src(fn, n):
+    return f"{fn}:{n}"
+
+def age(sec):
+    if sec is None: return "?"
+    sec = max(0, int(sec))
+    return f"{sec//86400}d" if sec >= 86400 * 2 else f"{sec//3600}h" if sec >= 3600 else f"{sec//60}m"
+
+def trunc(s, n=70):
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[: n - 1] + "~"
+
+def mmdd_to_ts(mm, dd):
+    y = UTC.year
+    try:
+        t = datetime(y, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+    return t if t <= NOW + 86400 else datetime(y - 1, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
+
+# ---------- data ----------
+def sessions():
+    try:
+        raw = sh("crss", "ls", "--json")
+        data = json.loads(raw) if "crss" not in FAILED else []
+        if not isinstance(data, list):
+            raise ValueError("not a list")
+    except (ValueError, TypeError) as e:
+        FAILED.setdefault("crss", f"UNAVAILABLE: crss ls --json malformed output: {e}")
+        data = []
+    out = []
+    for s in data:
+        n = s["name"]
+        env = "\n".join(lines(f"{STATE}/{n}.env"))
+        m = re.search(r"--model\s+(\S+)", env)
+        model = (m.group(1) if m else "default").replace("claude-", "")
+        slug = re.sub(r"[/.]", "-", s.get("dir", ""))
+        try:
+            idle = NOW - os.path.getmtime(f"{PROJ}/{slug}/{s['sid']}.jsonl")
+        except (OSError, KeyError):
+            idle = None
+        out.append(dict(name=n, status=s.get("status", "?"), model=model, idle=idle,
+                        by=s.get("by", ""), title=s.get("title", ""), cl=cluster(n)))
+    return sorted(out, key=lambda x: (x["cl"], x["name"]))
+
+def working(s):
+    return s["status"] in ("busy", "shell")
+
+def parked(s):
+    return not working(s) and s["idle"] is not None and s["idle"] > PARK_H * 3600
+
+def asks():
+    """Rows of ASKS.md: (line_no, id, date, words, owner, owed, state_text, last_update_ts)."""
+    rows = []
+    for i, ln in enumerate(need(f"{LED}/ASKS.md", "ASKS.md"), 1):
+        if not re.match(r"\|\s*\d+\s*\|", ln):
+            continue
+        c = [x.strip() for x in ln.strip().strip("|").split("|")]
+        if len(c) < 6:
+            continue
+        dates = re.findall(r"\b(1[0-2]|0?[1-9])-(0[1-9]|[12]\d|3[01])\b", " ".join(c))
+        ts = [t for t in (mmdd_to_ts(a, b) for a, b in dates) if t]
+        rows.append(dict(line=i, id=c[0], date=c[1], words=c[2], owner=c[3], owed=c[4],
+                         state=" | ".join(c[5:]), last=max(ts) if ts else None))
+    return rows
+
+def is_open(r):
+    return r["state"].upper().startswith("OPEN")
+
+def owner_cluster(owner, names):
+    for tok in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)+", owner.lower()):
+        if tok in names or any(tok.startswith(p) for _, ps in CLUSTERS for p in ps):
+            return cluster(tok)
+    for w in re.findall(r"[a-z]+", owner.lower()):
+        if w in WORDS: return WORDS[w]
+    return "Other"
+
+def deadlines():
+    out = []
+    for i, ln in enumerate(need(f"{LED}/DEADLINES.tsv", "DEADLINES.tsv"), 1):
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        p = ln.split("\t")
+        try:
+            t = datetime.strptime(p[0].strip(), "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        out.append(dict(line=i, t=t, owner=p[1] if len(p) > 1 else "", what=p[2] if len(p) > 2 else ""))
+    return out
+
+def timers(names):
+    try:
+        tl = json.loads(sh("systemctl", "--user", "list-timers", "--all", "--output=json") or "[]")
+    except ValueError:
+        tl = []
+    units = [t["unit"] for t in tl if t.get("next")]
+    cat = sh("systemctl", "--user", "cat", *[u for t in units for u in (t, t.replace(".timer", ".service"))]) if units else ""
+    blocks, cur = {}, None
+    for ln in cat.splitlines():
+        m = re.match(r"# (\S+)", ln)
+        if m and ln.rstrip().endswith((".timer", ".service")):
+            cur = os.path.basename(m.group(1)); blocks[cur] = []
+        elif cur:
+            blocks[cur].append(ln)
+    out = []
+    for t in tl:
+        u, nx = t["unit"], t.get("next")
+        if not nx: continue
+        tb, sb = "\n".join(blocks.get(u, [])), "\n".join(blocks.get(u.replace(".timer", ".service"), []))
+        dated = re.search(r"^OnCalendar=\d{4}-\d\d-\d\d\b", tb, re.M)
+        sends = re.search(r'crss"?\s+"?send"?\s+"?([\w.-]+)', sb)
+        if not (dated or sends or re.match(r"(rook|kestrel-wake|crypto-dir-wake)-", u)):
+            continue
+        tgt = sends.group(1) if sends else "(script)"
+        out.append(dict(unit=u, t=datetime.fromtimestamp(nx / 1e6, timezone.utc), tgt=tgt,
+                        wakes=tgt in names, once=bool(dated)))
+    return sorted(out, key=lambda x: x["t"])
+
+def todos():
+    out = []
+    for i, ln in enumerate(need(f"{LED}/OPERATOR_TODO.md", "OPERATOR_TODO.md"), 1):
+        if re.match(r"\s*[-*]\s*\[ \]", ln):
+            out.append((i, re.sub(r"^\s*[-*]\s*\[ \]\s*", "", ln)))
+    return out
+
+# ---------- sections ----------
+SHOWN = []  # UNAVAILABLE messages printed; any makes the exit code 1
+
+def down(title, *keys):
+    bad = [FAILED[k] for k in keys if k in FAILED]
+    if bad:
+        SHOWN.extend(bad)
+        print(f"## {title}\n  " + "\n  ".join(bad) + "\n"); return True
+
+def sec_fleet(S):
+    if down("FLEET", "crss"): return
+    print(f"## FLEET  ({len(S)} sessions; idle = last transcript write; spawned-by from crss ls; table: FLEET_TABLE.md)")
+    ft = lines(f"{LED}/FLEET_TABLE.md")
+    if ft: print(f"   campaign table: {src('FLEET_TABLE.md', 1)} {trunc(ft[0], 90)}")
+    cur = None
+    for s in S:
+        if s["cl"] != cur:
+            cur = s["cl"]; print(f"\n[{cur}]")
+        st = "parked" if parked(s) else s["status"]
+        print(f"  {s['name']:<24} {st:<7} {s['model']:<14} {age(s['idle']):>4}  {trunc(s['title'], 48)}  <- {trunc(s['by'], 28)}")
+    print()
+
+def sec_clusters(S, A):
+    if down("CLUSTERS", "crss", "ASKS.md"): return
+    print("## CLUSTERS  (sessions idle/busy/parked | OPEN ASKS rows by owner cluster)")
+    names = {s["name"] for s in S}
+    oc = {}
+    for r in A:
+        if is_open(r):
+            l = oc.setdefault(owner_cluster(r["owner"], names), [])
+            if r["id"] not in l: l.append(r["id"])
+    cs = sorted({s["cl"] for s in S} | set(oc))
+    for c in cs:
+        g = [s for s in S if s["cl"] == c]
+        n = lambda f: sum(1 for s in g if f(s))
+        ids = oc.get(c, [])
+        print(f"  {c:<14} idle {n(lambda s: not working(s) and not parked(s))}  busy {n(working)}  "
+              f"parked {n(parked)}  | open asks {len(ids)}" + (f" (#{', #'.join(ids[:8])}{'..' if len(ids)>8 else ''})" if ids else ""))
+    print(f"  source: {src('ASKS.md', 1)} ({len(A)} rows parsed)\n")
+
+def sec_timers(T, limit=10):
+    if down("TIMERS", "systemctl", "crss"): return
+    print(f"## TIMERS  (next {limit} dated/send timers, UTC; now {UTC:%m-%d %H:%MZ})")
+    for t in T[:limit]:
+        w = "WAKES session" if t["wakes"] else ("no session found" if t["tgt"] != "(script)" else "script, no wake")
+        print(f"  {t['t']:%m-%d %H:%MZ}  {t['unit']:<42} -> {t['tgt']:<20} {w}   [systemctl --user cat {t['unit']}]")
+    if not T: print("  none")
+    print()
+
+def sec_asks(A, D):
+    if down("ASKS", "ASKS.md", "DEADLINES.tsv"): return
+    o = [r for r in A if is_open(r)]
+    print(f"## ASKS  ({len(o)} OPEN of {len(A)} rows)")
+    for r in o:
+        print(f"  #{r['id']:<4} {r['date']:<6} owner {trunc(r['owner'], 22):<22} owed-by {trunc(r['owed'], 18):<18} {trunc(r['words'], 40)}  [{src('ASKS.md', r['line'])}]")
+    over = [d for d in D if d["t"].timestamp() < NOW]
+    print(f"  -- overdue DEADLINES ({len(over)}; a past row is not done until confirmed and deleted)")
+    for d in over:
+        print(f"  {d['t']:%m-%d %H:%MZ} {d['owner']:<20} {trunc(d['what'], 70)}  [{src('DEADLINES.tsv', d['line'])}]")
+    print()
+
+def sec_blockers(B):
+    if down("BLOCKERS", "OPERATOR_TODO.md"): return
+    print(f"## BLOCKERS  ({len(B)} unchecked in OPERATOR_TODO.md)")
+    for i, t in B: print(f"  [ ] {trunc(t, 100)}  [{src('OPERATOR_TODO.md', i)}]")
+    print()
+
+def sec_forgotten(S, A, D):
+    if down("FORGOTTEN", "crss", "ASKS.md", "DEADLINES.tsv"): return
+    print("## FORGOTTEN")
+    byc = {s["name"]: s for s in S}
+    n = 0
+    for r in A:
+        if is_open(r) and r["last"] and NOW - r["last"] > STALE_DAYS * 86400:
+            n += 1; print(f"  stale ask #{r['id']} (last dated mention {age(NOW - r['last'])} ago) {trunc(r['words'], 45)}  [{src('ASKS.md', r['line'])}]")
+    for r in A:
+        if not is_open(r): continue
+        for tok in set(re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)+", r["owner"].lower())):
+            s = byc.get(tok)
+            if s and not working(s) and s["idle"] and s["idle"] > 86400:
+                n += 1; print(f"  idle {age(s['idle'])} owner {tok} holds OPEN ask #{r['id']}  [{src('ASKS.md', r['line'])}]")
+    for d in D:
+        if d["t"].timestamp() < NOW:
+            n += 1; print(f"  deadline past {age(NOW - d['t'].timestamp())} ago: {d['owner']} {trunc(d['what'], 55)}  [{src('DEADLINES.tsv', d['line'])}]")
+    if not n: print("  none")
+    print()
+
+def main():
+    arg = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if arg in ("-h", "--help") or arg not in ("fleet", "clusters", "timers", "asks", "blockers", "forgotten", "all"):
+        print(__doc__); return 0 if arg in ("-h", "--help") else 2
+    S, A, D = sessions(), asks(), deadlines()
+    names = {s["name"] for s in S}
+    print(f"ROOK REPORT {UTC:%Y-%m-%d %H:%MZ}\n")
+    if arg in ("fleet", "all"): sec_fleet(S)
+    if arg in ("clusters", "all"): sec_clusters(S, A)
+    if arg in ("timers", "all"): sec_timers(timers(names))
+    if arg in ("asks", "all"): sec_asks(A, D)
+    if arg in ("blockers", "all"): sec_blockers(todos())
+    if arg in ("forgotten", "all"): sec_forgotten(S, A, D)
+    return 1 if SHOWN else 0
+
+if __name__ == "__main__":
+    sys.exit(main())
