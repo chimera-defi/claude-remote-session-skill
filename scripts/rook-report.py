@@ -69,6 +69,15 @@ def lines(path):
     except OSError:
         return []
 
+def need(path, key):
+    """Read a required ledger file; a missing or unreadable one is recorded as UNAVAILABLE under key."""
+    try:
+        with open(path, errors="replace") as f:
+            return f.read().splitlines()
+    except OSError as e:
+        FAILED.setdefault(key, f"UNAVAILABLE: {path} {type(e).__name__}: {e.strerror or e}")
+        return []
+
 def src(fn, n):
     return f"{fn}:{n}"
 
@@ -92,8 +101,12 @@ def mmdd_to_ts(mm, dd):
 # ---------- data ----------
 def sessions():
     try:
-        data = json.loads(sh("crss", "ls", "--json") or "[]")
-    except ValueError:
+        raw = sh("crss", "ls", "--json")
+        data = json.loads(raw) if "crss" not in FAILED else []
+        if not isinstance(data, list):
+            raise ValueError("not a list")
+    except (ValueError, TypeError) as e:
+        FAILED.setdefault("crss", f"UNAVAILABLE: crss ls --json malformed output: {e}")
         data = []
     out = []
     for s in data:
@@ -119,7 +132,7 @@ def parked(s):
 def asks():
     """Rows of ASKS.md: (line_no, id, date, words, owner, owed, state_text, last_update_ts)."""
     rows = []
-    for i, ln in enumerate(lines(f"{LED}/ASKS.md"), 1):
+    for i, ln in enumerate(need(f"{LED}/ASKS.md", "ASKS.md"), 1):
         if not re.match(r"\|\s*\d+\s*\|", ln):
             continue
         c = [x.strip() for x in ln.strip().strip("|").split("|")]
@@ -144,7 +157,7 @@ def owner_cluster(owner, names):
 
 def deadlines():
     out = []
-    for i, ln in enumerate(lines(f"{LED}/DEADLINES.tsv"), 1):
+    for i, ln in enumerate(need(f"{LED}/DEADLINES.tsv", "DEADLINES.tsv"), 1):
         if not ln.strip() or ln.startswith("#"):
             continue
         p = ln.split("\t")
@@ -185,15 +198,19 @@ def timers(names):
 
 def todos():
     out = []
-    for i, ln in enumerate(lines(f"{LED}/OPERATOR_TODO.md"), 1):
+    for i, ln in enumerate(need(f"{LED}/OPERATOR_TODO.md", "OPERATOR_TODO.md"), 1):
         if re.match(r"\s*[-*]\s*\[ \]", ln):
             out.append((i, re.sub(r"^\s*[-*]\s*\[ \]\s*", "", ln)))
     return out
 
 # ---------- sections ----------
-def down(title, key):
-    if key in FAILED:
-        print(f"## {title}\n  {FAILED[key]}\n"); return True
+SHOWN = []  # UNAVAILABLE messages printed; any makes the exit code 1
+
+def down(title, *keys):
+    bad = [FAILED[k] for k in keys if k in FAILED]
+    if bad:
+        SHOWN.extend(bad)
+        print(f"## {title}\n  " + "\n  ".join(bad) + "\n"); return True
 
 def sec_fleet(S):
     if down("FLEET", "crss"): return
@@ -209,7 +226,7 @@ def sec_fleet(S):
     print()
 
 def sec_clusters(S, A):
-    if down("CLUSTERS", "crss"): return
+    if down("CLUSTERS", "crss", "ASKS.md"): return
     print("## CLUSTERS  (sessions idle/busy/parked | OPEN ASKS rows by owner cluster)")
     names = {s["name"] for s in S}
     oc = {}
@@ -236,6 +253,7 @@ def sec_timers(T, limit=10):
     print()
 
 def sec_asks(A, D):
+    if down("ASKS", "ASKS.md", "DEADLINES.tsv"): return
     o = [r for r in A if is_open(r)]
     print(f"## ASKS  ({len(o)} OPEN of {len(A)} rows)")
     for r in o:
@@ -247,11 +265,13 @@ def sec_asks(A, D):
     print()
 
 def sec_blockers(B):
+    if down("BLOCKERS", "OPERATOR_TODO.md"): return
     print(f"## BLOCKERS  ({len(B)} unchecked in OPERATOR_TODO.md)")
     for i, t in B: print(f"  [ ] {trunc(t, 100)}  [{src('OPERATOR_TODO.md', i)}]")
     print()
 
 def sec_forgotten(S, A, D):
+    if down("FORGOTTEN", "crss", "ASKS.md", "DEADLINES.tsv"): return
     print("## FORGOTTEN")
     byc = {s["name"]: s for s in S}
     n = 0
@@ -283,7 +303,7 @@ def main():
     if arg in ("asks", "all"): sec_asks(A, D)
     if arg in ("blockers", "all"): sec_blockers(todos())
     if arg in ("forgotten", "all"): sec_forgotten(S, A, D)
-    return 1 if FAILED else 0
+    return 1 if SHOWN else 0
 
 if __name__ == "__main__":
     sys.exit(main())
