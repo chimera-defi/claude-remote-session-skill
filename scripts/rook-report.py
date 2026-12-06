@@ -4,7 +4,9 @@
 Reads, never writes: `crss ls --json`, $CRSS_STATE/NAME.env (model), session transcripts (idle time),
 `systemctl --user` timers, and the ledger files ASKS.md, DEADLINES.tsv, OPERATOR_TODO.md, FLEET_TABLE.md.
 Env: LAUNCHER_LEDGER (default ~/.sessions/launcher-ledger), CRSS_STATE (default ~/.local/state/crss),
-CLAUDE_PROJECTS (default ~/.claude/projects). Every item ends with its source file:line.
+CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g. 2027-01-02T00:00Z),
+ROOK_REPORT_CLUSTERS (extra name prefixes, "Cluster=prefix,Cluster=prefix"; default none). A failed read prints
+UNAVAILABLE for its section and the exit code is 1. Every item ends with its source file:line.
 """
 import json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
@@ -13,7 +15,11 @@ H = os.path.expanduser("~")
 LED = os.environ.get("LAUNCHER_LEDGER", f"{H}/.sessions/launcher-ledger")
 STATE = os.environ.get("CRSS_STATE", f"{H}/.local/state/crss")
 PROJ = os.environ.get("CLAUDE_PROJECTS", f"{H}/.claude/projects")
-NOW = time.time()
+def _now():
+    v = os.environ.get("ROOK_REPORT_NOW")
+    return datetime.strptime(v, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp() if v else time.time()
+NOW = _now()
+FAILED = {}  # cmd -> "UNAVAILABLE: ..." text
 UTC = datetime.fromtimestamp(NOW, timezone.utc)
 STALE_DAYS, PARK_H = 3, 24
 
@@ -21,10 +27,19 @@ CLUSTERS = [  # first match wins
     ("PQ", ["ethpq-"]), ("SharedStake", ["sharedstake-"]), ("Wren", ["wren-"]),
     ("Film", ["iris-", "flow-bench-", "price-speed-bench-"]),
     ("Crypto", ["crypto-", "kestrel-", "mev-build-"]),
-    ("Sterling", ["sterling-", "questrade-sterling-"]),
+    ("Sterling", ["sterling-"]),
     ("Tooling", ["mcp-owner-", "self-improve-", "token-reduce-", "cleanup-enforce-", "eth2-pass-", "x-reach-", "meshproof-"]),
     ("Orchestrators", ["co-orch-", "rook-"]),
 ]
+
+for _kv in filter(None, os.environ.get("ROOK_REPORT_CLUSTERS", "").split(",")):
+    _c, _, _p = _kv.partition("=")
+    if _p:
+        for _i, (_n, _ps) in enumerate(CLUSTERS):
+            if _n == _c:
+                CLUSTERS[_i] = (_n, _ps + [_p]); break
+        else:
+            CLUSTERS.insert(0, (_c, [_p]))
 
 WORDS = {"rook": "Orchestrators", "sterling": "Sterling", "wren": "Wren", "kestrel": "Crypto", "iris": "Film"}
 
@@ -35,10 +50,17 @@ def cluster(name):
     return "Other"
 
 def sh(*a):
+    cmd = " ".join(a[:3])
     try:
-        return subprocess.run(a, capture_output=True, text=True, timeout=30).stdout
-    except Exception:
+        p = subprocess.run(a, capture_output=True, text=True, timeout=30)
+    except Exception as e:
+        FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} {type(e).__name__}: {e}")
         return ""
+    if p.returncode != 0:
+        err = (p.stderr.strip().splitlines() or [""])[0]
+        FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} exit {p.returncode}: {err}")
+        return ""
+    return p.stdout
 
 def lines(path):
     try:
@@ -88,8 +110,11 @@ def sessions():
                         by=s.get("by", ""), title=s.get("title", ""), cl=cluster(n)))
     return sorted(out, key=lambda x: (x["cl"], x["name"]))
 
+def working(s):
+    return s["status"] in ("busy", "shell")
+
 def parked(s):
-    return s["status"] != "busy" and s["idle"] is not None and s["idle"] > PARK_H * 3600
+    return not working(s) and s["idle"] is not None and s["idle"] > PARK_H * 3600
 
 def asks():
     """Rows of ASKS.md: (line_no, id, date, words, owner, owed, state_text, last_update_ts)."""
@@ -166,7 +191,12 @@ def todos():
     return out
 
 # ---------- sections ----------
+def down(title, key):
+    if key in FAILED:
+        print(f"## {title}\n  {FAILED[key]}\n"); return True
+
 def sec_fleet(S):
+    if down("FLEET", "crss"): return
     print(f"## FLEET  ({len(S)} sessions; idle = last transcript write; spawned-by from crss ls; table: FLEET_TABLE.md)")
     ft = lines(f"{LED}/FLEET_TABLE.md")
     if ft: print(f"   campaign table: {src('FLEET_TABLE.md', 1)} {trunc(ft[0], 90)}")
@@ -179,6 +209,7 @@ def sec_fleet(S):
     print()
 
 def sec_clusters(S, A):
+    if down("CLUSTERS", "crss"): return
     print("## CLUSTERS  (sessions idle/busy/parked | OPEN ASKS rows by owner cluster)")
     names = {s["name"] for s in S}
     oc = {}
@@ -191,11 +222,12 @@ def sec_clusters(S, A):
         g = [s for s in S if s["cl"] == c]
         n = lambda f: sum(1 for s in g if f(s))
         ids = oc.get(c, [])
-        print(f"  {c:<14} idle {n(lambda s: s['status']!='busy' and not parked(s))}  busy {n(lambda s: s['status']=='busy')}  "
+        print(f"  {c:<14} idle {n(lambda s: not working(s) and not parked(s))}  busy {n(working)}  "
               f"parked {n(parked)}  | open asks {len(ids)}" + (f" (#{', #'.join(ids[:8])}{'..' if len(ids)>8 else ''})" if ids else ""))
     print(f"  source: {src('ASKS.md', 1)} ({len(A)} rows parsed)\n")
 
 def sec_timers(T, limit=10):
+    if down("TIMERS", "systemctl"): return
     print(f"## TIMERS  (next {limit} dated/send timers, UTC; now {UTC:%m-%d %H:%MZ})")
     for t in T[:limit]:
         w = "WAKES session" if t["wakes"] else ("no session found" if t["tgt"] != "(script)" else "script, no wake")
@@ -230,7 +262,7 @@ def sec_forgotten(S, A, D):
         if not is_open(r): continue
         for tok in set(re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)+", r["owner"].lower())):
             s = byc.get(tok)
-            if s and s["status"] != "busy" and s["idle"] and s["idle"] > 86400:
+            if s and not working(s) and s["idle"] and s["idle"] > 86400:
                 n += 1; print(f"  idle {age(s['idle'])} owner {tok} holds OPEN ask #{r['id']}  [{src('ASKS.md', r['line'])}]")
     for d in D:
         if d["t"].timestamp() < NOW:
@@ -251,7 +283,7 @@ def main():
     if arg in ("asks", "all"): sec_asks(A, D)
     if arg in ("blockers", "all"): sec_blockers(todos())
     if arg in ("forgotten", "all"): sec_forgotten(S, A, D)
-    return 0
+    return 1 if FAILED else 0
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -4,22 +4,29 @@ set -u
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/rook-report.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/led" "$T/st" "$T/proj"
-printf '#!/bin/sh\necho '"'"'[{"name":"sterling-a-1","status":"idle","sid":"s1","dir":"/x","by":"Boss","title":"T"},{"name":"wren-b-1","status":"busy","sid":"s2","dir":"/y","by":"Boss","title":"W"}]'"'"'\n' >"$T/bin/crss"
+printf '#!/bin/sh\necho '"'"'[{"name":"zz-priv-1","status":"idle","sid":"s3","dir":"/z","by":"Boss","title":"P"},{"name":"sterling-a-1","status":"idle","sid":"s1","dir":"/x","by":"Boss","title":"T"},{"name":"wren-b-1","status":"shell","sid":"s2","dir":"/y","by":"Boss","title":"W"}]'"'"'\n' >"$T/bin/crss"
 printf '#!/bin/sh\necho "[]"\n' >"$T/bin/systemctl"; chmod +x "$T/bin/"*
 echo 'ARGS=(--model claude-opus-5-5 )' >"$T/st/sterling-a-1.env"
 cat >"$T/led/ASKS.md" <<'X'
 | id | date | words | owner | owed | state | ev | next |
-| 1 | 01-01 | old ask | sterling-a-1 | us | OPEN | e | - |
-| 2 | 01-01 | done ask | wren-b-1 | us | CLOSED | e | - |
+| 1 | 12-20 | old ask | sterling-a-1 | us | OPEN | e | - |
+| 2 | 12-20 | done ask | wren-b-1 | us | CLOSED | e | - |
 X
 printf '2020-01-01T00:00Z\tsterling-a-1\told deadline\n' >"$T/led/DEADLINES.tsv"
 printf -- '- [ ] do thing\n- [x] done thing\n' >"$T/led/OPERATOR_TODO.md"
-out=$(PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" all) || { echo "FAIL exit"; exit 1; }
+out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z ROOK_REPORT_CLUSTERS=Sterling=zz-priv- PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" all) || { echo "FAIL exit"; exit 1; }
 fail=0
-for w in 'sterling-a-1 .*opus-5-5' 'wren-b-1 .*busy' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past'; do
+for w in 'sterling-a-1 .*opus-5-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
   grep -Eq "$w" <<<"$out" || { echo "FAIL missing: $w"; fail=1; }
 done
 grep -q 'done ask' <<<"$out" && { echo "FAIL closed row listed"; fail=1; }
 grep -q 'done thing' <<<"$out" && { echo "FAIL checked todo listed"; fail=1; }
+# failed reads: UNAVAILABLE, no empty "none", exit 1, other sections still print
+printf '#!/bin/sh\necho boom >&2; exit 3\n' >"$T/bin/systemctl"
+o2=$(PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" all); rc=$?
+[ $rc = 1 ] || { echo "FAIL exit $rc, want 1"; fail=1; }
+grep -q 'UNAVAILABLE: systemctl --user list-timers exit 3: boom' <<<"$o2" || { echo "FAIL no UNAVAILABLE"; fail=1; }
+grep -A2 '## TIMERS' <<<"$o2" | grep -q none && { echo "FAIL empty none"; fail=1; }
+grep -q '## ASKS' <<<"$o2" || { echo "FAIL other sections dropped"; fail=1; }
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail
