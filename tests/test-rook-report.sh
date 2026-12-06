@@ -4,8 +4,17 @@ set -u
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/rook-report.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/led" "$T/st" "$T/proj"
-printf '#!/bin/sh\necho '"'"'[{"name":"zz-priv-1","status":"idle","sid":"s3","dir":"/z","by":"Boss","title":"P"},{"name":"sterling-a-1","status":"idle","sid":"s1","dir":"/x","by":"Boss","title":"T"},{"name":"wren-b-1","status":"shell","sid":"s2","dir":"/y","by":"Boss","title":"W"}]'"'"'\n' >"$T/bin/crss"
-printf '#!/bin/sh\necho "[]"\n' >"$T/bin/systemctl"; chmod +x "$T/bin/"*
+printf '#!/bin/sh\necho '"'"'[{"name":"zz-priv-1","status":"idle","sid":"s3","dir":"/z","by":"Boss","title":"P"},{"name":"other-x-1","status":"idle","sid":"s4","dir":"'"$T"'/repo","by":"Boss","title":"G"},{"name":"sterling-a-1","status":"idle","sid":"s1","dir":"/x","by":"Boss","title":"T"},{"name":"wren-b-1","status":"shell","sid":"s2","dir":"/y","by":"Boss","title":"W"}]'"'"'\n' >"$T/bin/crss"
+printf '#!/bin/sh\necho "[]"\n' >"$T/bin/systemctl"
+cat >"$T/bin/gh" <<'X'
+#!/bin/sh
+case "$1 $2" in
+  "search prs") echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x","updatedAt":"2026-12-30T00:00:00Z"}]' ;;
+  "pr view") echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":"APPROVED","mergeable":"MERGEABLE"}' ;;
+esac
+X
+chmod +x "$T/bin/"*
+git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t.t commit -q --allow-empty -m one && echo x >"$T/repo/u.txt"
 echo 'ARGS=(--model claude-opus-5-5 )' >"$T/st/sterling-a-1.env"
 cat >"$T/led/ASKS.md" <<'X'
 | id | date | words | owner | owed | state | ev | next |
@@ -13,10 +22,10 @@ cat >"$T/led/ASKS.md" <<'X'
 | 2 | 12-20 | done ask | wren-b-1 | us | CLOSED | e | - |
 X
 printf '2020-01-01T00:00Z\tsterling-a-1\told deadline\n' >"$T/led/DEADLINES.tsv"
-printf -- '- [ ] do thing\n- [x] done thing\n' >"$T/led/OPERATOR_TODO.md"
+printf -- '- [ ] do thing\n- [x] done thing\n- [ ] wire USDC to desk\n' >"$T/led/OPERATOR_TODO.md"
 out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z ROOK_REPORT_CLUSTERS=Sterling=zz-priv- PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" all) || { echo "FAIL exit"; exit 1; }
 fail=0
-for w in 'sterling-a-1 .*opus-5-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
+for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +approved +3d' 'other-x-1 +no remote' 'total: 0 of 1 git' 'TIMERCOST' 'sterling-a-1 .*opus-5-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
   grep -Eq "$w" <<<"$out" || { echo "FAIL missing: $w"; fail=1; }
 done
 grep -q 'done ask' <<<"$out" && { echo "FAIL closed row listed"; fail=1; }
@@ -50,5 +59,30 @@ OUT=$(run timers); RC=$?; chk "timers w/ crss down" 1 'UNAVAILABLE: crss ls --js
 cp "$T/crss.good" "$T/bin/crss"
 printf '#!/bin/sh\n[ "$2" = cat ] && [ $# -lt 3 ] && { echo "Too few arguments." >&2; exit 1; }\necho "[]"\n' >"$T/bin/systemctl"
 OUT=$(run timers); RC=$?; chk "empty timer list" 0 '  none'
+# money: no match prints none; branches: remote with unpushed commit + dirty file; timercost: wakes vs scripts
+printf -- '- [ ] plain chore\n' >"$T/led2/OPERATOR_TODO.md"
+OUT=$(LEDG="$T/led2" run money); RC=$?; chk "money none" 0 '  none'
+git init -q --bare "$T/remote.git" && git -C "$T/repo" remote add origin "$T/remote.git" && git -C "$T/repo" push -q origin HEAD 2>/dev/null
+git -C "$T/repo" -c user.name=t -c user.email=t@t.t commit -q --allow-empty -m two
+OUT=$(run branches); RC=$?; chk "branches" 0 'other-x-1 .*unpushed 1  dirty 1'; chk "branches total" 0 'total: 1 of 1 git'
+NX=$(date -u -d 2027-01-02T12:00Z +%s)000000
+cat >"$T/bin/systemctl" <<X
+#!/bin/sh
+if [ "\$2" = list-timers ]; then echo '[{"unit":"rook-a.timer","next":$NX},{"unit":"rook-b.timer","next":$NX},{"unit":"rook-c.timer","next":1900000000000000}]'
+else printf '# /u/rook-a.timer\n# /u/rook-a.service\nExecStart=crss send sterling-a-1 hi\n# /u/rook-b.timer\n# /u/rook-b.service\nExecStart=/bin/true\n# /u/rook-c.timer\n# /u/rook-c.service\nExecStart=crss send sterling-a-1 hi\n'; fi
+X
+OUT=$(ROOK_REPORT_NOW=2027-01-02T00:00Z run timercost); RC=$?; chk "timercost" 0 'sterling-a-1 .* 1 wakes'; chk "timercost total" 0 'total: 1 wakes, 1 script runs'
+printf '#!/bin/sh\necho boom >&2; exit 5\n' >"$T/bin/gh"
+OUT=$(run prs); RC=$?; chk "gh down" 1 'UNAVAILABLE: gh search prs exit 5: boom'
+# branches: a failing repo (broken gitdir, no commits) is UNAVAILABLE, never "no remote" or clean
+printf '#!/bin/sh\necho "[]"\n' >"$T/bin/systemctl"
+rm -rf "$T/repo" && mkdir "$T/repo" && printf 'gitdir: /nonexistent\n' >"$T/repo/.git"
+OUT=$(run branches); RC=$?; chk "broken gitdir" 1 'UNAVAILABLE: git -C'
+grep -q 'no remote' <<<"$OUT" && { echo "FAIL broken gitdir said no remote"; fail=1; }
+rm -rf "$T/repo" && git init -q "$T/repo" && git -C "$T/repo" remote add origin "$T/remote.git"
+OUT=$(run branches); RC=$?; chk "no commits" 1 'UNAVAILABLE: git -C'
+# prs: a truncated list is never the total
+printf '#!/bin/sh\ncase "$1 $2" in "search prs") python3 -c '"'"'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"t","updatedAt":"2026-12-30T00:00:00Z"} for i in range(40)]))'"'"';; *) echo "{}";; esac\n' >"$T/bin/gh"
+OUT=$(run prs); RC=$?; chk "prs shown of" 0 '25 shown of 40 open'
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail

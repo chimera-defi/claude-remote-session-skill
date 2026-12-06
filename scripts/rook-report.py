@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""rook-report [fleet|clusters|timers|asks|blockers|forgotten|all]: one scannable report for the launcher.
+"""rook-report [fleet|clusters|timers|timercost|money|prs|branches|asks|blockers|forgotten|all]: one scannable report for the launcher.
 
 Reads, never writes: `crss ls --json`, $CRSS_STATE/NAME.env (model), session transcripts (idle time),
-`systemctl --user` timers, and the ledger files ASKS.md, DEADLINES.tsv, OPERATOR_TODO.md, FLEET_TABLE.md.
+`systemctl --user` timers, `gh` (open PRs), `git` (session dirs), and the ledger files ASKS.md, DEADLINES.tsv, OPERATOR_TODO.md, FLEET_TABLE.md.
 Env: LAUNCHER_LEDGER (default ~/.sessions/launcher-ledger), CRSS_STATE (default ~/.local/state/crss),
 CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g. 2027-01-02T00:00Z),
 ROOK_REPORT_CLUSTERS (extra name prefixes, "Cluster=prefix,Cluster=prefix"; default none). A failed read prints
@@ -119,7 +119,7 @@ def sessions():
             idle = NOW - os.path.getmtime(f"{PROJ}/{slug}/{s['sid']}.jsonl")
         except (OSError, KeyError):
             idle = None
-        out.append(dict(name=n, status=s.get("status", "?"), model=model, idle=idle,
+        out.append(dict(name=n, dir=s.get("dir", ""), status=s.get("status", "?"), model=model, idle=idle,
                         by=s.get("by", ""), title=s.get("title", ""), cl=cluster(n)))
     return sorted(out, key=lambda x: (x["cl"], x["name"]))
 
@@ -203,6 +203,38 @@ def todos():
             out.append((i, re.sub(r"^\s*[-*]\s*\[ \]\s*", "", ln)))
     return out
 
+def checks(rollup):
+    """pass/fail/pending/none from a statusCheckRollup list."""
+    st = set()
+    for c in rollup or []:
+        v = (c.get("conclusion") or c.get("state") or c.get("status") or "").upper()
+        st.add("fail" if v in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE") else
+               "pass" if v in ("SUCCESS", "NEUTRAL", "SKIPPED") else "pending")
+    return "fail" if "fail" in st else "pending" if "pending" in st else "pass" if st else "none"
+
+PRS_TOTAL = [0]
+
+def prs(cap=25, fetch=200):
+    raw = sh("gh", "search", "prs", "--author", "@me", "--state", "open", "--limit", str(fetch),
+             "--json", "repository,number,title,updatedAt")
+    try:
+        found = json.loads(raw or "[]")
+    except ValueError:
+        FAILED.setdefault("gh", "UNAVAILABLE: gh search prs malformed output"); return []
+    out = []
+    PRS_TOTAL[0] = f"{len(found)}+" if len(found) >= fetch else len(found)
+    for p in found[:cap]:
+        repo = p["repository"].get("nameWithOwner", "?")
+        try:
+            v = json.loads(sh("gh", "pr", "view", str(p["number"]), "-R", repo, "--json",
+                              "statusCheckRollup,reviewDecision,mergeable") or "{}")
+            up = datetime.strptime(p["updatedAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            v, up = {}, None
+        out.append(dict(ref=f"{repo}#{p['number']}", title=p["title"], checks=checks(v.get("statusCheckRollup")),
+                        review=v.get("reviewDecision") or "none", age=None if up is None else NOW - up))
+    return out
+
 # ---------- sections ----------
 SHOWN = []  # UNAVAILABLE messages printed; any makes the exit code 1
 
@@ -252,6 +284,53 @@ def sec_timers(T, limit=10):
     if not T: print("  none")
     print()
 
+MONEY_RE = re.compile(r"\$|USDC|order|sheet|IBKR|stop|close", re.I)
+
+def sec_money(B):
+    if down("MONEY", "OPERATOR_TODO.md"): return
+    m = [(i, t) for i, t in B if MONEY_RE.search(t)]
+    print(f"## MONEY  ({len(m)} cash/order items in OPERATOR_TODO.md)")
+    for i, t in m: print(f"  [ ] {trunc(t, 100)}  [{src('OPERATOR_TODO.md', i)}]")
+    if not m: print("  none")
+    print()
+
+def sec_prs(P):
+    if down("PRS", "gh"): return
+    tot = PRS_TOTAL[0]
+    print(f"## PRS  ({len(P)} shown of {tot} open, operator-authored; checks | review | age since update)")
+    for p in P:
+        print(f"  {trunc(p['ref'], 36):<36} {p['checks']:<7} {p['review'].lower():<17} {age(p['age']):>4}  {trunc(p['title'], 40)}")
+    if not P: print("  none")
+    print()
+
+def sec_branches(S):
+    rows, n, tot = [], 0, 0
+    for s in S:
+        d = s["dir"]
+        if not d or not os.path.exists(f"{d}/.git"): continue
+        n += 1
+        if not sh("git", "-C", d, "remote").strip():
+            rows.append(f"  {s['name']:<24} no remote"); continue
+        ahead = len(sh("git", "-C", d, "log", "HEAD", "--not", "--remotes", "--oneline").splitlines())
+        dirty = len(sh("git", "-C", d, "status", "--porcelain").splitlines())
+        if ahead or dirty:
+            tot += 1; rows.append(f"  {s['name']:<24} unpushed {ahead}  dirty {dirty}")
+    if down("BRANCHES", "git", "crss"): return
+    print("## BRANCHES  (sessions with unpushed commits or dirty files)")
+    print("\n".join(rows))
+    print(f"  total: {tot} of {n} git sessions have unsaved work\n")
+
+def sec_timercost(T, hours=48):
+    if down("TIMERCOST", "systemctl", "crss"): return
+    print(f"## TIMERCOST  (listed timers firing in the next {hours}h: session wakes per target, scripts)")
+    w, sc = {}, 0
+    for t in T:
+        if not NOW <= t["t"].timestamp() < NOW + hours * 3600: continue
+        if t["wakes"]: w[t["tgt"]] = w.get(t["tgt"], 0) + 1
+        else: sc += 1
+    for k, v in sorted(w.items(), key=lambda kv: (-kv[1], kv[0]))[:8]: print(f"  {k:<28} {v} wakes")
+    print(f"  total: {sum(w.values())} wakes, {sc} script runs" + ("" if w else "  (no session wakes)") + "\n")
+
 def sec_asks(A, D):
     if down("ASKS", "ASKS.md", "DEADLINES.tsv"): return
     o = [r for r in A if is_open(r)]
@@ -292,14 +371,19 @@ def sec_forgotten(S, A, D):
 
 def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if arg in ("-h", "--help") or arg not in ("fleet", "clusters", "timers", "asks", "blockers", "forgotten", "all"):
+    if arg in ("-h", "--help") or arg not in ("fleet", "clusters", "timers", "timercost", "money", "prs", "branches", "asks", "blockers", "forgotten", "all"):
         print(__doc__); return 0 if arg in ("-h", "--help") else 2
     S, A, D = sessions(), asks(), deadlines()
     names = {s["name"] for s in S}
     print(f"ROOK REPORT {UTC:%Y-%m-%d %H:%MZ}\n")
     if arg in ("fleet", "all"): sec_fleet(S)
     if arg in ("clusters", "all"): sec_clusters(S, A)
-    if arg in ("timers", "all"): sec_timers(timers(names))
+    T = timers(names) if arg in ("timers", "timercost", "all") else []
+    if arg in ("timers", "all"): sec_timers(T)
+    if arg in ("timercost", "all"): sec_timercost(T)
+    if arg in ("money", "all"): sec_money(todos())
+    if arg in ("prs", "all"): sec_prs(prs())
+    if arg in ("branches", "all"): sec_branches(S)
     if arg in ("asks", "all"): sec_asks(A, D)
     if arg in ("blockers", "all"): sec_blockers(todos())
     if arg in ("forgotten", "all"): sec_forgotten(S, A, D)
