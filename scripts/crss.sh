@@ -147,7 +147,7 @@ caller() { # who runs this: a given name, the caller's conversation id, or the s
 }
 
 cmd_spawn() {
-  local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' extra=() args=() sid by nm=${CRSS_NAMES:-auto}
+  local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' extra=() args=() sid nm=${CRSS_NAMES:-auto}
   [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
   [ -d "$dir" ] || die "no such dir: $dir"
   shift 2
@@ -182,6 +182,12 @@ cmd_spawn() {
   [ -n "$effort" ] && args+=(--effort "$effort")
   args+=("${extra[@]}")
   sid=$(python3 -c 'import uuid;print(uuid.uuid4())')
+  start_session "$n" "$dir" "$sid" "$nm" args "$wt" "$cm" "$title" "$brief"
+}
+
+start_session() {
+  local n=$1 dir=$2 sid=$3 nm=$4 wt=${6:-} cm=${7:-} title=${8:-} brief=${9:-} by
+  local -n argv=$5
   by=$(caller)
   mkdir -p "$CRSS_STATE"
   if [ -n "$brief" ]; then cp "$brief" "$CRSS_STATE/$n.brief"; brief=$CRSS_STATE/$n.brief; fi
@@ -190,7 +196,7 @@ cmd_spawn() {
     [ -n "$wt" ] && echo "WT=$(printf %q "$wt")"
     echo "SID=$sid"
     [ -z "$by" ] || echo "BY=$(printf %q "$by")"
-    echo "ARGS=($([ ${#args[@]} -gt 0 ] && printf '%q ' "${args[@]}"))"
+    echo "ARGS=($([ ${#argv[@]} -gt 0 ] && printf '%q ' "${argv[@]}"))"
     echo "ENVS=()"
     [ "$nm" = auto ] && echo "NAMES=auto"
     [ -n "$cm" ] && echo "CODE_MODE=1"
@@ -317,7 +323,7 @@ cmd_up() {
 
 # A transcript no crss session has becomes one: an env file with its id, and cmd_loop resumes it.
 cmd_adopt() { # SID NAME [DIR]
-  local s=${1:-} n=${2:-} dir=${3:-} fs=() x by args=()
+  local s=${1:-} n=${2:-} dir=${3:-} fs=() x args=()
   [[ $s =~ ^[0-9a-f-]{8,36}$ ]] || die "adopt: SID is a session id or its first 8 or more characters"
   [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
   if [ -e "$(envf "$n")" ] || tm has-session -t "=ah_$n" 2>/dev/null; then die "$n already exists"; fi
@@ -333,18 +339,9 @@ cmd_adopt() { # SID NAME [DIR]
   [ $(($(date +%s) - $(date -r "${fs[0]}" +%s))) -ge 120 ] || die "adopt: $s was written to under 2 minutes ago; something may still be running it"
   [ -n "$dir" ] || dir=$(tail -n 400 "${fs[0]}" | jq -rRn '[inputs | fromjson? | .cwd? // empty] | last // empty' 2>/dev/null || true)
   [ -d "$dir" ] || die "adopt: no such dir: '$dir' (give DIR)"
-  dir=$(cd "$dir" && pwd -P); by=$(caller)
+  dir=$(cd "$dir" && pwd -P)
   read -ra args <<<"${CRSS_DEFAULT_ARGS:-}"
-  mkdir -p "$CRSS_STATE"
-  {
-    echo "DIR=$(printf %q "$dir")"
-    echo "SID=$s"
-    [ -z "$by" ] || echo "BY=$(printf %q "$by")"
-    echo "ARGS=($([ ${#args[@]} -gt 0 ] && printf '%q ' "${args[@]}"))"
-    [ "${CRSS_NAMES:-auto}" != auto ] || echo "NAMES=auto"
-    echo "ENVS=()"
-  } >"$(envf "$n")"
-  cmd_up "$n"
+  start_session "$n" "$dir" "$s" "${CRSS_NAMES:-auto}" args
   echo "$n: adopted $s in $dir (tmux ah_$n, resumed by session id); crss send $n TEXT reaches it"
 }
 
