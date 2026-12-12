@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")/.."
+python3 -IB - <<'PY'
+import asyncio, base64, hashlib, importlib.util, json, os, subprocess, sys
+from types import SimpleNamespace as Obj
+from unittest.mock import patch
+
+path = "hooks/tg-approve/__init__.py"
+spec = importlib.util.spec_from_file_location("tg", path)
+tg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tg)
+tg.ADDRESS += f"-test-{os.getpid()}"
+tg.TIMEOUT = 2
+event = dict(hook_event_name="PermissionRequest", session_id="demo", cwd="/work",
+             permission_mode="default", tool_name="Bash", tool_input={"command":"make test"})
+for raw in ("{", "{}", json.dumps(dict(event, permission_mode="bypassPermissions",
+                                       tool_input={"command":"cd work && rm file"}))):
+    out = subprocess.run([sys.executable, "-IB", path], input=raw, text=True,
+                         check=True, capture_output=True, timeout=3)
+    assert not out.stderr and json.loads(out.stdout) == {"hookSpecificOutput":{
+        "hookEventName":"PermissionRequest","decision":{"behavior":"deny"}}}
+
+user = Obj(id=42, is_bot=False)
+msg = Obj(message_id=7, chat=Obj(type="private", id=42))
+class Bot:
+    async def send_message(self, **kw):
+        assert kw["chat_id"] == 42 and kw["protect_content"]
+        assert all(x in kw["text"] for x in ("demo", "make test", "Bash"))
+        self.markup = kw["reply_markup"]
+        sent.set()
+        return msg
+
+def button(text, **kw):
+    return Obj(text=text, **kw)
+
+telegram = Obj(InlineKeyboardButton=button, InlineKeyboardMarkup=lambda x:x[0],
+               WebAppInfo=lambda url:url, KeyboardButton=button, ReplyKeyboardMarkup=lambda x,**kw:x[0])
+sent = asyncio.Event()
+relay = tg.Relay(Bot(), 42, None)
+
+async def start():
+    relay.next_send = 0
+    sent.clear()
+    response = asyncio.create_task(tg.ask(event))
+    await asyncio.wait_for(sent.wait(), 1)
+    return response
+
+async def main():
+    async with await asyncio.start_unix_server(relay.request, tg.ADDRESS):
+        assert not await tg.ask(dict(event, tool_input={"command":"x"*4000}))
+        result = await start()
+        deny, allow = [b.callback_data for b in relay.bot.markup]
+        assert len(allow) <= 64 and not await tg.ask(event)
+        assert not relay.decide(Obj(id=41,is_bot=False), msg, allow, False)
+        assert not relay.decide(Obj(id=42,is_bot=True), msg, allow, False)
+        assert not relay.decide(user, Obj(message_id=9,chat=msg.chat), allow, False)
+        for chat in [Obj(type="group",id=42), Obj(type="private",id=40)]:
+            assert not relay.decide(user, Obj(message_id=7,chat=chat), allow, False)
+        assert not relay.decide(user, msg, allow, True)
+        assert not relay.decide(user, msg, "allow", False)
+        assert relay.decide(user, msg, deny, False)
+        assert not relay.decide(user, msg, allow, False)
+        assert not await result
+        result = await start()
+        assert not relay.decide(user, msg, allow, False)
+        assert relay.decide(user, msg, relay.bot.markup[1].callback_data, False)
+        assert await result
+        relay.url = "https://example.org/app"
+        result = await start()
+        data = base64.urlsafe_b64decode(relay.bot.markup[0].web_app.split("#request=")[1])
+        assert b"make test" in data
+        key = "crss:" + hashlib.sha256(data).hexdigest()[:32]
+        assert not relay.decide(user, msg, key+":allow", False)
+        assert relay.decide(user, msg, key+":allow", True)
+        assert await result
+        tg.TIMEOUT = .08
+        result = await start()
+        key = relay.key
+        assert not await result
+        assert not relay.decide(user, msg, key+":allow", True)
+        relay.next_send = 0
+        with patch.object(relay.bot, "send_message", side_effect=OSError):
+            assert not await tg.ask(event)
+    assert not await tg.ask(event)
+
+with patch.dict(sys.modules, telegram=telegram):
+    asyncio.run(main())
+print("test-tg-approve: PASS")
+PY
