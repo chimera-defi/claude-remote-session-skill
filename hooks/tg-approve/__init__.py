@@ -1,0 +1,178 @@
+"""Run as a PermissionRequest command or load as a Hermes Telegram plugin."""
+import asyncio
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import secrets
+import socket
+import struct
+import sys
+import time
+
+ADDRESS = f"\0crss-tg-approve-{os.getuid()}"
+TIMEOUT = 60
+
+
+def check_peer(writer):
+    sock = writer.get_extra_info("socket")
+    _, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    if uid != os.getuid():
+        raise PermissionError
+
+
+def prompt(event):
+    tool, args, sid = event["tool_name"], event["tool_input"], event["session_id"]
+    if (event["hook_event_name"] != "PermissionRequest" or not isinstance(args, dict)
+            or not all(isinstance(s, str) and s.strip() for s in (tool, sid, event["cwd"]))):
+        raise ValueError
+    if tool == "Bash":
+        cmd = args["command"]
+        if not isinstance(cmd, str) or not cmd.strip():
+            raise ValueError
+        if event["permission_mode"] == "bypassPermissions" and re.search(r"(?<![\w.-])rm(?![\w.-])", cmd):
+            raise ValueError  # preserve rm-prompt-deny even if hooks race
+    return json.dumps({"tool": tool, "session": sid, "cwd": event["cwd"], "input": args}, indent=2)
+
+
+async def ask(event):
+    try:
+        return await exchange(event)
+    except (TimeoutError, OSError, ValueError, TypeError, KeyError):
+        return False
+
+
+async def exchange(event):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + TIMEOUT
+    async with asyncio.timeout_at(deadline):
+        body = prompt(event)
+        if len(body) > 3700:
+            return False
+        reader, writer = await asyncio.open_unix_connection(ADDRESS)
+        try:
+            check_peer(writer)
+            writer.write(json.dumps([deadline, body]).encode() + b"\n")
+            await writer.drain()
+            return await reader.readline() == b"allow\n" and loop.time() < deadline
+        finally:
+            writer.close()
+
+
+class Relay:
+    def __init__(self, bot, owner, app_url):
+        self.bot, self.owner, self.url = bot, owner, app_url
+        self.pending = None
+        self.next_send = 0
+
+    async def request(self, reader, writer):
+        try:
+            check_peer(writer)
+            async with asyncio.timeout(2):
+                deadline, body = json.loads(await reader.readline())
+            now = asyncio.get_running_loop().time()
+            if self.pending or now < self.next_send or not now < deadline <= now + TIMEOUT:
+                return
+            self.pending = asyncio.get_running_loop().create_future()
+            self.mid = None
+            self.deadline = deadline
+            try:
+                async with asyncio.timeout_at(deadline):
+                    expires = int(time.time() + deadline - now)
+                    until = time.strftime("%H:%M:%SZ", time.gmtime(expires))
+                    text = (f"Claude Code · {secrets.token_hex(16)}\n{body}\n"
+                            f"Deny by default · expires {until}")
+                    payload = f"{expires}\n{text}".encode()
+                    self.key = "crss:" + hashlib.sha256(payload).hexdigest()[:32]
+                    markup = self.keyboard(payload)
+                    self.next_send = now + 1
+                    msg = await self.bot.send_message(chat_id=self.owner, text=text,
+                                                      reply_markup=markup, protect_content=True,
+                                                      disable_web_page_preview=True, parse_mode=None)
+                    self.mid = msg.message_id
+                    if await self.pending and asyncio.get_running_loop().time() < deadline:
+                        writer.write(b"allow\n")
+                        await writer.drain()
+            finally:
+                self.pending = None
+        except Exception:
+            pass  # EOF denies. Never log prompt or transport exceptions.
+        finally:
+            writer.close()
+
+    def keyboard(self, payload):
+        from telegram import (InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
+                              ReplyKeyboardMarkup, WebAppInfo)
+        if self.url:
+            if not self.url.startswith("https://") or "#" in self.url:
+                raise ValueError
+            url = self.url + "#request=" + base64.urlsafe_b64encode(payload).decode()
+            if len(url) > 2000:
+                raise ValueError
+            button = KeyboardButton("Review request", web_app=WebAppInfo(url))
+            return ReplyKeyboardMarkup([[button]], resize_keyboard=True, one_time_keyboard=True)
+        return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=self.key + ":" + action)
+                                      for label, action in (("Deny", "deny"), ("Allow once", "allow"))]])
+
+    def decide(self, user, msg, data, web):
+        if (not self.pending or self.pending.done() or not self.mid or web != bool(self.url)
+                or asyncio.get_running_loop().time() >= self.deadline
+                or not user or user.is_bot or user.id != self.owner or not msg
+                or msg.chat.type != "private" or msg.chat.id != self.owner
+                or (not web and msg.message_id != self.mid)
+                or data not in (self.key + ":allow", self.key + ":deny")):
+            return False
+        self.pending.set_result(data == self.key + ":allow")
+        return True
+
+    async def serve(self, app):
+        async with asyncio.timeout(90):
+            while not app.running:
+                await asyncio.sleep(.2)
+        async with await asyncio.start_unix_server(self.request, ADDRESS):
+            while app.running:
+                await asyncio.sleep(1)
+
+
+def register(ctx):
+    from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, MessageHandler, filters
+
+    def attach(app, adapter):
+        handler = Path(__file__).resolve().parents[2] / "hooks/wren-approve/handler.py"
+        home, users = runpy.run_path(str(handler))["operator_identity"]()
+        if not home.isdecimal() or int(home) <= 0 or users != {home}:
+            return
+        relay = Relay(app.bot, int(home), os.getenv("TG_APPROVE_APP"))
+
+        async def callback(update, context):
+            q = update.callback_query
+            ok = relay.decide(q.from_user, q.message, q.data, False)
+            await asyncio.sleep(max(0, relay.next_send - asyncio.get_running_loop().time()))
+            relay.next_send = asyncio.get_running_loop().time() + 1
+            await q.answer("Received" if ok else "Unavailable")
+            raise ApplicationHandlerStop
+
+        async def web(update, context):
+            msg = update.message
+            if msg and msg.web_app_data.data.startswith("crss:"):
+                if not msg.sender_chat and not msg.forward_origin and not msg.via_bot:
+                    relay.decide(msg.from_user, msg, msg.web_app_data.data, True)
+                raise ApplicationHandlerStop
+
+        app.add_handler(CallbackQueryHandler(callback, pattern="^crss:"), group=-101)
+        app.add_handler(MessageHandler(filters.StatusUpdate.WEB_APP_DATA, web), group=-101)
+        relay.task = asyncio.create_task(relay.serve(app))
+
+    ctx.register_telegram_handler(attach)
+
+
+if __name__ == "__main__":
+    try:
+        allowed = asyncio.run(ask(json.load(sys.stdin)))
+    except (Exception, KeyboardInterrupt):
+        allowed = False
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                      "decision": {"behavior": "allow" if allowed else "deny"}}}))

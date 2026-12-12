@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Claude Code · Permission request</title>
+<style>
+:root {color-scheme:light dark; font:16px/1.5 system-ui; color:light-dark(#192e37,#ecf2f5); background:light-dark(#f4f6f7,#121b21)}
+body {margin:0 auto; max-width:38rem; padding:24px 18px}
+header {display:flex; justify-content:space-between; color:light-dark(#32604f,#94dec4); font-weight:600}
+h1 {overflow-wrap:anywhere; font-size:1.55rem; font-weight:500; margin:1.3rem 0 .6rem}
+#context {overflow-wrap:anywhere; margin:0 0 24px}
+pre {white-space:pre-wrap; overflow-wrap:anywhere; padding:16px; border-radius:12px; background:light-dark(white,#202f38); font:16px/1.6 monospace}
+footer {display:flex; gap:12px}
+button {flex:1; min-height:52px; border:1px solid currentColor; border-radius:12px; color:inherit; background:none; font:600 16px system-ui}
+#allow {color:white; background:#12654f; border-color:#12654f}
+button:focus-visible {outline:3px solid #529dde; outline-offset:3px}
+button:disabled {opacity:.55}
+</style>
+<script src="https://telegram.org/js/telegram-web-app.js?65"></script>
+</head>
+<body>
+<header>Claude Code <span id="clock"></span></header>
+<h1 id="heading">Permission request</h1>
+<p id="context"></p>
+<pre id="promptText">Open a request in Telegram.</pre>
+<p id="status" role="status">No answer means deny.</p>
+<footer><button disabled id="deny">Deny</button><button disabled id="allow">Allow once</button></footer>
+<script>
+const byId = id => document.getElementById(id);
+const app = window.Telegram?.WebApp;
+async function review() {
+  const request = new URLSearchParams(location.hash.slice(1)).get("request");
+  if (!request) return;
+  const raw = atob(request.replaceAll("-", "+").replaceAll("_", "/"));
+  const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
+  const [expires, title, ...lines] = new TextDecoder("utf-8", {fatal:true}).decode(bytes).split("\n");
+  if (!/^\d+$/.test(expires) || !/^Claude Code · [a-f0-9]{32}$/.test(title)) return;
+  const body = lines.slice(0,-1).join("\n");
+  const {tool, session, cwd} = JSON.parse(body);
+  const literal = s => JSON.stringify(s, null, 2).replace(/[\u007f-\uffff]/g, c =>
+    "\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
+  byId("heading").textContent = "Allow "+literal(tool)+" once?";
+  byId("context").textContent = "Session "+literal(session)+" in "+literal(cwd);
+  // Show the exact serialized input, including integers beyond JS precision.
+  const marker = '\n  "input": ';
+  if (!body.includes(marker)) return;
+  byId("promptText").textContent = body.split(marker)[1].slice(0,-2).replace(/^  /gm, "");
+  if (!app) byId("status").textContent = "Open this request in Telegram.";
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const key = Array.from(hash.slice(0,16), b => b.toString(16).padStart(2,"0")).join("");
+  const left = () => Math.ceil((Number(expires)*1000 - Date.now())/1000);
+  function refresh(sent = false) {
+    const active = !sent && left() > 0;
+    byId("clock").textContent = active ? left()+"s left" : sent ? "Submitted" : "Expired";
+    byId("allow").disabled = byId("deny").disabled = !active || !app;
+    if (!active) clearInterval(timer);
+  }
+  const timer = setInterval(refresh, 500);
+  refresh();
+  for (const action of ["allow","deny"]) byId(action).onclick = event => {
+    if (!event.isTrusted || event.currentTarget.disabled || left() <= 0) return;
+    refresh(true);
+    app.sendData("crss:"+key+":"+action);
+  };
+  app?.ready();
+}
+review().catch(() => { byId("status").textContent = "Cannot read this request."; });
+</script>
+</body></html>
