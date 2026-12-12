@@ -109,10 +109,28 @@ you send ([troubleshooting](references/troubleshooting.md#compact-or-recycle)). 
 
 ## Setup
 
+From the checkout root, add `~/.local/bin` to your PATH and install the files.
+
 ```bash
+mkdir -p ~/.local/bin ~/.config/systemd/user
 install -m 755 scripts/crss.sh ~/.local/bin/crss
-install -m 755 scripts/crss-compat.sh ~/.local/bin/crss-compat   # only if old callers exist
 install -m 644 systemd/crss-up.service systemd/crss-up.timer ~/.config/systemd/user/
+```
+
+For legacy callers, install the compatibility script and create the missing
+links listed in [Deploying](CLAUDE.md#deploying). Check existing links first.
+
+```bash
+install -m 755 scripts/crss-compat.sh ~/.local/bin/crss-compat
+for cmd in new-session session-send session-handoff session-doctor session-preserve; do
+  ln -sT crss-compat "$HOME/.local/bin/$cmd"
+done
+```
+
+To activate automatic session recovery, enable the timer. Lingering lets the
+user manager start at boot.
+
+```bash
 systemctl --user daemon-reload && systemctl --user enable --now crss-up.timer
 loginctl enable-linger "$USER"   # start at boot without a login
 ```
