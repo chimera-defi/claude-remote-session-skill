@@ -63,6 +63,8 @@ while True:
                 tr.write(json.dumps({"type": "assistant", "message": {"stop_reason": "tool_use"}}) + "\n" + json.dumps({"type": "assistant", "isSidechain": True, "message": {"stop_reason": "end_turn"}}) + "\n")
                 tr.close(); w("shell"); continue
             tr.close()
+            if msg == "hold-busy": w("busy"); continue  # stay busy until the handoff check releases us
+            if msg == "release-busy": w("idle"); continue
             w("shell" if msg == "run-shell" else "busy"); threading.Timer(2, w, ["idle"]).start()
         else: buf, d = buf + ("\n" if d[0] == "\r" else d[0]), d[1:]
     os.write(1, ("\r\n\x1b[39m\u276f \xa0" + ("" if buf or os.path.exists(os.environ["FAKE_LOG"] + ".noghost") else "\x1b[2mghost text\x1b[22m") + buf.replace("\n", "\r\n") + "\r\n" + "\u2500" * 20).encode())  # the input box, as the TUI draws it
@@ -135,8 +137,9 @@ check "new-session: starts log names session and rundir" grep -qF "session=$S ru
 check "new-session: haiku, brief with launcher line" wait_for 10 "grep -qE '\"haiku\".*Launcher: ah_a1[.]' '$FAKE_LOG.args'"
 idle "${S#ah_}"
 out=$("$T/bin/session-handoff" ready "$S"); check "session-handoff ready: idle is SAFE" [ "$out" = "ready: $S SAFE" ]
-out=$("$T/bin/session-send" "$S" hello); check "session-send: tmux name accepted, delivered" [ "$out" = delivered ]
+out=$("$T/bin/session-send" "$S" hold-busy); check "session-send: tmux name accepted, delivered" [ "$out" = delivered ]
 out=$("$T/bin/session-handoff" ready "$S"); check "session-handoff ready: busy gives reason=busy" grep -q 'reason=busy' <<<"$out"
+tmux -L "$SOCK" send-keys -t "=$S:" release-busy Enter
 d=${S##*lane-}; out=$("$T/bin/new-session" --dry-run proj workspace --alias lane)
 check "new-session: a taken name gets -2" bash -c "[ '$out' = 'SESSION=ah_lane-$d-2' ] || [ '$d' != \"\$(date +%m%d-%H%M)\" ]"
 tmux -L "$SOCK" new-session -d -s ah_ext -x 80 -y 20 "$T/claude --session-id 00000000-0000-4000-8000-000000000000"
@@ -321,6 +324,7 @@ check "ls --hours and --tmp imply --all" [ "$("$C" ls --hours 48 2>/dev/null | g
 out=$("$C" adopt a0000001 ad0 2>&1); check "adopt: refused while a running claude has the id, pid named" bash -c '[ "$1" = 1 ] && [[ $2 == *"live in pid '"$LP"' (idle)"* ]] && [ ! -e "$CRSS_STATE/ad0.env" ]' _ "$?" "$out"
 out=$("$C" adopt 99999999 ad0 2>&1); check "adopt: no such transcript" [ "$?/$out" = "1/crss: adopt: 0 transcripts match 99999999" ]
 cp "$Q/c0000001$X.jsonl" "$Q/c0000001${X%1}2.jsonl"; out=$("$C" adopt c0000001 ad0 2>&1); check "adopt: an ambiguous prefix is refused" [ "$?/$out" = "1/crss: adopt: 2 transcripts match c0000001" ]
+touch -c "$Q/e0000001$X.jsonl" # earlier ls checks can take longer than the two-minute window
 out=$("$C" adopt e0000001 ad0 2>&1); check "adopt: a transcript written to in the last 2 minutes is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"under 2 minutes ago"* ]] && [ ! -e "$CRSS_STATE/ad0.env" ]' _ "$?" "$out"
 touch -d '-10 minutes' "$Q/e0000001$X.jsonl"
 BAD="$Q/bad00001-x;touch \$HOME\$(printf '\\057')pwned.jsonl"; tx x '-3 hours' "$T/work" cli "$END" "$BAD"; touch -d '-10 minutes' "$BAD"
