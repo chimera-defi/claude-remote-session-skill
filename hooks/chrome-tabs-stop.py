@@ -2,7 +2,7 @@
 """Stop hook: block once if the session left Chrome tabs open (interactive and `claude -p --chrome`).
 Open = tabs_create_mcp calls exceed tabs_close_mcp calls, or a tab-touching chrome call came after the last close."""
 import json, re, sys
-WAIT = re.compile(r"waiting (on|for) you|tell me when|(please|need you to).{0,60}(sign[- ]?in|log[- ]?in|2fa|code)|(sign[- ]?in|log[- ]?in|verification code|2fa) (is )?(needed|required|pending)", re.I)
+WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b", re.I)
 MSG = "close your Chrome tabs (tabs_context_mcp, tabs_close_mcp) before you finish"
 P = "mcp__claude-in-chrome__"
 TOUCH = {"tabs_create_mcp", "navigate", "computer", "form_input", "javascript_tool", "find",

@@ -23,5 +23,9 @@ chk refire-quiet quiet true
 { use tabs_create_mcp; } >"$T/t.jsonl"
 chk waiting-quiet quiet false "Please sign in, then tell me when done."
 chk done-block block false "Sign-in succeeded and the task is complete."
+chk review-block block false "Done. Please review the code changes"
+chk encoded-block block false "Finished. Please see the encoded results"
+chk tell-block block false "Done; tell me when you want the next step"
+chk nofield-block block false
 : >"$T/t.jsonl";                                                      chk no-chrome quiet false
 [ $fail = 0 ] && echo "test-chrome-tabs-stop: PASS"; exit $fail
