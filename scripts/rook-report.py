@@ -11,6 +11,7 @@ UNAVAILABLE for its section and the exit code is 1. Every item ends with its sou
 """
 import hashlib, json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
+from io import StringIO
 
 H = os.path.expanduser("~")
 LED = os.environ.get("LAUNCHER_LEDGER", f"{H}/.sessions/launcher-ledger")
@@ -58,7 +59,9 @@ def sh(*a, env=None):
         FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} {type(e).__name__}: {e}")
         return ""
     if p.returncode != 0:
-        err = (p.stderr.strip().splitlines() or [""])[0]
+        errors = p.stderr.strip().splitlines() or [""]
+        # A Python traceback puts the exception and failing ledger path last.
+        err = errors[-1] if a[0] == "asks-open" else errors[0]
         FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} exit {p.returncode}: {err}")
         return ""
     return p.stdout
@@ -148,7 +151,9 @@ def ask_cells():
         except FileNotFoundError:
             return records  # standalone JSON
         # Match asks-loop, including empty snapshots, which have no hash.
-        ids = re.findall(r"(?m)^\|[^\S\n]*(\d+[a-z]?)[^\S\n]*\|", data.decode("utf-8"))
+        # Match asks-open's line boundaries and decoding, but hash the original bytes.
+        text = StringIO(data.decode("utf-8", errors="replace"), newline=None)
+        ids = [m[1] for line in text if (m := re.match(r"^\|\s*(\d+[a-z]?)\s*\|", line))]
         if ids != [r["cells"][0] for r in records]:
             return None
         if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
