@@ -81,13 +81,13 @@ def turn(h, tail=1 << 20):
         return ""
 
 def turn_uses(h, tail=4 << 20):
-    """Tool uses and failed call IDs since the last real user message, from the last 4 MB."""
+    """Tool uses, failed call IDs and IDs of Writes that created a new file, since the last real user message, from the last 4 MB."""
     with open(h["transcript_path"], "rb") as f:
         f.seek(0, 2)
         f.seek(max(0, f.tell() - tail))
         lines = f.read().splitlines()
     uses = []
-    failed = set()
+    failed, created = set(), set()
     for line in reversed(lines):
         try:
             e = json.loads(line)
@@ -106,9 +106,13 @@ def turn_uses(h, tail=4 << 20):
                 continue
             if b.get("type") == "tool_use":
                 uses.append(b)
-            elif b.get("type") == "tool_result" and b.get("is_error") and b.get("tool_use_id"):
-                failed.add(b["tool_use_id"])
-    return uses, failed
+            elif b.get("type") == "tool_result" and b.get("tool_use_id"):
+                if b.get("is_error"):
+                    failed.add(b["tool_use_id"])
+                r = e.get("toolUseResult")
+                if isinstance(r, dict) and r.get("type") == "create":  # "update" means the file was there before this turn
+                    created.add(b["tool_use_id"])
+    return uses, failed, created
 
 def git(d, *a):
     return subprocess.run(["git", "-C", d] + list(a), capture_output=True, text=True, timeout=2).stdout.strip()
@@ -116,7 +120,7 @@ def git(d, *a):
 def contract(h, msg):
     """Reasons from this turn's work: missing end line, scratch files, tmp branches."""
     try:
-        uses, failed = turn_uses(h)
+        uses, failed, created = turn_uses(h)
         why, left = [], []
         cmd = lambda b: (b.get("input") or {}).get("command") or ""
         bg = lambda b: (b.get("input") or {}).get("run_in_background")
@@ -135,7 +139,7 @@ def contract(h, msg):
             try:
                 if b.get("id") in failed:
                     continue
-                if (b.get("name") == "Write" and fp.startswith("/") and not fp.startswith("/tmp/claude-") and SCRATCH.search(os.path.basename(fp))
+                if (b.get("name") == "Write" and b.get("id") in created and fp.startswith("/") and not fp.startswith("/tmp/claude-") and SCRATCH.search(os.path.basename(fp))
                         and os.path.exists(fp) and git(os.path.dirname(fp), "ls-files", "--others", "--exclude-standard", "--", fp)):
                     left.append("rm " + shlex.quote(fp))
                 if b.get("name") != "Bash":

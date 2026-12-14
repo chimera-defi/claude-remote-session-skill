@@ -17,6 +17,9 @@ use() {
   printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"%s","input":%s,"id":"%s"}]}}\n' \
     "$1" "$2" "${3:-tool}"
 }
+wrote() { # id create|update: the Write's tool_result row as Claude Code records it
+  printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s"}]},"toolUseResult":{"type":"%s"}}\n' "$1" "$2"
+}
 result() {
   printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":%s}]}}\n' \
     "$1" "$2"
@@ -60,7 +63,8 @@ edit | chk bullet-line quiet x "- cleaned up: nothing"
 { echo "$U"; use Bash '{"command":"make && make test"}'; } | chk and-and quiet x
 { echo "$U"; use Bash '{"command":"x","run_in_background":true}'; } | chk bg-flag block "cleaned up:"
 { echo "$U"; use Agent '{"run_in_background":true}'; } | chk bg-agent block "cleaned up:"
-{ echo "$U"; use Write "{\"file_path\":\"$R/notes.tmp\"}"; } | chk scratch block "rm $R/notes.tmp" "ok\ncleaned up: none"
+{ echo "$U"; use Write "{\"file_path\":\"$R/notes.tmp\"}"; wrote tool create; } | chk scratch block "rm $R/notes.tmp" "ok\ncleaned up: none"
+{ echo "$U"; use Write "{\"file_path\":\"$R/notes.tmp\"}"; wrote tool update; } | chk updated-scratch quiet x "ok\ncleaned up: none"
 write_error() {
   echo "$U"
   use Write "{\"file_path\":\"$R/notes.tmp\"}" failed
@@ -72,10 +76,11 @@ write_error | chk failed-write-no-line quiet x
 {
   echo "$U"
   use Write "{\"file_path\":\"$R/my notes.tmp\"}"
+  wrote tool create
 } | chk quoted-rm block "rm '$R/my notes.tmp'" "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/app.py\"}"; } | chk nonscratch quiet x "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/feedback-launcher-fans-out-lanes.md\"}"; } | chk word-not-scratch quiet x "ok\ncleaned up: none"
-{ echo "$U"; use Write "{\"file_path\":\"$R/tmp-notes.md\"}"; } | chk prefix-scratch block "rm $R/tmp-notes.md" "ok\ncleaned up: none"
+{ echo "$U"; use Write "{\"file_path\":\"$R/tmp-notes.md\"}"; wrote tool create; } | chk prefix-scratch block "rm $R/tmp-notes.md" "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/gone.tmp\"}"; } | chk removed quiet x "ok\ncleaned up: none"
 X=/tmp/claude-; { echo "$U"; use Write "{\"file_path\":\"${X}1/s/a.tmp\"}"; } | chk scratchpad quiet x "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git switch -c wip-x"}'; } | chk tmp-branch block "git -C $R branch -d wip-x" "ok\ncleaned up: none"
@@ -116,7 +121,7 @@ branch_error | chk failed-branch quiet x
 # review 12-14: unpushed work gets -d (refuses unmerged) and its count, never -D
 { echo "$U"; use Bash '{"command":"git checkout -b wip-y"}'; } | chk unpushed-branch block "branch -d wip-y (2 commits on no remote" "ok\ncleaned up: none"
 out=$(printf '{"session_id":"S1","stop_hook_active":true,"transcript_path":"%s","last_assistant_message":"x"}' "$T/t.jsonl" | python3 "$H"); [ -z "$out" ] || { echo "FAIL refire: $out"; fail=1; }
-{ echo "$U"; use Write "{\"file_path\":\"$R/notes.tmp\"}"; } >"$T/t.jsonl"
+{ echo "$U"; use Write "{\"file_path\":\"$R/notes.tmp\"}"; wrote tool create; } >"$T/t.jsonl"
 out=$(printf '{"session_id":"S1","cwd":"%s","transcript_path":"%s","last_assistant_message":"x"}' "$R" "$T/t.jsonl" | python3 "$H")
 case $out in *"cleaned up:"*"rm $R/notes.tmp"*) ;; *) echo "FAIL one-block: '$out'"; fail=1 ;; esac
 [ "$(printf %s "$out" | wc -l)" = 0 ] || { echo "FAIL one-block: not one line"; fail=1; }
