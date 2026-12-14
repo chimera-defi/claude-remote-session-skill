@@ -10,6 +10,22 @@ unset TMUX CLAUDE_CODE_SESSION_ID CRSS_BY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE; ex
 ln -s "$T/proj" "$HOME/.claude/projects" # a symlink, as on a host that keeps transcripts elsewhere
 trap 'tmux -L $SOCK kill-server 2>/dev/null; rm -rf "$T"' EXIT
 
+# SIGKILL bypasses the EXIT trap. The PID in the socket name belongs to the test.
+clean_stale_servers() {
+    local socket name pid
+    for socket in "${TMUX_TMPDIR:-/tmp}/tmux-$UID"/crss-test-*; do
+        [[ -S $socket && ! -L $socket ]] || continue
+        name=${socket##*/}
+        [[ $name =~ ^crss-test-([1-9][0-9]*)(-old)?$ ]] || continue
+        pid=${BASH_REMATCH[1]}
+        kill -0 "$pid" 2>/dev/null && continue
+        [[ -d /proc/$pid ]] && continue  # kill -0 can also fail for lack of permission
+        tmux -L "$name" kill-server 2>/dev/null
+        rm -f -- "$socket"
+    done
+}
+clean_stale_servers
+
 cat >"$T/claude" <<'PY'
 #!/usr/bin/env python3
 import json, os, sys, threading, tty, uuid
@@ -76,6 +92,22 @@ wait_for() { local _; for _ in $(seq "$1"); do eval "$2" && return 0; sleep 1; d
 st() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.status'; }
 sid() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.sid'; }
 idle() { wait_for 20 '[ "$(st '"$1"')" = idle ]'; }
+
+test_stale_servers() (
+    export TMUX_TMPDIR=$T
+    dead=crss-test-$(echo "$BASHPID")  # the command substitution has exited
+    tmux -L "$SOCK" new-session -d -s live || return 1
+    for name in "$dead" "$dead-old"; do
+        trap 'tmux -L "$SOCK" kill-server 2>/dev/null; tmux -L "$name" kill-server 2>/dev/null' EXIT
+        server=$(tmux -L "$name" new-session -dP -F '#{pid}') || return 1
+        kill -0 "$server" || return 1
+        clean_stale_servers
+        [[ ! -e $T/tmux-$UID/$name ]] || return 1
+        wait_for 5 '! kill -0 "$server" 2>/dev/null' || return 1
+    done
+    tmux -L "$SOCK" has-session -t live
+)
+check "cleanup: both stale servers and sockets gone, live owner untouched" test_stale_servers
 
 # 1. spawn, ls, send a multi-line file, restart keeps the session id
 "$C" spawn a1 "$T/work" -- --foo >/dev/null
