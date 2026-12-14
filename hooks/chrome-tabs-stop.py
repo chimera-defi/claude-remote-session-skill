@@ -89,6 +89,8 @@ def _procs(sid):
         try:
             pp[d] = rd(root, d, "stat").decode(errors="ignore").rsplit(")", 1)[1].split()[1]
             av[d] = [x.decode(errors="ignore") for x in rd(root, d, "cmdline").split(b"\0") if x]
+            if len(av[d]) == 1 and " " in av[d][0]:
+                av[d] = av[d][0].split()  # Chrome rewrites its argv into one space-joined string
             if b"CLAUDE_CODE_SESSION_ID=" + sid.encode() + b"\0" in rd(root, d, "environ") + b"\0":
                 tag.add(d)
         except Exception:
@@ -124,12 +126,17 @@ def _procs(sid):
             sc = next((x for x in b[1:] if not x.startswith("-")), "")
             return bool(SCRIPT.match(sc)) or "--serve" in a
         return False
+    kids = {}
+    for p in pp:
+        kids.setdefault(pp[p], []).append(p)
     hit = set()
     for p in pp:
         if p in tag and match(av.get(p, [])) and not skipped(p):
             hit.add(p)
         elif p not in tag and av.get(p) and os.path.basename(av[p][0]) in CHROME and match(av[p]):
             t = next((q for q in up(p) if q in tag), None)  # Chrome hides its tag: charge the tagged parent
+            if t is None and any(c in tag for c in kids.get(p, ())):
+                t = p  # `google-chrome ... &`: the shell is gone, but Chrome's helper children keep the tag
             if t and not skipped(t):
                 hit.add(t)
     roots = [p for p in sorted(hit, key=int) if not any(q in hit for q in list(up(p))[1:])]
