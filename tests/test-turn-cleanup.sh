@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stop hook, turn contract: edit turns need a "cleaned up:" line; scratch files and tmp branches are named (fixture transcripts).
 set -u
+shopt -s lastpipe  # chk must set fail in this shell
 H="$(cd "$(dirname "$0")/.." && pwd)/hooks/chrome-tabs-stop.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CRSS_PROC_ROOT="$T/proc" CLAUDE_PID=10; mkdir -p "$T/proc/10"
@@ -12,7 +13,14 @@ git -C "$R" switch -q -c wip-y; git -C "$R" -c user.name=t -c user.email=t@t com
 fail=0
 U='{"type":"user","message":{"content":"go"}}'
 TR='{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}'
-use() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"%s","input":%s}]}}\n' "$1" "$2"; }
+use() {
+  printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"%s","input":%s,"id":"%s"}]}}\n' \
+    "$1" "$2" "${3:-tool}"
+}
+result() {
+  printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":%s}]}}\n' \
+    "$1" "$2"
+}
 chk() { # name want(block|quiet) substring-or-x [last message] ; transcript on stdin
   cat >"$T/t.jsonl"
   out=$(printf '{"session_id":"S1","cwd":"%s","transcript_path":"%s","last_assistant_message":"%s"}' "$R" "$T/t.jsonl" "${4:-All done.}" | python3 "$H")
@@ -23,8 +31,15 @@ chk() { # name want(block|quiet) substring-or-x [last message] ; transcript on s
   esac
 }
 edit() { echo "$U"; use Edit '{"file_path":"/x/a.py"}'; echo "$TR"; }
+# A mismatched expectation must survive the pipeline and reach the script's exit.
+if (edit | chk wrong-substring block "impossible expectation"; exit "$fail") >"$T/mismatch"; then
+  echo "FAIL pipeline-status: chk lost a failure"
+  fail=1
+fi
 edit | chk edit-no-line block "cleaned up:"
 edit | chk edit-cleaned quiet x "Fixed.\ncleaned up: removed nothing"
+edit | chk trailing-blanks quiet x "Fixed.\ncleaned up: none\n  \n"
+edit | chk work-after-cleanup block "cleaned up:" "cleaned up: none\nMore work followed."
 edit | chk edit-kept quiet x "Fixed.\nkept running: 123, demo"
 edit | chk edit-waiting quiet x "Fixed.\nwaiting on operator"
 edit | chk midtext-block block "cleaned up:" "I have not cleaned up yet, sorry."
@@ -33,6 +48,11 @@ edit | chk bullet-line quiet x "- cleaned up: nothing"
 { echo "$U"; } | chk notools quiet x
 { echo "$U"; use Edit '{"file_path":"/x/a.py"}'; echo "$U"; use Read '{"file_path":"/x"}'; } | chk earlier-turn quiet x
 { echo "$U"; use Bash '{"command":"sleep 9 &"}'; } | chk bg-amp block "cleaned up:"
+{ echo "$U"; use Bash '{"command":"sleep 600 & echo $!"}'; } | chk bg-mid-command block "cleaned up:"
+{ echo "$U"; use Bash '{"command":"rg -n \"crss spawn\" SKILL.md"}'; } | chk quoted-spawn quiet x
+{ echo "$U"; use Bash "{\"command\":\"echo 'nohup agy codex exec setsid &'\"}"; } | chk quoted-words quiet x
+{ echo "$U"; use Bash '{"command":"crss spawn demo ."}'; } | chk real-spawn block "cleaned up:"
+{ echo "$U"; use Bash '{"command":"ls >& log; ls &> log; ls 2>&1"}'; } | chk redirects quiet x
 { echo "$U"; use Bash '{"command":"make && make test"}'; } | chk and-and quiet x
 { echo "$U"; use Bash '{"command":"x","run_in_background":true}'; } | chk bg-flag block "cleaned up:"
 { echo "$U"; use Agent '{"run_in_background":true}'; } | chk bg-agent block "cleaned up:"
@@ -43,6 +63,17 @@ edit | chk bullet-line quiet x "- cleaned up: nothing"
 { echo "$U"; use Write "{\"file_path\":\"$R/gone.tmp\"}"; } | chk removed quiet x "ok\ncleaned up: none"
 X=/tmp/claude-; { echo "$U"; use Write "{\"file_path\":\"${X}1/s/a.tmp\"}"; } | chk scratchpad quiet x "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git switch -c wip-x"}'; } | chk tmp-branch block "git -C $R branch -d wip-x" "ok\ncleaned up: none"
+branch_error() {
+  echo "$U"
+  use Bash '{"command":"git branch wip-x"}' failed
+  result failed true
+}
+branch_error | chk failed-branch quiet x
+{
+  branch_error
+  use Bash '{"command":"git branch wip-y"}' created
+  result created false
+} | chk successful-branch block "branch -d wip-y"
 { echo "$U"; use Bash "{\"command\":\"git -C $R branch wip-x\"}"; } | chk branch-C block "branch -d wip-x" "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git checkout -b feature/login"}'; } | chk feature-branch quiet x "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git branch -D wip-x"}'; } | chk delete-flag quiet x "ok\ncleaned up: none"

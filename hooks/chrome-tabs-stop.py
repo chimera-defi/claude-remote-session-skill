@@ -9,8 +9,9 @@ Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spaw
 import json, os, re, subprocess, sys
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
-DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?operator)", re.I | re.M)
-BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<!&)&\s*$")
+DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?operator)", re.I)
+QUOTED = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''', re.S)
+BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<![&<>|])&(?![&>])")
 BRANCH = re.compile(r"\bgit(?:\s+-C\s+(\S+))?\s+(?:switch\s+-c|checkout\s+-b|branch)\s+([^\s-]\S*)")
 TMPB = re.compile(r"(?<![a-z])(tmp|temp|scratch|wip|throwaway)(?![a-z])", re.I)
 SCRATCH = re.compile(r"^(tmp|temp|scratch)[-_.]|\.(tmp|temp|bak|orig|rej|swp)$|~$", re.I)  # prefix or suffix only: review 12-14 found word matches on real notes
@@ -80,12 +81,13 @@ def turn(h, tail=1 << 20):
         return ""
 
 def turn_uses(h, tail=4 << 20):
-    """-> tool_use blocks after the last real user message, from the transcript's last 4 MB."""
+    """Tool uses and failed call IDs since the last real user message, from the last 4 MB."""
     with open(h["transcript_path"], "rb") as f:
         f.seek(0, 2)
         f.seek(max(0, f.tell() - tail))
         lines = f.read().splitlines()
     uses = []
+    failed = set()
     for line in reversed(lines):
         try:
             e = json.loads(line)
@@ -94,8 +96,14 @@ def turn_uses(h, tail=4 << 20):
         c = (e.get("message") or {}).get("content")
         if e.get("type") == "user" and not (isinstance(c, list) and c and all(isinstance(b, dict) and b.get("type") == "tool_result" for b in c)):
             break
-        uses += [b for b in c if isinstance(b, dict) and b.get("type") == "tool_use"] if isinstance(c, list) else []
-    return uses
+        for b in c if isinstance(c, list) else []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                uses.append(b)
+            elif b.get("type") == "tool_result" and b.get("is_error") and b.get("tool_use_id"):
+                failed.add(b["tool_use_id"])
+    return uses, failed
 
 def git(d, *a):
     return subprocess.run(["git", "-C", d] + list(a), capture_output=True, text=True, timeout=2).stdout.strip()
@@ -103,12 +111,18 @@ def git(d, *a):
 def contract(h, msg):
     """Reasons from this turn's work: missing end line, scratch files, tmp branches."""
     try:
-        uses, why, left = turn_uses(h), [], []
+        uses, failed = turn_uses(h)
+        why, left = [], []
         cmd = lambda b: (b.get("input") or {}).get("command") or ""
         bg = lambda b: (b.get("input") or {}).get("run_in_background")
-        work = any(b.get("name") in ("Edit", "Write", "NotebookEdit") or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(cmd(b))))
-                   or (b.get("name") == "Agent" and bg(b)) for b in uses)
-        if work and not DONE.search(msg):
+        work = any(
+            b.get("name") in ("Edit", "Write", "NotebookEdit")
+            or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(QUOTED.sub(" ", cmd(b)))))
+            or (b.get("name") == "Agent" and bg(b))
+            for b in uses
+        )
+        last_line = msg.rstrip().rsplit("\n", 1)[-1]
+        if work and not DONE.match(last_line):
             why.append("end the turn with a 'cleaned up: <what you removed>' line (or 'kept running: <pid, reason>' / 'waiting on operator')")
         for b in uses:
             fp = (b.get("input") or {}).get("file_path") or ""
@@ -116,7 +130,9 @@ def contract(h, msg):
                 if (b.get("name") == "Write" and fp.startswith("/") and not fp.startswith("/tmp/claude-") and SCRATCH.search(os.path.basename(fp))
                         and os.path.exists(fp) and git(os.path.dirname(fp), "ls-files", "--others", "--exclude-standard", "--", fp)):
                     left.append("rm " + fp)
-                for d, n in BRANCH.findall(cmd(b)) if b.get("name") == "Bash" else []:
+                if b.get("name") != "Bash" or b.get("id") in failed:
+                    continue
+                for d, n in BRANCH.findall(cmd(b)):
                     d = os.path.abspath(os.path.join(h.get("cwd") or "/", d))
                     if TMPB.search(n) and git(d, "rev-parse", "--verify", "-q", "refs/heads/" + n):
                         k = git(d, "rev-list", "--count", n, "--not", "--remotes")
