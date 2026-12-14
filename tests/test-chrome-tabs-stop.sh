@@ -41,11 +41,23 @@ chk split-block block false "I will resume after that."
 { use tabs_create_mcp; say "Please sign in."; } >"$T/t.jsonl";               nf fallback-quiet quiet
 { use tabs_create_mcp; say "All done, nothing pending."; } >"$T/t.jsonl";    nf fallback-block block
 { use tabs_create_mcp; say "Please sign in."; use navigate; } >"$T/t.jsonl"; nf tool-clears-wait block
-{ use tabs_create_mcp; say "Please sign in."; echo '{"type":"user","message":{"content":"done"}}'; } >"$T/t.jsonl"; nf user-clears-wait block
+{ use tabs_create_mcp; say "Please sign in."; echo '{"type":"user","message":{"content":"done"}}'; } >"$T/t.jsonl"; nf user-turn-keeps-wait quiet
 { use tabs_create_mcp; say "Please sign in."; echo '{"type":"user","message":{"content":"done"}}'; two "Please sign in again." "Waiting."; } >"$T/t.jsonl"; nf rewait-quiet quiet
 { use tabs_create_mcp; say "Please sign in."; say "I will resume after that."; } >"$T/t.jsonl"; nf split-rows-quiet quiet
 { use tabs_create_mcp; echo '{"type":"assistant","message":{"content":[{"type":"text","text":null}]}}'; } >"$T/t.jsonl"; nf null-text-block block
 { use tabs_create_mcp; } >"$T/t.jsonl"; chk want-login-not-wait block false "Done. Let me know when you want to log in to the other account next time."
 { use tabs_create_mcp; } >"$T/t.jsonl"; chk need-signin-not-wait block false "Done. Let me know when you need me to sign in again."
+# live 12-13 (Rook): "Sign in, then tell me" was not a wait, and two unrelated asks after it ended the wait; on the third block it closed his tabs
+U() { printf '{"type":"user","message":{"content":"%s"}}\n' "$1"; }
+{ use tabs_create_mcp; use navigate; } >"$T/t.jsonl"
+chk then-tell-quiet quiet false 'The pages are open. **Sign in, then tell me \"signed in\" (5 tabs):** 1. AWS'
+{ use tabs_create_mcp; use navigate; say "Sign in, then tell me signed in (5 tabs)."; U "make tutor articles"; say "A new session is doing this."; } >"$T/t.jsonl"
+chk later-ask-keeps-wait quiet false "A new session is doing this."
+{ use tabs_create_mcp; use navigate; say "Sign in, then tell me signed in."; U "x"; use tabs_context_mcp; say "Still on the login pages."; } >"$T/t.jsonl"
+chk context-keeps-wait quiet false "Still on the login pages."
+{ use tabs_create_mcp; say "Sign in, then tell me signed in."; U "signed in"; use get_page_text; say "AWS case read."; } >"$T/t.jsonl"
+chk chrome-use-ends-wait block false "AWS case read."
+{ use tabs_create_mcp; say "Sign-in succeeded. Let me know when you need another export."; U "x"; say "ok"; } >"$T/t.jsonl"
+chk done-text-no-wait block false "ok"
 { :; } >"$T/t.jsonl";                                                      chk no-chrome quiet false
 [ $fail = 0 ] && echo "test-chrome-tabs-stop: PASS"; exit $fail
