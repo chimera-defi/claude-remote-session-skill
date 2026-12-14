@@ -5,7 +5,11 @@ Also blocks once while this session still owns servers/render workers/Chrome (en
 root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped."""
 import json, os, re, sys
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b"
-                  r"|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether)\b)|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
+                  r"|\b(sign|log)[- ]?in\b"
+                  # Stop at a completion word before the ask, but allow "tell me when done".
+                  r"(?:(?!\b(succeeded|done|complete|worked)\b)[^.!?\n]){0,30}"
+                  r"\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)"
+                  r"|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell"}
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")

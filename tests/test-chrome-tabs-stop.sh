@@ -55,6 +55,16 @@ chk then-tell-quiet quiet false 'The pages are open. **Sign in, then tell me \"s
 chk let-me-check-block block false 'After login, let me check the dashboard.'
 chk tell-me-if-block block false 'Sign-in worked, tell me if the page looks right.'
 chk tell-me-what-block block false 'Merged the login page PR, tell me what to do next.'
+chk comma-block block false 'Sign-in succeeded, let me know when you need another export.'
+chk succeeded-block block false 'Sign-in succeeded, let me know your next step.'
+chk done-login-block block false 'Login is done, tell me your next step.'
+chk complete-block block false 'Sign-in is complete, let me know your preference.'
+chk worked-block block false 'Login worked, tell me your preference.'
+chk when-need-block block false 'After login, let me know when you need another export.'
+chk when-want-block block false 'After sign-in, tell me when you want another export.'
+chk signed-in-quiet quiet false "Sign in, then tell me 'signed in'"
+chk please-sign-in-quiet quiet false 'Please sign in and let me know'
+chk login-then-quiet quiet false 'log in, then let me know'
 chk let-me-know-quiet quiet false 'Log in to Porkbun and let me know.'
 { use tabs_create_mcp; use navigate; say "Sign in, then tell me signed in (5 tabs)."; U "make tutor articles"; say "A new session is doing this."; } >"$T/t.jsonl"
 chk later-ask-keeps-wait quiet false "A new session is doing this."
