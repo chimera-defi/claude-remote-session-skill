@@ -23,7 +23,9 @@ cat >"$T/led/ASKS.md" <<'X'
 X
 printf '2020-01-01T00:00Z\tsterling-a-1\told deadline\n' >"$T/led/DEADLINES.tsv"
 printf -- '- [ ] do thing\n- [x] done thing\n- [ ] wire USDC to desk\n' >"$T/led/OPERATOR_TODO.md"
-out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z ROOK_REPORT_CLUSTERS=Sterling=zz-priv- PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" all) || { echo "FAIL exit"; exit 1; }
+LEDG="$T/led"
+run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$LEDG" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" "$@"; }
+out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z ROOK_REPORT_CLUSTERS=Sterling=zz-priv- run all) || { echo "FAIL exit"; exit 1; }
 fail=0
 for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +approved +3d' 'other-x-1 +no remote' 'total: 0 of 1 git' 'TIMERCOST' 'sterling-a-1 .*opus-5-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
   grep -Eq "$w" <<<"$out" || { echo "FAIL missing: $w"; fail=1; }
@@ -32,13 +34,12 @@ grep -q 'done ask' <<<"$out" && { echo "FAIL closed row listed"; fail=1; }
 grep -q 'done thing' <<<"$out" && { echo "FAIL checked todo listed"; fail=1; }
 # failed reads: UNAVAILABLE, no empty "none", exit 1, other sections still print
 printf '#!/bin/sh\necho boom >&2; exit 3\n' >"$T/bin/systemctl"
-o2=$(PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" all); rc=$?
+o2=$(run all); rc=$?
 [ $rc = 1 ] || { echo "FAIL exit $rc, want 1"; fail=1; }
 grep -q 'UNAVAILABLE: systemctl --user list-timers exit 3: boom' <<<"$o2" || { echo "FAIL no UNAVAILABLE"; fail=1; }
 tsec=$(grep -A2 '## TIMERS' <<<"$o2"); grep -q none <<<"$tsec" && { echo "FAIL empty none"; fail=1; }
 grep -q '## ASKS' <<<"$o2" || { echo "FAIL other sections dropped"; fail=1; }
 # unreadable data says UNAVAILABLE and exits 1, never an empty section
-run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="${LEDG:-$T/led}" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" "$@"; }
 chk() { # name want-rc want-text
   [ "$RC" = "$2" ] || { echo "FAIL $1: exit $RC, want $2"; fail=1; }
   grep -q "$3" <<<"$OUT" || { echo "FAIL $1: no '$3'"; fail=1; }
@@ -53,8 +54,6 @@ grep -q 'FLEET  (0 sessions' <<<"$OUT" && { echo "FAIL empty fleet"; fail=1; }
 printf '#!/bin/sh\necho boom >&2; exit 4\n' >"$T/bin/crss"
 OUT=$(run forgotten); RC=$?; chk "forgotten w/ crss down" 1 'UNAVAILABLE: crss ls --json exit 4: boom'
 grep -q 'FORGOTTEN' <<<"$OUT" && grep -q '  none' <<<"$OUT" && { echo "FAIL forgotten none"; fail=1; }
-cp "$T/crss.good" "$T/bin/crss"
-printf '#!/bin/sh\necho boom >&2; exit 4\n' >"$T/bin/crss"
 OUT=$(run timers); RC=$?; chk "timers w/ crss down" 1 'UNAVAILABLE: crss ls --json exit 4: boom'
 cp "$T/crss.good" "$T/bin/crss"
 printf '#!/bin/sh\n[ "$2" = cat ] && [ $# -lt 3 ] && { echo "Too few arguments." >&2; exit 1; }\necho "[]"\n' >"$T/bin/systemctl"
