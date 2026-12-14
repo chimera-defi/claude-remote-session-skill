@@ -197,4 +197,20 @@ o=$(python3 "$S" --no-post)
 chk "checked-out branch belongs to nested worktree session" 'zeta: branch tmp-old in ' 1
 chk "ambiguous repo owners use fallback" 'fallback: branch tmp-updated in ' 1
 chk "ambiguous branch names use fallback" 'fallback: branch tmp-alpha-zeta in ' 1
+
+# Two tools share PID 302's cwd. Neither row order should claim the process.
+alpha="| a | $other/sub/a.py | alpha | example |"
+zeta="| z | $other/sub/z.py | zeta | example |"
+for order in forward reverse; do
+  if [ "$order" = forward ]; then
+    printf '%s\n' "$alpha" "$zeta"
+  else
+    printf '%s\n' "$zeta" "$alpha"
+  fi >"$CRSS_HOME/tool-index.md"
+  : >"$T/bus/posts"
+  o=$(CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" --procs)
+  chk "$order tie leaves owner unknown" 'pid=302 .*owner=- cmd=' 1
+  o=$(cat "$T/bus/posts")
+  chk "$order tie routes PID 302 to fallback" '--recipient fallback .*302 http.server' 1
+done
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail
