@@ -11,7 +11,8 @@ WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(s
                   r"|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)"
                   r"|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
-DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?operator)", re.I)
+DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?(operator|user))", re.I)
+OPWAIT = re.compile(r"^[\s>*_-]*waiting on (the )?(operator|user)\b", re.I | re.M)  # a DONE-style wait line: a form or signature is half filled
 QUOTED = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''', re.S)
 BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<![&<>|])&(?![&>])")
 BRANCH = re.compile(r"\bgit(?:\s+-C\s+(\S+))?\s+(?:switch\s+-c|checkout\s+-b|branch)\s+([^\s-]\S*)")
@@ -72,7 +73,7 @@ def tabs(h):
                         continue
                     if block.get("type") == "text" and row.get("type") == "assistant":
                         text = block.get("text")
-                        if isinstance(text, str) and WAIT.search(text):
+                        if isinstance(text, str) and (WAIT.search(text) or OPWAIT.search(text)):
                             waiting = True
                     if block.get("type") != "tool_use":
                         continue
@@ -275,7 +276,7 @@ def main():
         msg = (h.get("last_assistant_message") or "")[-1500:]
         if WAIT.search(msg) or WAIT.search(turn(h)[-1500:]):
             return  # mid-task, waiting on the operator (also across split text blocks): keep the tabs open
-        why = [MSG] if tabs(h) else []
+        why = [MSG] if tabs(h) and not OPWAIT.search(msg) else []
         why += contract(h, h.get("last_assistant_message") or "")
         ps = procs(h["session_id"]) if h.get("session_id") and not KEEP.search(msg) else []
         if ps:
