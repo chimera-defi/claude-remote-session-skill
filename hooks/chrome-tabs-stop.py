@@ -6,7 +6,7 @@ root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last mess
 Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spawning Bash, background Agent) must end with a line starting
 "cleaned up:", "kept running:" or "waiting on operator". It also names this turn's leftovers: untracked scratch files it wrote
 (rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -d X; -d refuses unmerged work). All reasons go in one block; stop_hook_active ends it."""
-import json, os, re, subprocess, sys
+import json, os, re, shlex, subprocess, sys
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?operator)", re.I)
@@ -93,9 +93,14 @@ def turn_uses(h, tail=4 << 20):
             e = json.loads(line)
         except ValueError:
             continue
+        if e.get("type") == "user" and e.get("isMeta"):
+            continue
         c = (e.get("message") or {}).get("content")
-        if e.get("type") == "user" and not (isinstance(c, list) and c and all(isinstance(b, dict) and b.get("type") == "tool_result" for b in c)):
-            break
+        if e.get("type") == "user":
+            if not isinstance(c, list) or not c or not all(
+                isinstance(b, dict) and b.get("type") == "tool_result" for b in c
+            ):
+                break
         for b in c if isinstance(c, list) else []:
             if not isinstance(b, dict):
                 continue
@@ -127,16 +132,21 @@ def contract(h, msg):
         for b in uses:
             fp = (b.get("input") or {}).get("file_path") or ""
             try:
+                if b.get("id") in failed:
+                    continue
                 if (b.get("name") == "Write" and fp.startswith("/") and not fp.startswith("/tmp/claude-") and SCRATCH.search(os.path.basename(fp))
                         and os.path.exists(fp) and git(os.path.dirname(fp), "ls-files", "--others", "--exclude-standard", "--", fp)):
-                    left.append("rm " + fp)
-                if b.get("name") != "Bash" or b.get("id") in failed:
+                    left.append("rm " + shlex.quote(fp))
+                if b.get("name") != "Bash":
                     continue
-                for d, n in BRANCH.findall(cmd(b)):
+                for d, n in BRANCH.findall(QUOTED.sub(" ", cmd(b))):
                     d = os.path.abspath(os.path.join(h.get("cwd") or "/", d))
                     if TMPB.search(n) and git(d, "rev-parse", "--verify", "-q", "refs/heads/" + n):
                         k = git(d, "rev-list", "--count", n, "--not", "--remotes")
-                        left.append("git -C %s branch -d %s%s" % (d, n, " (%s commits on no remote: keep it if they matter)" % k if k not in ("", "0") else ""))
+                        suggestion = f"git -C {shlex.quote(d)} branch -d {shlex.quote(n)}"
+                        if k not in ("", "0"):
+                            suggestion += f" ({k} commits on no remote: keep it if they matter)"
+                        left.append(suggestion)
             except Exception:
                 pass
         if left:

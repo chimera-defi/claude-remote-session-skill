@@ -37,6 +37,10 @@ if (edit | chk wrong-substring block "impossible expectation"; exit "$fail") >"$
   fail=1
 fi
 edit | chk edit-no-line block "cleaned up:"
+{
+  edit
+  echo '{"type":"user","isMeta":true,"message":{"content":"reminder"}}'
+} | chk edit-before-meta block "cleaned up:"
 edit | chk edit-cleaned quiet x "Fixed.\ncleaned up: removed nothing"
 edit | chk trailing-blanks quiet x "Fixed.\ncleaned up: none\n  \n"
 edit | chk work-after-cleanup block "cleaned up:" "cleaned up: none\nMore work followed."
@@ -57,12 +61,37 @@ edit | chk bullet-line quiet x "- cleaned up: nothing"
 { echo "$U"; use Bash '{"command":"x","run_in_background":true}'; } | chk bg-flag block "cleaned up:"
 { echo "$U"; use Agent '{"run_in_background":true}'; } | chk bg-agent block "cleaned up:"
 { echo "$U"; use Write "{\"file_path\":\"$R/notes.tmp\"}"; } | chk scratch block "rm $R/notes.tmp" "ok\ncleaned up: none"
+{
+  echo "$U"
+  use Write "{\"file_path\":\"$R/notes.tmp\"}" failed
+  result failed true
+} | chk failed-write quiet x "ok\ncleaned up: none"
+: >"$R/my notes.tmp"
+{
+  echo "$U"
+  use Write "{\"file_path\":\"$R/my notes.tmp\"}"
+} | chk quoted-rm block "rm '$R/my notes.tmp'" "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/app.py\"}"; } | chk nonscratch quiet x "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/feedback-launcher-fans-out-lanes.md\"}"; } | chk word-not-scratch quiet x "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/tmp-notes.md\"}"; } | chk prefix-scratch block "rm $R/tmp-notes.md" "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/gone.tmp\"}"; } | chk removed quiet x "ok\ncleaned up: none"
 X=/tmp/claude-; { echo "$U"; use Write "{\"file_path\":\"${X}1/s/a.tmp\"}"; } | chk scratchpad quiet x "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git switch -c wip-x"}'; } | chk tmp-branch block "git -C $R branch -d wip-x" "ok\ncleaned up: none"
+{
+  echo "$U"
+  use Bash '{"command":"echo \"git branch wip-x HEAD\""}'
+} | chk echoed-branch quiet x
+subdir="$R/sub dir"
+mkdir "$subdir"
+{
+  echo "$U"
+  use Bash '{"command":"git branch wip-x"}'
+} | R="$subdir" chk quoted-dir block "git -C '$subdir' branch -d wip-x"
+git -C "$R" branch 'wip-bang!'
+{
+  echo "$U"
+  use Bash '{"command":"git branch wip-bang!"}'
+} | chk quoted-branch-name block "branch -d 'wip-bang!'"
 branch_error() {
   echo "$U"
   use Bash '{"command":"git branch wip-x"}' failed
