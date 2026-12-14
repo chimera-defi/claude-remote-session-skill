@@ -3,8 +3,8 @@
 set -u
 H="$(cd "$(dirname "$0")/.." && pwd)/hooks/chrome-tabs-stop.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-use() { printf '{"message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__%s"}]}}\n' "$1"; }
-batch() { printf '{"message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__browser_batch","input":{"actions":%s}}]}}\n' "$1"; }
+use() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__%s"}]}}\n' "$1"; }
+batch() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__browser_batch","input":{"actions":%s}}]}}\n' "$1"; }
 fail=0
 chk() { # name want(block|quiet) active [last message]
   out=$(printf '{"transcript_path":"%s","stop_hook_active":%s,"last_assistant_message":"%s"}' "$T/t.jsonl" "$3" "${4:-}" | python3 "$H")
@@ -27,5 +27,25 @@ chk review-block block false "Done. Please review the code changes"
 chk encoded-block block false "Finished. Please see the encoded results"
 chk tell-block block false "Done; tell me when you want the next step"
 chk nofield-block block false
-: >"$T/t.jsonl";                                                      chk no-chrome quiet false
+# ported from infra/chrome-wait-1212: tell-me-when, split blocks, transcript fallback, wait cleared
+chk tellwhen-quiet quiet false "Tell me when you have signed in."
+chk letmeknow-quiet quiet false "Open. Let me know when you\u2019ve signed in."
+chk tellwhen-done-block block false "Sign-in succeeded. Let me know when you need another export."
+say() { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$1"; }
+two() { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"},{"type":"text","text":"%s"}]}}\n' "$1" "$2"; }
+nf() { out=$(printf '{"transcript_path":"%s","stop_hook_active":false}' "$T/t.jsonl" | python3 "$H"); case "$2:$out" in block:*close\ your*|quiet:) ;; *) echo "FAIL $1: got '$out'"; fail=1;; esac; }
+{ use tabs_create_mcp; two "Please sign in." "I will resume after that."; } >"$T/t.jsonl"
+chk split-quiet quiet false "I will resume after that."
+{ use tabs_create_mcp; two "Done." "I will resume after that."; } >"$T/t.jsonl"
+chk split-block block false "I will resume after that."
+{ use tabs_create_mcp; say "Please sign in."; } >"$T/t.jsonl";               nf fallback-quiet quiet
+{ use tabs_create_mcp; say "All done, nothing pending."; } >"$T/t.jsonl";    nf fallback-block block
+{ use tabs_create_mcp; say "Please sign in."; use navigate; } >"$T/t.jsonl"; nf tool-clears-wait block
+{ use tabs_create_mcp; say "Please sign in."; echo '{"type":"user","message":{"content":"done"}}'; } >"$T/t.jsonl"; nf user-clears-wait block
+{ use tabs_create_mcp; say "Please sign in."; echo '{"type":"user","message":{"content":"done"}}'; two "Please sign in again." "Waiting."; } >"$T/t.jsonl"; nf rewait-quiet quiet
+{ use tabs_create_mcp; say "Please sign in."; say "I will resume after that."; } >"$T/t.jsonl"; nf split-rows-quiet quiet
+{ use tabs_create_mcp; echo '{"type":"assistant","message":{"content":[{"type":"text","text":null}]}}'; } >"$T/t.jsonl"; nf null-text-block block
+{ use tabs_create_mcp; } >"$T/t.jsonl"; chk want-login-not-wait block false "Done. Let me know when you want to log in to the other account next time."
+{ use tabs_create_mcp; } >"$T/t.jsonl"; chk need-signin-not-wait block false "Done. Let me know when you need me to sign in again."
+{ :; } >"$T/t.jsonl";                                                      chk no-chrome quiet false
 [ $fail = 0 ] && echo "test-chrome-tabs-stop: PASS"; exit $fail

@@ -7,7 +7,7 @@ Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spaw
 "cleaned up:", "kept running:" or "waiting on operator". It also names this turn's leftovers: untracked scratch files it wrote
 (rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -D X). All reasons go in one block; stop_hook_active ends it."""
 import json, os, re, subprocess, sys
-WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b", re.I)
+WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?operator)", re.I | re.M)
 BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<!&)&\s*$")
@@ -53,9 +53,37 @@ def tabs(h):
     except Exception:
         return False
 
-def turn(h):
-    """-> tool_use blocks after the last real user message; reads the file once."""
+def turn(h, tail=1 << 20):
+    """Assistant text since the last user prompt or tool call, from the transcript's last 1 MB (split replies)."""
+    try:
+        t = ""
+        with open(h["transcript_path"], "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - tail))
+            for line in f.read().decode(errors="ignore").splitlines():
+                try:
+                    row = json.loads(line)
+                    c = (row.get("message") or {}).get("content")
+                except (ValueError, AttributeError):
+                    continue  # also the cut first line
+                if row.get("type") == "user" and not row.get("isMeta"):
+                    t = ""
+                if row.get("type") != "assistant":
+                    continue
+                for b in c if isinstance(c, list) else []:
+                    if isinstance(b, dict) and b.get("type") == "text":
+                        t += (b.get("text") or "") + "\n"
+                    elif isinstance(b, dict) and b.get("type") == "tool_use":
+                        t = ""
+        return t
+    except Exception:
+        return ""
+
+def turn_uses(h, tail=4 << 20):
+    """-> tool_use blocks after the last real user message, from the transcript's last 4 MB."""
     with open(h["transcript_path"], "rb") as f:
+        f.seek(0, 2)
+        f.seek(max(0, f.tell() - tail))
         lines = f.read().splitlines()
     uses = []
     for line in reversed(lines):
@@ -75,7 +103,7 @@ def git(d, *a):
 def contract(h, msg):
     """Reasons from this turn's work: missing end line, scratch files, tmp branches."""
     try:
-        uses, why, left = turn(h), [], []
+        uses, why, left = turn_uses(h), [], []
         cmd = lambda b: (b.get("input") or {}).get("command") or ""
         bg = lambda b: (b.get("input") or {}).get("run_in_background")
         work = any(b.get("name") in ("Edit", "Write", "NotebookEdit") or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(cmd(b))))
@@ -170,8 +198,8 @@ def main():
         if h.get("stop_hook_active"):
             return
         msg = (h.get("last_assistant_message") or "")[-1500:]
-        if WAIT.search(msg):
-            return  # mid-task, waiting on the operator: keep the tabs open
+        if WAIT.search(msg) or WAIT.search(turn(h)[-1500:]):
+            return  # mid-task, waiting on the operator (also across split text blocks): keep the tabs open
         why = [MSG] if tabs(h) else []
         why += contract(h, h.get("last_assistant_message") or "")
         ps = procs(h["session_id"]) if h.get("session_id") and not KEEP.search(msg) else []
