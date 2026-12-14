@@ -5,7 +5,7 @@ Also blocks once while this session still owns servers/render workers/Chrome (en
 root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped.
 Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spawning Bash, background Agent) must end with a line starting
 "cleaned up:", "kept running:" or "waiting on operator". It also names this turn's leftovers: untracked scratch files it wrote
-(rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -D X). All reasons go in one block; stop_hook_active ends it."""
+(rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -d X; -d refuses unmerged work). All reasons go in one block; stop_hook_active ends it."""
 import json, os, re, subprocess, sys
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
@@ -119,7 +119,8 @@ def contract(h, msg):
                 for d, n in BRANCH.findall(cmd(b)) if b.get("name") == "Bash" else []:
                     d = os.path.abspath(os.path.join(h.get("cwd") or "/", d))
                     if TMPB.search(n) and git(d, "rev-parse", "--verify", "-q", "refs/heads/" + n):
-                        left.append("git -C %s branch -D %s" % (d, n))
+                        k = git(d, "rev-list", "--count", n, "--not", "--remotes")
+                        left.append("git -C %s branch -d %s%s" % (d, n, " (%s commits on no remote: keep it if they matter)" % k if k not in ("", "0") else ""))
             except Exception:
                 pass
         if left:

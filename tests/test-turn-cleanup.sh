@@ -7,6 +7,7 @@ export CRSS_PROC_ROOT="$T/proc" CLAUDE_PID=10; mkdir -p "$T/proc/10"
 echo "10 (claude) S 1 0" >"$T/proc/10/stat"; echo claude >"$T/proc/10/comm"; printf 'claude\0' >"$T/proc/10/cmdline"; : >"$T/proc/10/environ"
 R="$T/repo"; mkdir "$R"; git -C "$R" init -q; git -C "$R" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
 git -C "$R" branch wip-x; git -C "$R" branch feature/login
+git -C "$R" switch -q -c wip-y; git -C "$R" -c user.name=t -c user.email=t@t commit -q --allow-empty -m y; git -C "$R" switch -q -
 : >"$R/notes.tmp"; : >"$R/feedback-launcher-fans-out-lanes.md"; : >"$R/tmp-notes.md"; : >"$R/app.py"; : >"$R/old.py"; git -C "$R" add old.py; : >"$R/gone.tmp"; rm "$R/gone.tmp"
 fail=0
 U='{"type":"user","message":{"content":"go"}}'
@@ -41,11 +42,13 @@ edit | chk bullet-line quiet x "- cleaned up: nothing"
 { echo "$U"; use Write "{\"file_path\":\"$R/tmp-notes.md\"}"; } | chk prefix-scratch block "rm $R/tmp-notes.md" "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/gone.tmp\"}"; } | chk removed quiet x "ok\ncleaned up: none"
 X=/tmp/claude-; { echo "$U"; use Write "{\"file_path\":\"${X}1/s/a.tmp\"}"; } | chk scratchpad quiet x "ok\ncleaned up: none"
-{ echo "$U"; use Bash '{"command":"git switch -c wip-x"}'; } | chk tmp-branch block "git -C $R branch -D wip-x" "ok\ncleaned up: none"
-{ echo "$U"; use Bash "{\"command\":\"git -C $R branch wip-x\"}"; } | chk branch-C block "branch -D wip-x" "ok\ncleaned up: none"
+{ echo "$U"; use Bash '{"command":"git switch -c wip-x"}'; } | chk tmp-branch block "git -C $R branch -d wip-x" "ok\ncleaned up: none"
+{ echo "$U"; use Bash "{\"command\":\"git -C $R branch wip-x\"}"; } | chk branch-C block "branch -d wip-x" "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git checkout -b feature/login"}'; } | chk feature-branch quiet x "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git branch -D wip-x"}'; } | chk delete-flag quiet x "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git switch -c wip-gone"}'; } | chk branch-missing quiet x "ok\ncleaned up: none"
+# review 12-14: unpushed work gets -d (refuses unmerged) and its count, never -D
+{ echo "$U"; use Bash '{"command":"git checkout -b wip-y"}'; } | chk unpushed-branch block "branch -d wip-y (2 commits on no remote" "ok\ncleaned up: none"
 out=$(printf '{"session_id":"S1","stop_hook_active":true,"transcript_path":"%s","last_assistant_message":"x"}' "$T/t.jsonl" | python3 "$H"); [ -z "$out" ] || { echo "FAIL refire: $out"; fail=1; }
 { echo "$U"; use Write "{\"file_path\":\"$R/notes.tmp\"}"; } >"$T/t.jsonl"
 out=$(printf '{"session_id":"S1","cwd":"%s","transcript_path":"%s","last_assistant_message":"x"}' "$R" "$T/t.jsonl" | python3 "$H")
