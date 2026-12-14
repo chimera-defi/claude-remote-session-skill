@@ -45,7 +45,7 @@ def rd(p):
 
 def kind(argv):
     b = os.path.basename(argv[0]) if argv else ""
-    if b in CHROME and any(a.startswith("--headless") for a in argv):
+    if b in CHROME and (b == "headless_shell" or any(a.startswith("--headless") for a in argv)):  # Playwright's headless_shell takes no flag
         if not any(a.startswith("--type=") for a in argv):
             return "chrome"
     if b == "node" and ("--serve" in argv or any(re.match(r"(render|probe|live_check)", os.path.basename(a)) for a in argv[1:])): return "node-render"

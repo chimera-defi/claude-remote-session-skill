@@ -22,6 +22,7 @@ mk 105 1 120000 chrome /user.slice/a x "/usr/bin/chrome --headless"  # one-strin
 mk 110 1 120000 chrome /user.slice/a x /usr/bin/chrome --profile-directory=Default
 mk 111 1 120000 chrome /user.slice/a x /usr/bin/chrome --user-data-dir=/tmp/--headless
 mk 112 1 120000 chrome /user.slice/a x /usr/bin/chrome --headless=new
+mk 113 1 120000 headless_shell /user.slice/a x /x/chrome-headless-shell/headless_shell --no-sandbox
 A=@; U="/user.slice/user-1000.slice/user${A}1000.service"; mkdir -p "$T/p/1092"; echo systemd >"$T/p/1092/comm"
 mk 106 1092 120000 python3 "$U/app.slice/tmux-spawn-x.scope" x python3 -m http.server 12
 mk 107 1092 120000 python3 "$U/app.slice/foo.service" x python3 -m http.server 13
@@ -34,8 +35,9 @@ chk "chrome renderer" 'pid=104 ' 0; chk "headless chrome main" 'orphan chrome pi
 chk "interactive Chrome" 'pid=110 ' 0
 chk "headless text inside a path" 'pid=111 ' 0
 chk "headless Chrome with mode" 'orphan chrome pid=112 ' 1
+chk "Playwright headless_shell" 'orphan chrome pid=113 ' 1
 chk "orphan under user@.service scope (real host cgroup)" 'pid=106 ' 1; chk "user unit .service leaf" 'pid=107 ' 0
-chk "summary" 'procs: 4 orphans, pytest=0 (max 6)' 1
+chk "summary" 'procs: 5 orphans, pytest=0 (max 6)' 1
 [ -e "$T/out.md" ] && { echo "FAIL --procs wrote OUT"; fail=1; }
 for i in 1 2 3 4 5 6; do mk 20$i 50 10 python3 /user.slice/a x python3 -m pytest tests; done
 o=$(out); chk "6 pytest ok" 'pytest=6 (max 6)' 1
