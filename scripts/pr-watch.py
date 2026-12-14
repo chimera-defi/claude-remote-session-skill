@@ -10,9 +10,11 @@ flagged once if the latest successful deploy run is not at or past the merge com
 (b) is checked against the ASKS table for rows still open that mention it.
 Env: PR_WATCH_STATE (default $XDG_STATE_HOME/crss/pr-watch.json), PR_WATCH_NOTIFY (default ~/.local/bin/notify-op),
 PR_WATCH_ASKS (markdown table of asks; unset or missing skips (b)), PR_WATCH_FLAG_CMD (shell-split command that gets the
-(a)/(b) flag as its last argument; on failure or unset: PR_WATCH_NOTIFY; flags are the only pushes that reach the phone),
+(a)/(b) flag as its last argument; on failure or unset: PR_WATCH_NOTIFY --urgent; flags are the only pushes that reach the phone),
 PR_WATCH_DIGEST_CMD (shell-split, digest text appended last; default `bus post claude-launcher` with BUS_SENDER=pr-watch,
-kind report). Flags go first; any failure, digest included, leaves state unwritten and resends next run.
+kind report). Flags go first; a failed flag leaves state unwritten and resends next run. Once flags succeed state is
+written; a failed digest is carried in state key `_pending` and sent first on the next run (digest cut at DIGEST_MAX
+characters on a line boundary, "+N more" appended).
 """
 import json, os, re, shlex, subprocess, sys, time
 
@@ -23,6 +25,8 @@ FLAG = shlex.split(os.environ.get("PR_WATCH_FLAG_CMD") or "")
 DIGEST = shlex.split(os.environ.get("PR_WATCH_DIGEST_CMD") or f"{H}/.local/bin/bus post claude-launcher")
 ASKS = os.environ.get("PR_WATCH_ASKS")
 CLOSED = r"\W*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)"
+DIGEST_MAX = 3900  # the bus caps a summary at 4000
+PENDING_MAX = 200  # carried digest lines kept while the bus is down
 CAP = 200  # a search that returns CAP rows may be truncated: that is an error, never a silent drop
 
 def gh(*a):
@@ -118,6 +122,18 @@ def changes(old, new):
             else: keep[ref] = o
     return out, keep, merged
 
+def digest_text(lines):
+    """Join lines, cut on a line boundary under DIGEST_MAX, append '+N more' for dropped lines."""
+    if len("\n".join(lines)) <= DIGEST_MAX: return "\n".join(lines)
+    out, used = [], 0
+    for i, l in enumerate(lines):
+        tail = f"\n+{len(lines) - i} more"
+        if used + len(l) + 1 + len(tail) > DIGEST_MAX: break
+        out.append(l); used += len(l) + 1
+    n = len(lines) - len(out)
+    if not out: out = [lines[0][:DIGEST_MAX - 20]]; n -= 1  # one line alone is too long: cut inside it
+    return "\n".join(out) + (f"\n+{n} more" if n else "")
+
 def main():
     try:
         new = snapshot()
@@ -125,6 +141,7 @@ def main():
         if os.path.exists(STATE):
             with open(STATE) as f: old = json.load(f)
         dep = (old or {}).pop("_deploy", {}) if old is not None else {}
+        pending = (old or {}).pop("_pending", []) if old is not None else []
         msgs, keep, merged = changes(old, new) if old is not None else ([], {}, [])
         new.update(keep)
         flags, cache = [], {}
@@ -140,18 +157,22 @@ def main():
         try: return subprocess.run(cmd + [m], check=False).returncode == 0
         except OSError as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); return False
     # flags first, falling back to NOTIFY; a failed flag stops before the operator's pushes, so a rerun never repeats them
-    bad = sum(not ((FLAG and send(FLAG, m)) or send([NOTIFY], m)) for m in flags)
-    if not bad and msgs:  # routine changes: one digest, never the phone
-        os.environ.setdefault("BUS_SENDER", "pr-watch")
-        bad = not send(DIGEST, "\n".join(msgs)[:3900])
+    bad = sum(not ((FLAG and send(FLAG, m)) or send([NOTIFY, "--urgent"], m)) for m in flags)
     if bad:
-        print(f"pr-watch: {bad} notify call(s) failed; state not written, changes resend next run", file=sys.stderr); return 1
+        print(f"pr-watch: {bad} flag(s) failed; state not written, changes resend next run", file=sys.stderr); return 1
+    # flags are out: state is written from here on. Digest lines that fail to send ride along in `_pending`.
+    lines = pending + msgs
+    os.environ.setdefault("BUS_SENDER", "pr-watch")
+    digest_failed = bool(lines) and not send(DIGEST, digest_text(lines))
+    if digest_failed:
+        new["_pending"] = lines[-PENDING_MAX:]
+        print("pr-watch: digest failed; lines carried in state, sent first next run", file=sys.stderr)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp"
     with open(tmp, "w") as f: json.dump(new, f)
     os.replace(tmp, STATE)
-    print(f"pr-watch: {len(new) - 1} open PRs, {len(msgs) + len(flags)} changes" + (" (first run, state written)" if old is None else ""))
-    return 0
+    print(f"pr-watch: {sum(not k.startswith('_') for k in new)} open PRs, {len(msgs) + len(flags)} changes" + (" (first run, state written)" if old is None else ""))
+    return 1 if digest_failed else 0
 
 if __name__ == "__main__":
     sys.exit(main())
