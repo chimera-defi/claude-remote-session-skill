@@ -124,6 +124,7 @@ for mode in missing failing; do
     fail=1
   }
 done
+mv "$T/gh-ok" "$T/bin/gh"
 
 export CRSS_HOME="$T/config"
 mkdir -p "$CRSS_HOME" "$other/sub"
@@ -136,18 +137,42 @@ X = $T/ws;
 | three | $T/ws/r/bin | shadow | live wins |
 | four | $T/ws/r-linked/bin | ? | unknown |
 | five | $T/ws/r-linked/lib | - | unknown |
+| six\|alias | X/second repo/bin | builder | escaped tool |
+| seven | X/second repo/a\|b/run | runner | escaped path |
 EOF
 for repo in "$other" "$T/ws/r" "$T/ws/r-linked"; do touch "$repo/untracked"; done
-for pid in 302 303 304; do mk "$pid" /user.slice/test.scope; done
+for pid in 302 303 304 305; do mk "$pid" /user.slice/test.scope; done
 ln -s "$other/sub" "$T/p/302/cwd"
 ln -s "$T/ws/r" "$T/p/303/cwd"
 ln -s "$T/ws/r-linked" "$T/p/304/cwd"
+mkdir "$other/a|b"
+ln -s "$other/a|b" "$T/p/305/cwd"
 o=$(python3 "$S" --procs --no-post)
 chk "index from nested cwd" 'pid=302 .*owner=helper cmd=' 1
 chk "live cwd beats index" 'pid=303 .*owner=unrelated cmd=' 1
 chk "unknown process owner" 'pid=304 .*owner=- cmd=' 1
+chk "escaped pipe matches literal cwd" 'pid=305 .*owner=runner cmd=' 1
 o=$(python3 "$S" --no-post)
-chk "distinct indexed owners" '^| second repo | .* | helper, peer, second |$' 1
+chk "distinct owners with escaped tool and path pipes" '^| second repo | .* | builder, helper, peer, runner, second |$' 1
 chk "live repo beats index" '^| r | .* | unrelated |$' 1
 chk "unknown repo owner" '^| r-linked | .* | unknown |$' 1
+
+git init -q -b main "$T/ws/r-2"
+cat >"$T/bin/crss" <<EOF
+#!/bin/sh
+echo '[{"name":"neighbor","dir":"$T/ws/r-2"}]'
+EOF
+o=$(python3 "$S" --no-post)
+chk "live r-2 cannot claim r" '^| r | .* | shadow |$' 1
+chk "indexed owner gets stale branch" 'shadow: branch tmp-old in r ' 1
+chk "indexed owner gets PR" 'shadow: PR .*pull/7 ' 1
+
+g worktree add -q --detach "$T/ws/other checkout" HEAD
+cat >"$T/bin/crss" <<EOF
+#!/bin/sh
+echo '[{"name":"linked","dir":"$T/ws/other checkout"}]'
+EOF
+o=$(python3 "$S" --no-post)
+chk "registered worktree beats index" '^| r | .* | linked |$' 1
+chk "registered worktree gets PR" 'linked: PR .*pull/7 ' 1
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail

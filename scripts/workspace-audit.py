@@ -51,12 +51,15 @@ def tool_owners():
     aliases = dict(re.findall(r"\b([A-Z]) = ([~/][^;\s]+)", text.partition("\n|")[0]))
     result = {}
     for line in text.splitlines():
-        cells = [c.strip(" `") for c in line.split("|")]
-        if len(cells) < 5 or cells[0]: continue
-        names = [s.strip() for s in cells[3].partition("(")[0].split("/")]
+        if not line.lstrip().startswith("|"): continue
+        # Consume backslash escapes inside each cell before matching the next delimiter.
+        cells = re.findall(r"\|((?:\\.|[^\\|])*)", line)
+        if len(cells) < 4: continue
+        paths, owner = (c.strip(" `").replace(r"\|", "|") for c in cells[1:3])
+        names = [s.strip() for s in owner.partition("(")[0].split("/")]
         names = [n for n in names if n not in ("", "?", "-")]
         if not names: continue
-        for path in cells[2].split(", "):
+        for path in paths.split(", "):
             root, sep, rest = path.partition(" (")[0].partition("/")
             tool = Path(os.path.expanduser(aliases.get(root, root) + sep + rest))
             repo = workspace_repo(tool)
@@ -65,8 +68,9 @@ def tool_owners():
     return result
 
 indexed = tool_owners()
+linked = {}
 def owners(repo):
-    sessions = sorted(n for n, d in dirs.items() if d == str(repo) or d.startswith(f"{repo}/") or d.startswith(f"{repo}-"))
+    sessions = sorted(n for n, d in dirs.items() if d == str(repo) or d in linked.get(repo, ()))
     if sessions: return sessions
     return sorted({n for names in indexed.get(repo, {}).values() for n in names})
 
@@ -201,10 +205,15 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
             if f.is_file():
                 old += now - s.st_mtime > OLD_DAYS * 86400
                 big += s.st_size > BIG
-    wts = [l.split()[0] for l in run("git", "worktree", "list", cwd=repo).splitlines()[1:]]
+    records = run("git", "worktree", "list", "--porcelain", "-z", cwd=repo)
+    roots, wtb = [], {}
+    for field in records.split("\0"):
+        if field.startswith("worktree "): roots.append(field[len("worktree "):])
+        elif field.startswith("branch refs/heads/"): wtb[field[len("branch refs/heads/"):]] = roots[-1]
+    primary = Path(roots[0]) if roots else repo
+    wts = linked[primary] = set(roots[1:])
     stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
     scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
-    wtb = {m[2]: m[1] for m in map(lambda l: re.match(r"(\S+)\s+\S+\s+\[(.+)\]", l), run("git", "worktree", "list", cwd=repo).splitlines()) if m}
     common = run("git", "rev-parse", "--git-common-dir", cwd=repo).rstrip("\n")
     common_dir = (repo / common).resolve()
     branches = run("git", "for-each-ref", "--format=%(refname:lstrip=2) %(committerdate:unix)", "refs/heads", cwd=repo)
@@ -217,7 +226,7 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
         age = now - branch_created(repo, b, ct)
         if age > 86400:
             owner = next((n for n, d in dirs.items() if d == wtb.get(b)), None)
-            owner = owner or next((n for n in dirs if n in b), None) or PTO
+            owner = owner or next((n for n in dirs if n in b), None) or (owners(primary) or [PTO])[0]
             count = run("git", "rev-list", "--count", b, "--not", "--remotes", cwd=repo).strip() or "?"
             command = f"git -C {shlex.quote(str(repo))} branch -d {shlex.quote(b)}"
             add(owner, f"branch {b} in {repo.name} {age / 3600:.0f}h old, "
