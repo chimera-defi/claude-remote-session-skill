@@ -24,9 +24,6 @@ def run(*a, cwd=None):
 live = json.loads(run("crss", "ls", "--json") or "[]")
 dirs = {s["name"]: s.get("dir", "") for s in live}
 
-def owners(repo):
-    return sorted(n for n, d in dirs.items() if d == str(repo) or d.startswith(f"{repo}/") or d.startswith(f"{repo}-"))
-
 def bus_post(key, to, summary):
     subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
         "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR)
@@ -45,6 +42,49 @@ CHROME = ("chrome", "chromium", "chromium-browser", "headless_shell")
 def rd(p):
     try: return open(p, "rb").read().decode(errors="replace")
     except OSError: return ""
+
+def workspace_repo(path):
+    if WS in path.parents:
+        return WS / path.relative_to(WS).parts[0]
+
+def tool_owners():
+    config = Path(os.environ.get("XDG_CONFIG_HOME", H / ".config"))
+    text = rd(Path(os.environ.get("CRSS_HOME", config / "crss")) / "tool-index.md")
+    # The index preamble defines path abbreviations, e.g. R = ~/workspace/repo;
+    aliases = dict(re.findall(r"\b([A-Z]) = ([~/][^;\s]+)", text.partition("\n|")[0]))
+    result = {}
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"): continue
+        # Consume backslash escapes inside each cell before matching the next delimiter.
+        cells = re.findall(r"\|((?:\\.|[^\\|])*)", line)
+        if len(cells) < 4: continue
+        paths, owner = (c.strip(" `").replace(r"\|", "|") for c in cells[1:3])
+        names = [s.strip() for s in owner.partition("(")[0].split("/")]
+        names = [n for n in names if n not in ("", "?", "-")]
+        if not names: continue
+        for path in paths.split(", "):
+            root, sep, rest = path.partition(" (")[0].partition("/")
+            tool = Path(os.path.expanduser(aliases.get(root, root) + sep + rest))
+            repo = workspace_repo(tool)
+            if repo:
+                result.setdefault(repo, {}).setdefault(tool, []).extend(names)
+    return result
+
+indexed = tool_owners()
+linked = {}
+def in_root(directory, root):
+    return directory == root or directory.startswith(root + "/")
+
+def owners(repo):
+    roots = (str(repo), *linked.get(repo, ()))
+    sessions = sorted(n for n, d in dirs.items() if d and any(in_root(d, root) for root in roots))
+    if sessions: return sessions
+    return sorted({n for names in indexed.get(repo, {}).values() for n in names})
+
+def branch_owner(repo, branch, checkout):
+    candidates = [n for n, d in dirs.items() if d and in_root(d, checkout)] if checkout else []
+    candidates = candidates or [n for n in dirs if n in branch] or owners(repo)
+    return candidates[0] if len(candidates) == 1 else PTO
 
 def kind(argv):
     b = os.path.basename(argv[0]) if argv else ""
@@ -68,7 +108,20 @@ def proc_owner(p):
         cwd = os.readlink(p["d"] / "cwd")
     except OSError:
         return None
-    return next((n for n, d in dirs.items() if d and (cwd == d or cwd.startswith(d + "/"))), None)
+    session = next((n for n, d in dirs.items() if d and (cwd == d or cwd.startswith(d + "/"))), None)
+    if session: return session
+    path = Path(cwd)
+    tools = indexed.get(workspace_repo(path))
+    if tools:
+        # Attribute the process only when the closest tools name one owner.
+        best, found = -1, set()
+        for tool, names in tools.items():
+            score = len(os.path.commonpath((tool, path)))
+            if score > best:
+                best, found = score, set(names)
+            elif score == best:
+                found.update(names)
+        return found.pop() if len(found) == 1 else None
 
 def proc_sample(d):
     # After the parenthesized comm, fields 4, 22, 14 and 15 are PPID, starttime and CPU ticks.
@@ -170,13 +223,18 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
             if f.is_file():
                 old += now - s.st_mtime > OLD_DAYS * 86400
                 big += s.st_size > BIG
-    wts = [l.split()[0] for l in run("git", "worktree", "list", cwd=repo).splitlines()[1:]]
-    stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
+    records = run("git", "worktree", "list", "--porcelain", "-z", cwd=repo)
+    roots, wtb = [], {}
+    for field in records.split("\0"):
+        if field.startswith("worktree "): roots.append(field[len("worktree "):])
+        elif field.startswith("branch refs/heads/"): wtb[field[len("branch refs/heads/"):]] = roots[-1]
+    primary = Path(roots[0]) if roots else repo
+    wts = linked[primary] = set(roots[1:])
+    stray = [w for w in wts if not any(in_root(d, w) for d in dirs.values())]
     try:
         scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
     except FileNotFoundError:  # Worktree reaped during the audit.
         continue
-    wtb = {m[2]: m[1] for m in map(lambda l: re.match(r"(\S+)\s+\S+\s+\[(.+)\]", l), run("git", "worktree", "list", cwd=repo).splitlines()) if m}
     common = run("git", "rev-parse", "--git-common-dir", cwd=repo).rstrip("\n")
     common_dir = (repo / common).resolve()
     branches = run("git", "for-each-ref", "--format=%(refname:lstrip=2) %(committerdate:unix)", "refs/heads", cwd=repo)
@@ -188,8 +246,7 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
         seen_branches.add(key)
         age = now - branch_created(repo, b, ct)
         if age > 86400:
-            owner = next((n for n, d in dirs.items() if d == wtb.get(b)), None)
-            owner = owner or next((n for n in dirs if n in b), None) or PTO
+            owner = branch_owner(primary, b, wtb.get(b))
             count = run("git", "rev-list", "--count", b, "--not", "--remotes", cwd=repo).strip() or "?"
             command = f"git -C {shlex.quote(str(repo))} branch -d {shlex.quote(b)}"
             add(owner, f"branch {b} in {repo.name} {age / 3600:.0f}h old, "
@@ -227,7 +284,7 @@ for d in SESS.iterdir():
 over = [r for r in rows if r["dirty"] > DIRTY_MAX or r["big"] or r["stray"] or r["scratch"]]
 rows.sort(key=lambda r: -r["dirty"])
 md = [f"# Workspace audit {time.strftime('%Y-%m-%d %H:%MZ', time.gmtime())}", "",
-      "Report only. Nothing is deleted or reset. Owner = live crss session whose dir is in the repo.", "",
+      "Report only. Nothing is deleted or reset. Owner = live crss session, then tool-index.md.", "",
       "| repo | dirty | untracked >3d | >50MB | stray worktrees | scratch dirs | owner |", "|---|---|---|---|---|---|---|"]
 md += [f"| {r['repo']} | {r['dirty']} | {r['old']} | {r['big']} | {r['stray']} | {', '.join(r['scratch']) or '-'} | {', '.join(r['owner']) or 'unknown'} |"
        for r in rows if r["dirty"] or r["stray"] or r["scratch"] or r["big"]]
