@@ -2,7 +2,7 @@
 """Stop hook: block once if the session left Chrome tabs open (interactive and `claude -p --chrome`).
 Open = tabs_create_mcp calls exceed tabs_close_mcp calls, or a tab-touching chrome call came after the last close."""
 import json, re, sys
-WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b", re.I)
+WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b", re.I)
 MSG = "close your Chrome tabs (tabs_context_mcp, tabs_close_mcp) before you finish"
 P = "mcp__claude-in-chrome__"
 TOUCH = {"tabs_create_mcp", "navigate", "computer", "form_input", "javascript_tool", "find",
@@ -14,16 +14,23 @@ def main():
         h = json.load(sys.stdin)
         if h.get("stop_hook_active"):
             return
-        seq = []
+        seq, turn = [], ""  # turn: assistant text since the last user turn or tool call
         with open(h["transcript_path"], errors="ignore") as f:
             for line in f:
-                if P not in line:
-                    continue
                 try:
-                    c = (json.loads(line).get("message") or {}).get("content")
-                except ValueError:
+                    row = json.loads(line)
+                    c = (row.get("message") or {}).get("content")
+                except (ValueError, AttributeError):
                     continue
+                if row.get("type") == "user":
+                    turn = ""
                 for b in c if isinstance(c, list) else []:
+                    if not isinstance(b, dict):
+                        continue
+                    if row.get("type") == "assistant" and b.get("type") == "text":
+                        turn += b.get("text", "") + "\n"
+                    elif b.get("type") == "tool_use":
+                        turn = ""
                     n = b.get("name", "")
                     if b.get("type") == "tool_use" and n.startswith(P):
                         n = n[len(P):]
@@ -39,7 +46,8 @@ def main():
         creates, closes = seq.count("tabs_create_mcp"), seq.count("tabs_close_mcp")
         last_close = max((i for i, n in enumerate(seq) if n == "tabs_close_mcp"), default=-1)
         touched_after = any(n in TOUCH for n in seq[last_close + 1:])
-        if WAIT.search((h.get("last_assistant_message") or "")[-1500:]):
+        # last message plus earlier text blocks of the same turn (split prompts); transcript is the fallback
+        if any(WAIT.search(t[-1500:]) for t in (h.get("last_assistant_message") or "", turn)):
             return  # mid-task, waiting on the operator: keep the tabs open
         if creates > closes or touched_after:
             print(json.dumps({"decision": "block", "reason": MSG}))
