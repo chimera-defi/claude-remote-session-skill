@@ -17,12 +17,16 @@ channel, project index, which model fills which role) lives outside the repo in 
   paths). Only `tests/test-no-host-leaks.sh` reads it; the command is in `CLAUDE.md` "What done
   means". CI never sets it. Fix a hit in the repo file, not in the denylist.
 
-Load `local.md` into every session:
+Put your host instructions in `local.md`. This example creates missing files
+and preserves existing rules. If `crss-host.md` exists, check that it imports
+`local.md` and add the import once if needed.
 
 ```sh
 mkdir -p ~/.config/crss ~/.claude/rules
-echo "Read ~/.config/crss/local.md before spawning a session or writing a kickoff." > ~/.config/crss/local.md
-echo '@~/.config/crss/local.md' > ~/.claude/rules/crss-host.md
+touch ~/.config/crss/local.md
+if [ ! -e ~/.claude/rules/crss-host.md ] && [ ! -L ~/.claude/rules/crss-host.md ]; then
+  echo '@~/.config/crss/local.md' > ~/.claude/rules/crss-host.md
+fi
 ```
 
 Keep `crss-host.md` tiny since it loads into every session. Host facts never go in `SKILL.md`,
