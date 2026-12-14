@@ -13,8 +13,8 @@ PR_WATCH_ASKS (markdown table of asks; unset or missing skips (b)), PR_WATCH_FLA
 (a)/(b) flag as its last argument; on failure or unset: PR_WATCH_NOTIFY --urgent; flags are the only pushes that reach the phone),
 PR_WATCH_DIGEST_CMD (shell-split, digest text appended last; default `bus post claude-launcher` with BUS_SENDER=pr-watch,
 kind report). Flags go first; a failed flag leaves state unwritten and resends next run. Once flags succeed state is
-written; a failed digest is carried in state key `_pending` and sent first on the next run (digest cut at DIGEST_MAX
-characters on a line boundary, "+N more" appended).
+written; a failed digest, and lines cut off by DIGEST_MAX (line boundary, "+N more" appended), are carried in state key
+`_pending` and sent first on the next run (over PENDING_MAX the oldest become one "+N older dropped" line). Send commands time out after 60 s.
 """
 import json, os, re, shlex, subprocess, sys, time
 
@@ -27,6 +27,8 @@ ASKS = os.environ.get("PR_WATCH_ASKS")
 CLOSED = r"\W*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)"
 DIGEST_MAX = 3900  # the bus caps a summary at 4000
 PENDING_MAX = 200  # carried digest lines kept while the bus is down
+SEND_TIMEOUT = 60  # a hung digest or notify command must not block the oneshot unit
+DROPPED = re.compile(r"\+(\d+) older dropped$")
 CAP = 200  # a search that returns CAP rows may be truncated: that is an error, never a silent drop
 
 def gh(*a):
@@ -123,8 +125,8 @@ def changes(old, new):
     return out, keep, merged
 
 def digest_text(lines):
-    """Join lines, cut on a line boundary under DIGEST_MAX, append '+N more' for dropped lines."""
-    if len("\n".join(lines)) <= DIGEST_MAX: return "\n".join(lines)
+    """(text, lines used): join lines, cut on a line boundary under DIGEST_MAX, append '+N more' for the unsent rest."""
+    if len("\n".join(lines)) <= DIGEST_MAX: return "\n".join(lines), len(lines)
     out, used = [], 0
     for i, l in enumerate(lines):
         tail = f"\n+{len(lines) - i} more"
@@ -132,7 +134,7 @@ def digest_text(lines):
         out.append(l); used += len(l) + 1
     n = len(lines) - len(out)
     if not out: out = [lines[0][:DIGEST_MAX - 20]]; n -= 1  # one line alone is too long: cut inside it
-    return "\n".join(out) + (f"\n+{n} more" if n else "")
+    return "\n".join(out) + (f"\n+{n} more" if n else ""), len(lines) - n
 
 def main():
     try:
@@ -154,18 +156,26 @@ def main():
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
         print(f"pr-watch: UNAVAILABLE: {type(e).__name__}: {e}", file=sys.stderr); return 1
     def send(cmd, m):
-        try: return subprocess.run(cmd + [m], check=False).returncode == 0
-        except OSError as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); return False
-    # flags first, falling back to NOTIFY; a failed flag stops before the operator's pushes, so a rerun never repeats them
+        try: return subprocess.run(cmd + [m], check=False, timeout=SEND_TIMEOUT).returncode == 0
+        except (OSError, subprocess.TimeoutExpired) as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); return False
+    # flags first: FLAG_CMD, falling back to NOTIFY --urgent; a flag that fails both routes leaves state unwritten, so it is retried
     bad = sum(not ((FLAG and send(FLAG, m)) or send([NOTIFY, "--urgent"], m)) for m in flags)
     if bad:
         print(f"pr-watch: {bad} flag(s) failed; state not written, changes resend next run", file=sys.stderr); return 1
     # flags are out: state is written from here on. Digest lines that fail to send ride along in `_pending`.
     lines = pending + msgs
     os.environ.setdefault("BUS_SENDER", "pr-watch")
-    digest_failed = bool(lines) and not send(DIGEST, digest_text(lines))
+    rest, digest_failed = lines, False
+    if lines:
+        text, used = digest_text(lines)
+        digest_failed = not send(DIGEST, text)
+        if not digest_failed: rest = lines[used:]  # lines cut at the boundary wait for the next run
+    if len(rest) > PENDING_MAX:
+        m = [DROPPED.match(l) for l in rest[:-PENDING_MAX + 1]]
+        n = sum(int(x.group(1)) if x else 1 for x in m)
+        rest = [f"+{n} older dropped"] + rest[-PENDING_MAX + 1:]
+    if rest: new["_pending"] = rest
     if digest_failed:
-        new["_pending"] = lines[-PENDING_MAX:]
         print("pr-watch: digest failed; lines carried in state, sent first next run", file=sys.stderr)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp"
