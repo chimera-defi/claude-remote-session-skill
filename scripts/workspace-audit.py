@@ -3,8 +3,8 @@
 `--procs` runs only the process check (orphan headless Chrome, render workers, http servers older than 30 min and idle; hot pytest
 fan-out), prints findings, writes no file; a plain run does both. Never kills. Env: CRSS_AUDIT_PROC (proc root, default /proc),
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
-when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox map for
-Codex/agy service cgroups). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
+when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
+the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
 import calendar, hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 H = Path.home()
@@ -29,8 +29,7 @@ def bus_post(key, to, summary):
         "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR)
 
 PTO = os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO); LI = {}  # LI: owner -> lane-leftover lines
-LANES = dict(kv.split("=", 1) for kv in os.environ.get("CRSS_AUDIT_LANE_UNITS",
-    "antigravity-cli-daemon.service=neon-coorch,agent-host-chat-control.service=codex,takopi.service=codex").split(",") if "=" in kv)
+LANES = dict(kv.split("=", 1) for kv in os.environ.get("CRSS_AUDIT_LANE_UNITS", "").split(",") if "=" in kv)
 TMPRE, PRRE = (re.compile(r"(?<![a-z0-9])(" + w + r")(?![a-z0-9])", re.I) for w in ("tmp|temp|scratch|wip|throwaway", "dnm|tmp|temp|scratch|wip|test-run"))
 def add(o, s): LI.setdefault(o, []).append(s)
 mains = {}
