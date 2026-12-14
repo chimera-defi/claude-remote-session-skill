@@ -75,7 +75,6 @@ check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
 wait_for() { local _; for _ in $(seq "$1"); do eval "$2" && return 0; sleep 1; done; return 1; }
 st() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.status'; }
 sid() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.sid'; }
-recsid() { jq -r .sessionId "$HOME"/.claude/sessions/*.json; }
 idle() { wait_for 20 '[ "$(st '"$1"')" = idle ]'; }
 
 # 1. spawn, ls, send a multi-line file, restart keeps the session id
@@ -140,8 +139,11 @@ out=$("$T/bin/session-handoff" ready "$S"); check "session-handoff ready: idle i
 out=$("$T/bin/session-send" "$S" hold-busy); check "session-send: tmux name accepted, delivered" [ "$out" = delivered ]
 out=$("$T/bin/session-handoff" ready "$S"); check "session-handoff ready: busy gives reason=busy" grep -q 'reason=busy' <<<"$out"
 tmux -L "$SOCK" send-keys -t "=$S:" release-busy Enter
-d=${S##*lane-}; out=$("$T/bin/new-session" --dry-run proj workspace --alias lane)
-check "new-session: a taken name gets -2" bash -c "[ '$out' = 'SESSION=ah_lane-$d-2' ] || [ '$d' != \"\$(date +%m%d-%H%M)\" ]"
+# Replay the original minute even if the clock rolled over during the session checks.
+printf '%s\n' '#!/bin/sh' '[ "$1" = +%m%d-%H%M ] && echo "$MINUTE" || exec /bin/date "$@"' >"$T/bin/date"
+chmod +x "$T/bin/date"
+out=$(MINUTE=${S##*lane-} PATH="$T/bin:$PATH" "$T/bin/new-session" --dry-run proj workspace --alias lane)
+check "new-session: a taken name gets -2" [ "$out" = "SESSION=$S-2" ]
 tmux -L "$SOCK" new-session -d -s ah_ext -x 80 -y 20 "$T/claude --session-id 00000000-0000-4000-8000-000000000000"
 check "ls: a session started by another tool is listed" wait_for 10 '[ "$(st ext)" = idle ]'
 out=$("$T/bin/session-send" ah_ext hi-ext); check "session-send: reaches a session with no env file" [ "$out" = delivered ]
