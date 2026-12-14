@@ -23,42 +23,6 @@ dirs = {s["name"]: s.get("dir", "") for s in live}
 def owners(repo):
     return sorted(n for n, d in dirs.items() if d == str(repo) or d.startswith(f"{repo}/") or d.startswith(f"{repo}-"))
 
-def repo_audit():
-    rows, now = [], time.time()
-    for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
-        st = [l for l in run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()]
-        untracked = [l[3:].rstrip("/") for l in st if l.startswith("??")]
-        old = big = 0
-        for u in untracked:
-            for f in ([Path(repo, u)] if Path(repo, u).is_file() else list(Path(repo, u).rglob("*"))[:5000]):
-                try:
-                    s = f.stat()
-                except OSError:
-                    continue
-                if f.is_file():
-                    old += now - s.st_mtime > OLD_DAYS * 86400
-                    big += s.st_size > BIG
-        wts = [l.split()[0] for l in run("git", "worktree", "list", cwd=repo).splitlines()[1:]]
-        stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
-        scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
-        rows.append(dict(repo=repo.name, dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))
-
-    stale = []
-    for d in SESS.iterdir():
-        if d.is_dir() and d.name not in dirs and now - d.stat().st_mtime > 7 * 86400 and d.name != "launcher-ledger":
-            stale.append(d.name)
-
-    over = [r for r in rows if r["dirty"] > DIRTY_MAX or r["big"] or r["stray"] or r["scratch"]]
-    rows.sort(key=lambda r: -r["dirty"])
-    md = [f"# Workspace audit {time.strftime('%Y-%m-%d %H:%MZ', time.gmtime())}", "",
-          "Report only. Nothing is deleted or reset. Owner = live crss session whose dir is in the repo.", "",
-          "| repo | dirty | untracked >3d | >50MB | stray worktrees | scratch dirs | owner |", "|---|---|---|---|---|---|---|"]
-    md += [f"| {r['repo']} | {r['dirty']} | {r['old']} | {r['big']} | {r['stray']} | {', '.join(r['scratch']) or '-'} | {', '.join(r['owner']) or 'unknown'} |"
-           for r in rows if r["dirty"] or r["stray"] or r["scratch"] or r["big"]]
-    md += ["", f"Stale ~/.sessions dirs (not live, untouched 7d+): {len(stale)}", ", ".join(sorted(stale)[:60]),
-           "", "Session-scoped crons live in process memory and cannot be audited here."]
-    return md, over, rows
-
 def bus_post(key, to, summary):
     subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
         "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR)
@@ -122,15 +86,48 @@ def post_procs(found, pytest, pmax):
     if pytest > pmax:
         bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}", os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO), f"{pytest} concurrent pytest runs (max {pmax})")
 
-procs_only = "--procs" in sys.argv
-if procs_only: md = over = rows = None
-else: md, over, rows = repo_audit()
 lines, found, pytest, pmax = proc_audit()
-if not procs_only:
-    md += ["", "## Processes", ""] + lines
-    OUT.write_text("\n".join(md) + "\n")
-    print("\n".join(md))
-else: print("\n".join(lines))
+if "--procs" in sys.argv:  # fast path for the 15-min timer: no git walk, no file
+    print("\n".join(lines))
+    if BUS_DIR and "--no-post" not in sys.argv and (found or pytest > pmax): post_procs(found, pytest, pmax)
+    sys.exit(0)
+
+rows, now = [], time.time()
+for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
+    st = [l for l in run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()]
+    untracked = [l[3:].rstrip("/") for l in st if l.startswith("??")]
+    old = big = 0
+    for u in untracked:
+        for f in ([Path(repo, u)] if Path(repo, u).is_file() else list(Path(repo, u).rglob("*"))[:5000]):
+            try:
+                s = f.stat()
+            except OSError:
+                continue
+            if f.is_file():
+                old += now - s.st_mtime > OLD_DAYS * 86400
+                big += s.st_size > BIG
+    wts = [l.split()[0] for l in run("git", "worktree", "list", cwd=repo).splitlines()[1:]]
+    stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
+    scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
+    rows.append(dict(repo=repo.name, dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))
+
+stale = []
+for d in SESS.iterdir():
+    if d.is_dir() and d.name not in dirs and now - d.stat().st_mtime > 7 * 86400 and d.name != "launcher-ledger":
+        stale.append(d.name)
+
+over = [r for r in rows if r["dirty"] > DIRTY_MAX or r["big"] or r["stray"] or r["scratch"]]
+rows.sort(key=lambda r: -r["dirty"])
+md = [f"# Workspace audit {time.strftime('%Y-%m-%d %H:%MZ', time.gmtime())}", "",
+      "Report only. Nothing is deleted or reset. Owner = live crss session whose dir is in the repo.", "",
+      "| repo | dirty | untracked >3d | >50MB | stray worktrees | scratch dirs | owner |", "|---|---|---|---|---|---|---|"]
+md += [f"| {r['repo']} | {r['dirty']} | {r['old']} | {r['big']} | {r['stray']} | {', '.join(r['scratch']) or '-'} | {', '.join(r['owner']) or 'unknown'} |"
+       for r in rows if r["dirty"] or r["stray"] or r["scratch"] or r["big"]]
+md += ["", f"Stale ~/.sessions dirs (not live, untouched 7d+): {len(stale)}", ", ".join(sorted(stale)[:60]),
+       "", "Session-scoped crons live in process memory and cannot be audited here."]
+md += ["", "## Processes", ""] + lines
+OUT.write_text("\n".join(md) + "\n")
+print("\n".join(md))
 post = BUS_DIR and "--no-post" not in sys.argv
 if post and over:
     top = "; ".join(f"{r['repo']} dirty={r['dirty']} owner={','.join(r['owner']) or '?'}" for r in rows[:8])
