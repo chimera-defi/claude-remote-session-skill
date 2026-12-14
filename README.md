@@ -26,10 +26,13 @@ Linux with systemd user services, tmux, jq, git, python3, and the Claude Code CL
 
 ```bash
 git clone https://github.com/chimera-defi/claude-remote-session-skill.git
-ln -sf "$PWD/claude-remote-session-skill" ~/.claude/skills/gstack-session-spawn
+cd claude-remote-session-skill
+mkdir -p ~/.claude/skills
+ln -sT "$PWD" ~/.claude/skills/gstack-session-spawn
 ```
 
-Then install the script and timer as in `SKILL.md` "Setup". Connect from Claude Code → Remote
+If the link already exists, check its target before continuing. From the checkout, follow
+[Setup](SKILL.md#setup) to install the script and timer. Connect from Claude Code → Remote
 sessions; the session is listed under the title in `crss ls` ([names](SKILL.md#commands)).
 
 ## Layout

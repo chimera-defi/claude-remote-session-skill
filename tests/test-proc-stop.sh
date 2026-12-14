@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Stop hook, process half: blocks on this session's own leftover servers/render workers/Chrome (fixture /proc tree).
+set -u
+H="$(cd "$(dirname "$0")/.." && pwd)/hooks/chrome-tabs-stop.py"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export CRSS_PROC_ROOT="$T/proc" CLAUDE_PID=10; mkdir -p "$T/proc"
+mk() { # pid ppid comm tag(me|other|-) argv...
+  local d="$T/proc/$1" p=$2 c=$3 g=$4; shift 4; mkdir -p "$d"
+  echo "$1 ($c) S $p 0" >"$d/stat"; echo "$c" >"$d/comm"; printf '%s\0' "$@" >"$d/cmdline"
+  case $g in me) printf 'CLAUDE_CODE_SESSION_ID=S1\0' ;; other) printf 'CLAUDE_CODE_SESSION_ID=S2\0' ;; *) printf 'X=1\0' ;; esac >"$d/environ"
+}
+mk 10 1 claude me claude
+fail=0
+chk() { # name want(block|quiet) pid-substring [last message]
+  out=$(printf '{"session_id":"S1","transcript_path":"%s","stop_hook_active":%s,"last_assistant_message":"%s"}' "$T/t.jsonl" "${ACTIVE:-false}" "${4:-done}" | python3 "$H")
+  case "$2:$out" in
+    block:*"${3:-}"*kill*) ;;
+    quiet:) ;;
+    *) echo "FAIL $1: got '$out'"; fail=1 ;;
+  esac
+}
+: >"$T/t.jsonl"
+mk 20 1 python3 me python3 -m http.server 8765;           chk orphan-http block 20
+mk 20 1 python3 other python3 -m http.server 8765;        chk other-session quiet
+mk 30 10 node me node /x/mcp-remote http://h;             mk 31 30 chrome me chrome --x; chk mcp-quiet quiet
+mk 40 1 node me node render.js --workers 2;               mk 41 40 chrome - chrome --headless; chk node-chrome block 40
+case $out in *41*) echo "FAIL chrome pid listed"; fail=1 ;; esac
+mk 40 1 python3 me python3 train.py;                      mk 41 1 node me node server-ish.js; chk plain quiet
+mk 50 1 python3 me python3 shot.py;                       mk 51 50 chrome - chrome --headless; chk py-chrome block 50
+mk 51 50 chrome - chrome --type=renderer;                 chk helper-only quiet
+rm -rf "$T/proc/50" "$T/proc/51"; mk 20 1 python3 me python3 -m http.server 8765
+chk keep quiet x "The render is kept running on purpose until 06:00Z."
+chk stopped-block block 20 "Done. I stopped the server; nothing is running."
+chk keeping-block block 20 "Keeping the tests green."
+ACTIVE=true chk refire quiet x
+printf '{"message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__tabs_create_mcp"}]}}\n' >"$T/t.jsonl"
+chk both block 20; case $out in *"close your Chrome tabs"*"20 python3"*) ;; *) echo "FAIL both: '$out'"; fail=1 ;; esac
+[ "$(printf %s "$out" | wc -l)" = 0 ] || { echo "FAIL both: not one line"; fail=1; }
+# review 12-14: a broken /proc scan must not cost the tab block (no /proc on macOS; races on live hosts)
+for bad in nofs nocomm nocmdline; do
+  case $bad in
+    nofs) R=$T/none ;;
+    nocomm) R=$T/proc; mk 30 10 node - node x.js; rm "$T/proc/30/comm" ;;
+    nocmdline) R=$T/proc; mk 31 10 node me node render.js; rm "$T/proc/31/cmdline" ;;
+  esac
+  out=$(printf '{"session_id":"S1","transcript_path":"%s","stop_hook_active":false,"last_assistant_message":"done"}' "$T/t.jsonl" | CRSS_PROC_ROOT=$R python3 "$H")
+  case $out in *"close your Chrome tabs"*) ;; *) echo "FAIL tabs-survive-$bad: '$out'"; fail=1 ;; esac
+done
+[ $fail = 0 ] && echo "test-proc-stop: PASS"; exit $fail
