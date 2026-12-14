@@ -13,7 +13,7 @@ DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?opera
 BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<!&)&\s*$")
 BRANCH = re.compile(r"\bgit(?:\s+-C\s+(\S+))?\s+(?:switch\s+-c|checkout\s+-b|branch)\s+([^\s-]\S*)")
 TMPB = re.compile(r"(?<![a-z])(tmp|temp|scratch|wip|throwaway)(?![a-z])", re.I)
-SCRATCH = re.compile(r"(?<![a-z])(tmp|temp|scratch|bak|orig|rej|log|out)(?![a-z])|~$", re.I)
+SCRATCH = re.compile(r"^(tmp|temp|scratch)[-_.]|\.(tmp|temp|bak|orig|rej|swp)$|~$", re.I)  # prefix or suffix only: review 12-14 found word matches on real notes
 CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell"}
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")
 MSG = "close your Chrome tabs (tabs_context_mcp, tabs_close_mcp) before you finish"
@@ -95,7 +95,7 @@ def contract(h, msg):
             except Exception:
                 pass
         if left:
-            why.append("leftovers from this turn, remove with: " + "; ".join(dict.fromkeys(left)))
+            why.append("new untracked files or branches from this turn that look like scratch; check each and remove it if it is: " + "; ".join(dict.fromkeys(left)))
         return why
     except Exception:
         return []

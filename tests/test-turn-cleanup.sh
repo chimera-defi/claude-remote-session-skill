@@ -7,7 +7,7 @@ export CRSS_PROC_ROOT="$T/proc" CLAUDE_PID=10; mkdir -p "$T/proc/10"
 echo "10 (claude) S 1 0" >"$T/proc/10/stat"; echo claude >"$T/proc/10/comm"; printf 'claude\0' >"$T/proc/10/cmdline"; : >"$T/proc/10/environ"
 R="$T/repo"; mkdir "$R"; git -C "$R" init -q; git -C "$R" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
 git -C "$R" branch wip-x; git -C "$R" branch feature/login
-: >"$R/notes.tmp"; : >"$R/app.py"; : >"$R/old.py"; git -C "$R" add old.py; : >"$R/gone.tmp"; rm "$R/gone.tmp"
+: >"$R/notes.tmp"; : >"$R/feedback-launcher-fans-out-lanes.md"; : >"$R/tmp-notes.md"; : >"$R/app.py"; : >"$R/old.py"; git -C "$R" add old.py; : >"$R/gone.tmp"; rm "$R/gone.tmp"
 fail=0
 U='{"type":"user","message":{"content":"go"}}'
 TR='{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}'
@@ -37,6 +37,8 @@ edit | chk bullet-line quiet x "- cleaned up: nothing"
 { echo "$U"; use Agent '{"run_in_background":true}'; } | chk bg-agent block "cleaned up:"
 { echo "$U"; use Write "{\"file_path\":\"$R/notes.tmp\"}"; } | chk scratch block "rm $R/notes.tmp" "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/app.py\"}"; } | chk nonscratch quiet x "ok\ncleaned up: none"
+{ echo "$U"; use Write "{\"file_path\":\"$R/feedback-launcher-fans-out-lanes.md\"}"; } | chk word-not-scratch quiet x "ok\ncleaned up: none"
+{ echo "$U"; use Write "{\"file_path\":\"$R/tmp-notes.md\"}"; } | chk prefix-scratch block "rm $R/tmp-notes.md" "ok\ncleaned up: none"
 { echo "$U"; use Write "{\"file_path\":\"$R/gone.tmp\"}"; } | chk removed quiet x "ok\ncleaned up: none"
 X=/tmp/claude-; { echo "$U"; use Write "{\"file_path\":\"${X}1/s/a.tmp\"}"; } | chk scratchpad quiet x "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git switch -c wip-x"}'; } | chk tmp-branch block "git -C $R branch -D wip-x" "ok\ncleaned up: none"
