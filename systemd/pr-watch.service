@@ -1,5 +1,5 @@
 [Unit]
-Description=Notify the operator when an open PR changes (checks, review, merged)
+Description=Send open-PR changes as one digest; flag merged-not-deployed and open ASKS rows
 
 [Service]
 Type=oneshot

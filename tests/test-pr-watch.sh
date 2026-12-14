@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pr-watch against a fake gh and a fake notify: first run silent, red-turn notifies once, no change silent, gh failure.
+# pr-watch against a fake gh and a fake notify: first run silent, red turn sends one digest, no change silent, gh failure, digest carry and cut, flag routes.
 set -u
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/pr-watch.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -17,45 +17,50 @@ case "$1 $2" in
   api*) case "$2" in */compare/*) cat "$FAKE/cmp" ;; esac ;;
 esac
 X
-printf '#!/bin/sh\necho "$1" >>"$FAKE/sent"\n' >"$T/bin/notify"; chmod +x "$T/bin/"*
+printf '#!/bin/sh\necho "$1" >>"$FAKE/sent"\n' >"$T/bin/notify"; printf '#!/bin/sh\necho "$1" >>"$FAKE/digest"\necho x >>"$FAKE/dcalls"\n' >"$T/bin/digest"; chmod +x "$T/bin/"*
+export PR_WATCH_DIGEST_CMD="$T/bin/digest"
 export FAKE="$T" PR_WATCH_STATE="$T/st/pr-watch.json" PR_WATCH_NOTIFY="$T/bin/notify" PATH="$T/bin:$PATH"
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
 echo '{"statusCheckRollup":[{"conclusion":"SUCCESS"}],"reviewDecision":""}' >"$T/view-7.json"
+dcalls() { if [ -f "$T/dcalls" ]; then wc -l <"$T/dcalls"; else echo 0; fi; }
 sent() { if [ -f "$T/sent" ]; then wc -l <"$T/sent"; else echo 0; fi; }
 chk() { [ "$2" = "$3" ] || { echo "FAIL $1: got '$2', want '$3'"; fail=1; }; }
 python3 "$S" >/dev/null; chk "first run exit" $? 0; chk "first run silent" "$(sent)" 0
 [ -f "$PR_WATCH_STATE" ] || { echo "FAIL no state file"; fail=1; }
 echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":""}' >"$T/view-7.json"
-python3 "$S" >/dev/null; chk "red run exit" $? 0; chk "red notifies once" "$(sent)" 1
-grep -q 'o/r#7 checks went red' "$T/sent" || { echo "FAIL red text"; fail=1; }
-python3 "$S" >/dev/null; chk "no change silent" "$(sent)" 1
+python3 "$S" >/dev/null; chk "red run exit" $? 0; chk "red: one digest call" "$(dcalls)" 1; chk "red: phone silent" "$(sent)" 0
+grep -q 'o/r#7 checks went red' "$T/digest" || { echo "FAIL red text"; fail=1; }
+python3 "$S" >/dev/null; chk "no change silent" "$(dcalls)" 1
+echo '{"statusCheckRollup":[{"conclusion":"SUCCESS"}],"reviewDecision":"APPROVED"}' >"$T/view-7.json"; : >"$T/digest"
+python3 "$S" >/dev/null; chk "green+review: still one call" "$(dcalls)" 2; chk "digest carries both lines" "$(wc -l <"$T/digest")" 2
+echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":""}' >"$T/view-7.json"; python3 "$S" >/dev/null; : >"$T/digest"; echo x >"$T/dcalls"  # back to red, counter reset to 1
 touch "$T/down"; cp "$PR_WATCH_STATE" "$T/state.before"
-python3 "$S" 2>"$T/err" >/dev/null; chk "gh down exit" $? 1; chk "gh down silent" "$(sent)" 1
+python3 "$S" 2>"$T/err" >/dev/null; chk "gh down exit" $? 1; chk "gh down silent" "$(dcalls)" 1
 grep -q 'UNAVAILABLE.*boom' "$T/err" || { echo "FAIL no error text"; fail=1; }
 cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL state changed on failure"; fail=1; }
 rm "$T/down"; echo '[]' >"$T/search.json"
-python3 "$S" >/dev/null; chk "merged notifies" "$(sent)" 2
-grep -q 'o/r#7 merged' "$T/sent" || { echo "FAIL merged text"; fail=1; }
+python3 "$S" >/dev/null; chk "merged digests" "$(dcalls)" 2
+grep -q 'o/r#7 merged' "$T/digest" || { echo "FAIL merged text"; fail=1; }
 # blocker: a PR missing from search whose lookup fails, or is still open, keeps its entry and sends nothing
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
-python3 "$S" >/dev/null; n=$(sent)
+python3 "$S" >/dev/null; n=$(dcalls)
 echo '[]' >"$T/search.json"; touch "$T/viewdown"
-python3 "$S" >/dev/null; chk "lookup fail silent" "$(sent)" "$n"
+python3 "$S" >/dev/null; chk "lookup fail silent" "$(dcalls)" "$n"
 grep -q 'o/r#7' "$PR_WATCH_STATE" || { echo "FAIL lookup fail dropped entry"; fail=1; }
 rm "$T/viewdown"; touch "$T/viewopen"
-python3 "$S" >/dev/null; chk "still open silent" "$(sent)" "$n"
+python3 "$S" >/dev/null; chk "still open silent" "$(dcalls)" "$n"
 grep -q 'o/r#7' "$PR_WATCH_STATE" || { echo "FAIL still-open dropped entry"; fail=1; }
 rm "$T/viewopen"
 # blocker: a search that hits the cap is an error
 python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"t"} for i in range(200)]))' >"$T/search.json"
 python3 "$S" >/dev/null 2>"$T/err"; chk "cap exit" $? 1; grep -q truncated "$T/err" || { echo "FAIL cap msg"; fail=1; }
-# blocker: notify failure leaves state unwritten so the change resends
+# blocker: a failed digest carries its lines in `_pending` (state is written) and they resend
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":8,"title":"New"}]' >"$T/search.json"; echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$T/view-8.json"
-cp "$PR_WATCH_STATE" "$T/state.before"; n=$(sent)
+cp "$PR_WATCH_STATE" "$T/state.before"; n=$(dcalls)
 printf '#!/bin/sh\nexit 1\n' >"$T/bin/notify-bad"; chmod +x "$T/bin/notify-bad"
-PR_WATCH_NOTIFY="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1; chk "notify fail exit" $? 1
-cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL state written after notify failure"; fail=1; }
-python3 "$S" >/dev/null; chk "resend after notify fix" "$(sent)" $((n+2))
+PR_WATCH_DIGEST_CMD="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1; chk "digest fail exit" $? 1
+grep -q '_pending' "$PR_WATCH_STATE" || { echo "FAIL digest failure did not carry lines in state"; fail=1; }
+python3 "$S" >/dev/null; chk "resend after digest fix" "$(dcalls)" $((n+1)); chk "digest fail never hit phone" "$(sent)" 0
 # completion loop: deploy tracking, ASKS rows, flag routing (FLAG_CMD gets flags, NOTIFY keeps PR changes)
 printf '#!/bin/sh\necho "$1" >>"$FAKE/flags"\n' >"$T/bin/flag"; chmod +x "$T/bin/flag"
 export PR_WATCH_FLAG_CMD="$T/bin/flag" PR_WATCH_ASKS="$T/asks.md"
@@ -70,8 +75,8 @@ cat >"$T/asks.md" <<'X'
 | A3 | PR 7 | DONE |
 X
 rm "$PR_WATCH_STATE"; echo "[]" >"$T/search.json"; python3 "$S" >/dev/null
-touch "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; rm -f "$T/flags"; n=$(sent)
-merge7; chk "behind: notify got new+merge" "$(sent)" $((n+2)); grep -q "^o/r#7 merged" "$T/flags" && { echo "FAIL merge msg in flags"; fail=1; }
+touch "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; rm -f "$T/flags"; n=$(dcalls)
+merge7; chk "behind: digest got new+merge" "$(dcalls)" $((n+2)); chk "behind: phone silent" "$(sent)" 0; grep -q "^o/r#7 merged" "$T/flags" && { echo "FAIL merge msg in flags"; fail=1; }
 grep -qF 'possible: ASKS A1 still open after o/r#7 merged (row names no repo)' "$T/flags" || { echo "FAIL possible flag"; fail=1; }
 grep -qF 'ASKS A2 still open after o/r#7 merged' "$T/flags" && ! grep -q 'possible: ASKS A2' "$T/flags" || { echo "FAIL plain flag"; fail=1; }
 grep -q 'A3' "$T/flags" && { echo "FAIL DONE row flagged"; fail=1; }
@@ -84,4 +89,84 @@ grep -q abc1234def "$PR_WATCH_STATE" && { echo "FAIL deployed entry kept"; fail=
 rm "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; merge7; python3 "$S" >/dev/null
 grep -q abc1234def "$PR_WATCH_STATE" && { echo "FAIL entry without deploy workflow"; fail=1; }
 chk "no workflow: no flag" "$(nflag)" 3
+# flags out, digest down: state is written, flags do not repeat, the carried lines go first on the next run
+cat >"$T/asks.md" <<'X2'
+| id | what | status |
+|---|---|---|
+| A1 | ship PR 7 | open |
+X2
+rm -f "$PR_WATCH_STATE" "$T/flags"; echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"; python3 "$S" >/dev/null
+echo '[]' >"$T/search.json"; : >"$T/digest"; n=$(dcalls)
+PR_WATCH_DIGEST_CMD="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1; chk "carry: digest fail exit" $? 1
+chk "carry: flag sent once" "$(nflag)" 1; grep -q '_pending' "$PR_WATCH_STATE" || { echo "FAIL carry: no _pending in state"; fail=1; }
+python3 "$S" >/dev/null; chk "carry: rerun exit" $? 0; chk "carry: flag count unchanged" "$(nflag)" 1
+grep -q 'o/r#7 merged' "$T/digest" || { echo "FAIL carry: lines not resent"; fail=1; }
+chk "carry: one digest call" "$(dcalls)" $((n+1)); grep -q '_pending' "$PR_WATCH_STATE" && { echo "FAIL carry: _pending kept"; fail=1; }
+python3 "$S" >/dev/null; chk "carry: then silent" "$(dcalls)" $((n+1))
+# default digest command: HOME/.local/bin/bus post claude-launcher, BUS_SENDER=pr-watch, truncated on a line boundary
+unset PR_WATCH_DIGEST_CMD; unset BUS_SENDER; export PR_WATCH_FLAG_CMD="$T/bin/flag"
+mkdir -p "$T/home/.local/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$1|$2|${BUS_SENDER-unset}" >"$FAKE/busargs"\nprintf "%%s" "$3" >"$FAKE/bustext"\n' >"$T/home/.local/bin/bus"; chmod +x "$T/home/.local/bin/bus"
+python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"PR title number %d" % i} for i in range(100,180)]))' >"$T/search.json"
+for i in $(seq 100 179); do echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$T/view-$i.json"; done
+rm -f "$PR_WATCH_STATE"; HOME="$T/home" python3 "$S" >/dev/null; chk "default: first run silent" "$([ -f "$T/busargs" ] && echo called || echo none)" none
+python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"PR title number %d" % i} for i in range(100,180)]+[{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"PR title number %d %s" % (i, "x"*60)} for i in range(300,380)]))' >"$T/search.json"
+for i in $(seq 300 379); do echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$T/view-$i.json"; done
+HOME="$T/home" python3 "$S" >/dev/null; chk "default: exit" $? 0
+chk "default: argv and sender" "$(cat "$T/busargs")" "post|claude-launcher|pr-watch"
+len=$(wc -c <"$T/bustext"); [ "$len" -le 3900 ] || { echo "FAIL digest $len chars"; fail=1; }
+grep -qE '^\+[0-9]+ more$' <<<"$(tail -n1 "$T/bustext")" || { echo "FAIL no +N more tail"; fail=1; }
+[ -z "$(grep -vE '^(\+[0-9]+ more|New PR o/r#[0-9]+: .*)$' "$T/bustext")" ] || { echo "FAIL cut mid-line"; fail=1; }
+# flag fallback (no FLAG_CMD) is `notify --urgent TEXT`; the digest never uses it
+printf '#!/bin/sh\necho "$*" >>"$FAKE/argv"\n' >"$T/bin/notify-argv"; chmod +x "$T/bin/notify-argv"
+cat >"$T/asks.md" <<'X2'
+| id | what | status |
+|---|---|---|
+| A9 | ship PR 7 in r | open |
+X2
+unset PR_WATCH_FLAG_CMD; rm -f "$T/argv" "$PR_WATCH_STATE"; export PR_WATCH_DIGEST_CMD="$T/bin/digest"
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"; PR_WATCH_NOTIFY="$T/bin/notify-argv" python3 "$S" >/dev/null
+echo '[]' >"$T/search.json"; PR_WATCH_NOTIFY="$T/bin/notify-argv" python3 "$S" >/dev/null
+chk "fallback argv" "$(cat "$T/argv" 2>/dev/null)" "--urgent ASKS A9 still open after o/r#7 merged"
+# every digest line arrives exactly once even when one digest cannot hold them (cut lines stay in _pending)
+export PR_WATCH_DIGEST_CMD="$T/bin/digest"; rm -f "$PR_WATCH_STATE" "$T/digest" "$T/dcalls"; echo '[]' >"$T/search.json"; python3 "$S" >/dev/null
+python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"PR title number %d" % i} for i in list(range(100,180))+list(range(300,340))]))' >"$T/search.json"
+python3 "$S" >/dev/null; chk "cut: first run exit" $? 0
+for _ in 1 2 3 4 5 6; do python3 "$S" >/dev/null; done
+chk "cut: 120 lines in digests" "$(grep -c '^New PR o/r#' "$T/digest")" 120
+chk "cut: each exactly once" "$(grep '^New PR o/r#' "$T/digest" | sort | uniq -d | wc -l)" 0
+grep -q '_pending' "$PR_WATCH_STATE" && { echo "FAIL cut: _pending not drained"; fail=1; }
+chk "cut: needed several digests" "$([ "$(dcalls)" -ge 2 ] && echo yes)" yes
+# a flag that fails both routes: exit 1, state untouched, flag retried (not dropped) once a route works
+printf '#!/bin/sh\nexit 1\n' >"$T/bin/flag-bad"; chmod +x "$T/bin/flag-bad"
+cat >"$T/asks.md" <<'X2'
+| id | what | status |
+|---|---|---|
+| A7 | ship PR 7 in r | open |
+X2
+export PR_WATCH_ASKS="$T/asks.md"; rm -f "$PR_WATCH_STATE" "$T/flags" "$T/sent"
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"; python3 "$S" >/dev/null
+echo '[]' >"$T/search.json"; cp "$PR_WATCH_STATE" "$T/state.before"
+PR_WATCH_FLAG_CMD="$T/bin/flag-bad" PR_WATCH_NOTIFY="$T/bin/flag-bad" python3 "$S" >/dev/null 2>&1; chk "bad flag: exit" $? 1
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL bad flag: state written"; fail=1; }
+PR_WATCH_FLAG_CMD="$T/bin/flag" python3 "$S" >/dev/null; chk "bad flag: retry exit" $? 0; chk "bad flag: flag arrives on retry" "$(nflag)" 1
+# FLAG_CMD fails, NOTIFY --urgent takes the flag, once
+printf '#!/bin/sh\necho "$*" >>"$FAKE/argv2"\n' >"$T/bin/notify-argv2"; chmod +x "$T/bin/notify-argv2"
+rm -f "$PR_WATCH_STATE" "$T/argv2"; echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"; python3 "$S" >/dev/null
+echo '[]' >"$T/search.json"; PR_WATCH_FLAG_CMD="$T/bin/flag-bad" PR_WATCH_NOTIFY="$T/bin/notify-argv2" python3 "$S" >/dev/null; chk "fallback: exit" $? 0
+chk "fallback: FLAG down goes to notify --urgent" "$(cat "$T/argv2" 2>/dev/null)" "--urgent ASKS A7 still open after o/r#7 merged"
+# pending beyond PENDING_MAX keeps a visible dropped marker
+rm -f "$PR_WATCH_STATE"; echo '[]' >"$T/search.json"; python3 "$S" >/dev/null
+python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"t"} for i in range(1,181)]))' >"$T/search.json"
+for i in $(seq 1 180); do echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$T/view-$i.json"; done
+python3 "$S" >/dev/null; python3 "$S" >/dev/null  # no-op filler
+python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"t"} for i in range(1,181)]+[{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"t"} for i in range(1000,1019)]))' >"$T/search.json"
+for i in $(seq 1000 1018); do echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$T/view-$i.json"; done
+PR_WATCH_DIGEST_CMD="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1
+python3 -c 'import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))["_pending"])==19 else 1)' "$PR_WATCH_STATE" || { echo "FAIL pending small case"; fail=1; }
+python3 - "$PR_WATCH_STATE" <<'PY'
+import json,sys; d=json.load(open(sys.argv[1])); d["_pending"]=["old %d"%i for i in range(250)]; json.dump(d,open(sys.argv[1],"w"))
+PY
+PR_WATCH_DIGEST_CMD="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["_pending"]; sys.exit(0 if len(p)==200 and p[0]=="+51 older dropped" else 1)' "$PR_WATCH_STATE" || { echo "FAIL dropped marker"; fail=1; }
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail
