@@ -28,7 +28,10 @@ case $out in *41*) echo "FAIL chrome pid listed"; fail=1 ;; esac
 mk 40 1 python3 me python3 train.py;                      mk 41 1 node me node server-ish.js; chk plain quiet
 mk 50 1 python3 me python3 shot.py;                       mk 51 50 chrome - chrome --headless; chk py-chrome block 50
 mk 51 50 chrome - chrome --type=renderer;                 chk helper-only quiet
-rm -rf "$T/proc/50" "$T/proc/51"; mk 20 1 python3 me python3 -m http.server 8765
+# live 12-14: `google-chrome --headless &` leaves Chrome main untagged with its shell gone; its `cat` helpers keep the tag
+mk 60 1 chrome - chrome --headless=new;                   mk 61 60 cat me cat; chk orphan-chrome block 60
+mk 61 60 cat other cat;                                   chk orphan-chrome-other quiet
+rm -rf "$T/proc/50" "$T/proc/51" "$T/proc/60" "$T/proc/61"; mk 20 1 python3 me python3 -m http.server 8765
 chk keep quiet x "The render is kept running on purpose until 06:00Z."
 chk stopped-block block 20 "Done. I stopped the server; nothing is running."
 chk keeping-block block 20 "Keeping the tests green."
