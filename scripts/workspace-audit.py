@@ -5,7 +5,7 @@ fan-out), prints findings, writes no file; a plain run does both. Never kills. E
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
 when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
 the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
-import calendar, hashlib, json, os, re, subprocess, sys, time
+import calendar, hashlib, json, os, re, shlex, subprocess, sys, time
 from pathlib import Path
 H = Path.home()
 WS = Path(os.environ.get("CRSS_AUDIT_WORKSPACE", H / "workspace")); SESS = Path(os.environ.get("CRSS_AUDIT_SESSIONS", H / ".sessions"))
@@ -65,6 +65,14 @@ def proc_owner(p):
         return None
     return next((n for n, d in dirs.items() if d and (cwd == d or cwd.startswith(d + "/"))), None)
 
+def proc_sample(d):
+    # After the parenthesized comm, fields 4, 22, 14 and 15 are PPID, starttime and CPU ticks.
+    st = rd(d / "stat").rpartition(")")[2].split()
+    try:
+        return st[1], int(st[19]), int(st[11]) + int(st[12])
+    except (IndexError, ValueError):
+        return None
+
 def proc_audit():
     root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
     min_age, pmax = int(os.environ.get("CRSS_AUDIT_PROC_MIN_AGE", 1800)), int(os.environ.get("CRSS_AUDIT_PYTEST_MAX", 6))
@@ -72,9 +80,11 @@ def proc_audit():
     ps = {}
     for d in root.iterdir():
         if not d.name.isdigit(): continue
-        st = rd(d / "stat").rpartition(")")[2].split()
-        if len(st) < 20: continue
-        ps[d.name] = dict(pid=d.name, ppid=st[1], start=int(st[19]), ticks=int(st[11]) + int(st[12]), d=d,
+        sample = proc_sample(d)
+        if sample is None:
+            continue
+        ppid, start, ticks = sample
+        ps[d.name] = dict(pid=d.name, ppid=ppid, start=start, ticks=ticks, d=d,
                           argv=[a for a in rd(d / "cmdline").split("\0") if a])
         if len(ps[d.name]["argv"]) == 1: ps[d.name]["argv"] = ps[d.name]["argv"][0].split()  # Chrome rewrites argv into one string
     cand, pytest = [], 0
@@ -92,8 +102,13 @@ def proc_audit():
     smp = float(os.environ.get("CRSS_AUDIT_SAMPLE_S", 2)); time.sleep(smp)
     found = []
     for p in cand:
-        st = rd(p["d"] / "stat").rpartition(")")[2].split()
-        p["cpu"] = (int(st[11]) + int(st[12]) - p["ticks"]) / CLK / smp * 100 if smp and len(st) > 12 else 0.0
+        sample = proc_sample(p["d"])
+        if sample is None:
+            continue
+        _, start, ticks = sample
+        if start != p["start"]:
+            continue
+        p["cpu"] = (ticks - p["ticks"]) / CLK / smp * 100 if smp else 0.0
         if p["cpu"] >= 1: continue
         p["owner"] = proc_owner(p)
         found.append(p)
@@ -136,6 +151,7 @@ def branch_created(repo, branch, commit_time):
     return int(commit_time)
 
 rows, now = [], time.time()
+seen_branches = set()
 for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
     st = [l for l in run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()]
     untracked = [l[3:].rstrip("/") for l in st if l.startswith("??")]
@@ -153,18 +169,23 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
     stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
     scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
     wtb = {m[2]: m[1] for m in map(lambda l: re.match(r"(\S+)\s+\S+\s+\[(.+)\]", l), run("git", "worktree", "list", cwd=repo).splitlines()) if m}
+    common = run("git", "rev-parse", "--git-common-dir", cwd=repo).rstrip("\n")
+    common_dir = (repo / common).resolve()
     branches = run("git", "for-each-ref", "--format=%(refname:lstrip=2) %(committerdate:unix)", "refs/heads", cwd=repo)
     for line in branches.splitlines():
         b, _, ct = line.rpartition(" ")
-        if not TMPRE.search(b):
+        key = (common_dir, b)
+        if not TMPRE.search(b) or key in seen_branches:
             continue
+        seen_branches.add(key)
         age = now - branch_created(repo, b, ct)
         if age > 86400:
             owner = next((n for n, d in dirs.items() if d == wtb.get(b)), None)
             owner = owner or next((n for n in dirs if n in b), None) or PTO
             count = run("git", "rev-list", "--count", b, "--not", "--remotes", cwd=repo).strip() or "?"
+            command = f"git -C {shlex.quote(str(repo))} branch -d {shlex.quote(b)}"
             add(owner, f"branch {b} in {repo.name} {age / 3600:.0f}h old, "
-                       f"{count} commits on no remote: git -C {repo} branch -d {b}")
+                       f"{count} commits on no remote: {command}")
     rows.append(dict(repo=repo.name, dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))
 
 try:

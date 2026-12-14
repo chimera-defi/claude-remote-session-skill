@@ -35,6 +35,12 @@ g -c core.logAllRefUpdates=false branch tmp-unlogged tmp-old
 g reset -q --hard HEAD~1
 g branch -f tmp-updated
 g branch scratch-new
+g worktree add -q --detach "$T/ws/r-linked" HEAD
+other="$T/ws/second repo"
+git init -q -b main "$other"
+git -C "$other" commit -q --allow-empty -m other
+GIT_COMMITTER_DATE=$OLD git -C "$other" branch tmp-old
+GIT_COMMITTER_DATE=$OLD git -C "$other" branch 'tmp-odd;name'
 printf '[{"repository":{"nameWithOwner":"acme/r"},"title":"DNM: x","url":"https://example.invalid/acme/r/pull/7","createdAt":"2020-01-01T00:00:00Z"},{"repository":{"nameWithOwner":"acme/r"},"title":"Fix y","url":"https://example.invalid/acme/r/pull/8","createdAt":"2020-01-01T00:00:00Z"}]' >"$T/gh.json"
 chk() { grep -q -- "$2" <<<"$o" && w=1 || w=0; [ "$w" = "$3" ] || { echo "FAIL $1"; fail=1; }; }
 o=$(python3 "$S" --procs --no-post)
@@ -48,6 +54,15 @@ chk "old tmp branch" "tmp-old in r .*2 commits on no remote: .*branch -d tmp-old
 chk "fresh branch on old tip" 'branch tmp-fresh ' 0
 chk "oldest reflog entry survives tip update" 'branch tmp-updated in r 72h old' 1
 chk "commit fallback without reflog" 'branch tmp-unlogged in r 72h old' 1
+[ "$(grep -c 'branch tmp-old in r' <<<"$o")" = 1 ] || {
+  echo "FAIL linked worktrees repeat a branch"
+  fail=1
+}
+chk "same branch in independent repo" 'branch tmp-old in second repo ' 1
+grep -Fq "git -C '$other' branch -d 'tmp-odd;name'" <<<"$o" || {
+  echo "FAIL quoted path and branch"
+  fail=1
+}
 chk "old DNM PR" 'gh pr close 7 -R acme/r' 1; chk "normal PR" 'pull/8' 0
 chk "successful gh has no skip notice" 'PR check skipped' 0
 [ "$(wc -l <"$T/gh.calls")" = 1 ] || { echo "FAIL gh calls != 1"; fail=1; }
