@@ -2,7 +2,8 @@
 """By default, the workspace audit writes WORKSPACE_AUDIT.md, posts to the bus when over threshold. Deletes nothing.
 `--procs` runs only the process check (orphan headless Chrome, render workers, http servers older than 30 min and idle; hot pytest
 fan-out), prints findings, writes no file; a plain run does both. For headless main/GPU processes older than CRSS_AUDIT_CHROME_MIN (20 minutes)
-using >=50% of a core in both half-samples, --procs --reap (or CRSS_AUDIT_REAP=1 with --procs) sends SIGTERM. Env: CRSS_AUDIT_PROC (proc root, default /proc),
+using >=50% of a core in both half-samples in two consecutive `--procs --reap` runs (or CRSS_AUDIT_REAP=1 with --procs), sends SIGTERM. Env: CRSS_AUDIT_PROC (proc root, default /proc),
+CRSS_AUDIT_CGROUP (cgroup root, default /sys/fs/cgroup), CRSS_AUDIT_STATE_DIR (reap state dir, default CRSS_AUDIT_OUT parent),
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
 when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
 the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
@@ -11,6 +12,8 @@ from pathlib import Path
 H = Path.home()
 WS = Path(os.environ.get("CRSS_AUDIT_WORKSPACE", H / "workspace")); SESS = Path(os.environ.get("CRSS_AUDIT_SESSIONS", H / ".sessions"))
 OUT = Path(os.environ.get("CRSS_AUDIT_OUT", SESS / "launcher-ledger/WORKSPACE_AUDIT.md"))
+STATE_DIR = Path(os.environ.get("CRSS_AUDIT_STATE_DIR", OUT.parent))
+HOT_STATE = STATE_DIR / "workspace-audit-hot.json"
 BUS_DIR, BUS_TO = os.environ.get("CRSS_AUDIT_BUS_DIR"), os.environ.get("CRSS_AUDIT_BUS_TO", "claude-launcher")  # bus post only if BUS_DIR is set
 DIRTY_MAX, OLD_DAYS, BIG = 10, 3, 50 * 2**20
 SCRATCH = ("tmp", "scratch", "bak", "old", "backup", "wip")
@@ -22,7 +25,22 @@ def run(*a, cwd=None):
         return ""
     return r.stdout if r.returncode == 0 else ""
 
-live = json.loads(run("crss", "ls", "--json") or "[]")
+def load_live():
+    try:
+        r = subprocess.run(("crss", "ls", "--json"), capture_output=True, text=True)
+    except OSError:
+        return [], False
+    if r.returncode != 0:
+        return [], False
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        return [], False
+    if not isinstance(data, list) or not data:
+        return [], False
+    return data, True
+
+live, live_ok = load_live()
 dirs = {s["name"]: s.get("dir", "") for s in live}
 
 def bus_post(key, to, summary):
@@ -41,7 +59,6 @@ def main_pid(u):  # MainPID per unit, one systemctl call each; "" if unreadable
 CLK = os.sysconf("SC_CLK_TCK")
 SHELLS = ("headless_shell", "chrome-headless-shell")
 CHROME = ("chrome", "chromium", "chromium-browser", *SHELLS)
-HEADLESS = {"--headless", "--headless=new", "--headless=old", "--ozone-platform=headless"}
 def rd(p):
     try: return open(p, "rb").read().decode(errors="replace")
     except OSError: return ""
@@ -89,10 +106,14 @@ def branch_owner(repo, branch, checkout):
     candidates = candidates or [n for n in dirs if n in branch] or owners(repo)
     return candidates[0] if len(candidates) == 1 else PTO
 
+def is_headless_argv(argv):
+    b = os.path.basename(argv[0]) if argv else ""
+    return b in CHROME and (b in SHELLS or any(a.startswith("--headless") or a == "--ozone-platform=headless" for a in argv))
+
 def kind(argv):
     b = os.path.basename(argv[0]) if argv else ""
-    if b in CHROME and (b in SHELLS or HEADLESS.intersection(argv)):
-        if not any(a.startswith("--type=") for a in argv): return "chrome"
+    if is_headless_argv(argv) and not any(a.startswith("--type=") for a in argv):
+        return "chrome"
     if b == "node" and ("--serve" in argv or any(re.match(r"(render|probe|live_check)", os.path.basename(a)) for a in argv[1:])): return "node-render"
     if b.startswith("python") and "-m" in argv and "http.server" in argv: return "http.server"
     if b == "http-server" or (b == "node" and any(os.path.basename(a) == "http-server" for a in argv[1:])): return "http-server"
@@ -138,51 +159,122 @@ def proc_sample(d):
     except (IndexError, ValueError):
         return None
 
-OWNED = ("claude", "crss", "crss.sh", "codex", "agy", "devin", "tmux: server")
+OWNED = ("claude", "crss", "crss.sh", "codex", "agy", "devin", "tmux", "tmux: server")
+
+def proc_args(d):
+    args = rd(d / "cmdline").rstrip("\0").split("\0")
+    return args[0].split() if len(args) == 1 else args
+
+def scope_path(cg):
+    lines = cg.splitlines()
+    for prefix in ("0::", ""):
+        for line in lines:
+            if prefix and not line.startswith(prefix):
+                continue
+            parts = line.split(":", 2)
+            if len(parts) == 3 and parts[2].rstrip("/").endswith(".scope"):
+                return parts[2].strip("/")
+    return ""
+
+def is_owner_proc(d):
+    st = rd(d / "stat").rpartition(")")[2].split()
+    comm = rd(d / "comm").strip()
+    if not st or st[0] == "Z" or not comm:
+        return False
+    args = proc_args(d)
+    return bool(comm in OWNED
+                or (args and re.search(r"/\.claude/remote/(?:ccd-cli|srv)(?:/|$)", args[0]))
+                or any(os.path.basename(a) in OWNED for a in args[:2])
+                or sid_owner(d))
+
+def scope_owned(cg, proc_root, self_pid):
+    rel = scope_path(cg)
+    if not rel or ".." in Path(rel).parts:
+        return False
+    cg_root = Path(os.environ.get("CRSS_AUDIT_CGROUP", "/sys/fs/cgroup"))
+    for pid in rd(cg_root / rel / "cgroup.procs").split():
+        if pid.isdigit() and pid != self_pid and is_owner_proc(proc_root / pid):
+            return True
+    return False
 
 def unowned_headless(d):
     seen, headless = set(), False
     while d.name != "1" and d not in seen:
         seen.add(d)
-        cg, comm = rd(d / "cgroup"), rd(d / "comm").strip()
-        sample = proc_sample(d)
+        cg, comm, sample = rd(d / "cgroup"), rd(d / "comm").strip(), proc_sample(d)
         if not cg or not comm or not sample: return False
         # A user manager contains both service units and independent tmux scopes.
         if re.search(r"/(?!user@\d+\.service/)[^/\n]+\.service(?:/|$)", cg, re.M): return False
-        args = rd(d / "cmdline").rstrip("\0").split("\0")
-        if len(args) == 1: args = args[0].split()
-        if (comm in OWNED
-                or (args and ("/.claude/remote/ccd-cli/" in args[0] or "/.claude/remote/srv/" in args[0]))
-                or any(os.path.basename(a) in OWNED for a in args[:2])
-                or sid_owner(d)):
+        if is_owner_proc(d) or scope_owned(cg, d.parent, d.name):
             return False
+        args = proc_args(d)
         # GPU children can omit the headless switch carried by the browser.
         if args and os.path.basename(args[0]) in CHROME:
-            headless |= os.path.basename(args[0]) in SHELLS or bool(HEADLESS.intersection(args))
+            headless |= is_headless_argv(args)
         if sample[0] == "1": return headless
         d = d.parent / sample[0]
     return False
 
-def terminate(p):
+def chrome_ancestor(p, ps):
+    seen, top, cur = set(), p, p
+    while cur and cur["pid"] not in seen:
+        seen.add(cur["pid"])
+        a0 = os.path.basename(cur["argv"][0]) if cur["argv"] else ""
+        if a0 in CHROME:
+            top = cur
+        elif cur is not p:
+            break
+        cur = ps.get(cur["ppid"])
+    return top
+
+def proc_unchanged(p):
     d = p["d"]
-    if d.parent != Path("/proc"):
+    try:
+        raw = (d / "cmdline").read_bytes()
+    except OSError:
+        return False
+    return unowned_headless(d) and (proc_sample(d) or ())[:2] == (p["ppid"], p["start"]) and raw == p["raw"]
+
+def terminate(p, signalled_pids=None):
+    if not live_ok:
+        p["skip_post"] = True
+        return "skipped (crss ls unavailable)"
+    t = p.get("target") or p
+    if t["d"].parent != Path("/proc"):
         p["skip_post"] = True
         return "skipped fixture"
+    if signalled_pids is not None and t["pid"] in signalled_pids:
+        p["signalled"] = True
+        return f"already signalled target={t['pid']}"
     try:
-        fd = os.pidfd_open(int(p["pid"]))
+        fd = os.pidfd_open(int(t["pid"]))
         try:
-            if (not unowned_headless(d) or (proc_sample(d) or ())[:2] != (p["ppid"], p["start"])
-                    or (d / "cmdline").read_bytes() != p["raw"]):
+            if (t is not p and not proc_unchanged(p)) or not proc_unchanged(t):
                 p["skip_post"] = True
                 return "skipped changed process"
             signal.pidfd_send_signal(fd, signal.SIGTERM)
             p["signalled"] = True
-            return "sent SIGTERM"
+            if signalled_pids is not None:
+                signalled_pids.add(t["pid"])
+            return "sent SIGTERM" if t is p else f"sent SIGTERM target={t['pid']}"
         finally:
             os.close(fd)
     except (OSError, AttributeError) as e:
         p["skip_post"] = True
         return f"skipped ({e})"
+
+def load_hot():
+    try:
+        data = json.loads(HOT_STATE.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+def save_hot(hot_map):
+    HOT_STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = HOT_STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(hot_map))
+    tmp.replace(HOT_STATE)
 
 def proc_audit():
     root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
@@ -217,7 +309,8 @@ def proc_audit():
                 env = None
             if env is not None and not any(v.startswith((b"DISPLAY=", b"WAYLAND_DISPLAY=")) for v in env):
                 p["eligible"] = True
-        if k and (p["ppid"] == "1" or par == "systemd") and not cg.rpartition("/")[2].endswith(".service") and p["age"] > min_age:
+                p["target"] = chrome_ancestor(p, ps)
+        if k and (k != "chrome" or unowned_headless(p["d"])) and (p["ppid"] == "1" or par == "systemd") and not cg.rpartition("/")[2].endswith(".service") and p["age"] > min_age:
             p["idle_check"] = True
         elif k and u and par == "systemd" and p["ppid"] != "1" and p["age"] > min_age and main_pid(u) not in ("", "0", p["pid"]):
             p["idle_check"], p["unit"] = True, u
@@ -253,9 +346,20 @@ def proc_audit():
     for p in found:
         age = f"{p['age']/60:.0f}m" if p.get("hot") else f"{p['age']/3600:.0f}h"
         lines.append(f"proc: orphan {p['kind']} pid={p['pid']} age={age} cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={' '.join(p['argv'])[:100]}")
-    if "--procs" in sys.argv and ("--reap" in sys.argv or os.environ.get("CRSS_AUDIT_REAP") == "1"):
+    reap = "--procs" in sys.argv and ("--reap" in sys.argv or os.environ.get("CRSS_AUDIT_REAP") == "1")
+    if reap and not live_ok:
+        lines.append("proc: skipped reap (crss ls failed or returned no sessions)")
+    elif reap:
+        prev_hot, curr_hot, signalled_pids = load_hot(), {}, set()
         for p in found:
-            if p.get("hot"): lines.append(f"proc: {terminate(p)} pid={p['pid']}")
+            if not p.get("hot"):
+                continue
+            curr_hot[p["pid"]] = p["start"]
+            if prev_hot.get(p["pid"]) == p["start"]:
+                lines.append(f"proc: {terminate(p, signalled_pids)} pid={p['pid']}")
+            else:
+                lines.append(f"proc: hot once (reap requires 2 runs) pid={p['pid']}")
+        save_hot(curr_hot)
     lines.append(f"procs: {len(found)} orphans, pytest={pytest} (max {pmax})")
     return lines, found, pytest, pmax
 
