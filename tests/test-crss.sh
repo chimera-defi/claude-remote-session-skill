@@ -2,13 +2,52 @@
 # End-to-end test for scripts/crss.sh: real tmux on a private socket, fake HOME, fake claude.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
-T=$(mktemp -d); SOCK=crss-test-$$; F=0
+# Every run (including the cleanup fixtures) registers before starting tmux.
+# Never search the caller's tmux directory, even for an apparently dead PID.
+registry=${TMPDIR:-/tmp}/crss-test-$UID
+mkdir -m 700 -- "$registry" 2>/dev/null || [[ -d $registry ]] || exit 1
+[[ ! -L $registry && -O $registry && $(stat -c %a "$registry") == 700 ]] || exit 1
+unrelated=crss-test-99999999  # deliberately impossible PID on Linux
+
+clean_run() {
+    local dir=$1 name=crss-test-$2 socket
+    for socket in "$dir/tmux-$UID/"{"$name","$name-old"} \
+                  "$dir/run.foreign/tmux-$UID/"{"$unrelated","$unrelated-old"} \
+                  "$dir/tm/tmux-$UID/"{default,other}; do
+        [[ -S $socket && ! -L $socket && ! -L ${socket%/*} ]] || continue
+        tmux -S "$socket" kill-server 2>/dev/null
+    done
+    rm -rf -- "$dir"
+}
+
+clean_stale_servers() {
+    local dir pid
+    for dir in "$registry"/run.*; do
+        [[ -d $dir && -O $dir && ! -L $dir && ! -L $dir/tm && ! -L $dir/run.foreign ]] || continue
+        [[ -f $dir/.crss-owner && ! -L $dir/.crss-owner ]] || continue
+        read -r pid <"$dir/.crss-owner" && [[ $pid =~ ^[1-9][0-9]*$ ]] || continue
+        kill -0 "$pid" 2>/dev/null && continue
+        [[ -d /proc/$pid ]] && continue
+        clean_run "$dir" "$pid"
+    done
+}
+
+start_run() {
+    owner=$BASHPID
+    T=$(mktemp -d "$registry/run.XXXXXXXX") || exit 1
+    trap 'clean_run "$T" "$owner"' EXIT
+    echo "$owner" >"$T/.crss-owner" || exit 1
+    export TMUX_TMPDIR=$T
+    SOCK=crss-test-$owner
+}
+clean_stale_servers
+start_run
+F=0
 export HOME=$T/home CRSS_STATE=$T/state CRSS_TMUX="tmux -L $SOCK" CRSS_CLAUDE=$T/claude CRSS_CONFIG=$T/none
 export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_NO_SYSTEMD=1 FAKE_LOG=$T/log TERM=xterm
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 unset TMUX CLAUDE_CODE_SESSION_ID CRSS_BY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE; export CRSS_CGROUP=/dev/null; mkdir -p "$HOME/.claude" "$T/work" "$T/proj"; echo '{}' >"$HOME/.claude.json"
 ln -s "$T/proj" "$HOME/.claude/projects" # a symlink, as on a host that keeps transcripts elsewhere
-trap 'tmux -L $SOCK kill-server 2>/dev/null; rm -rf "$T"' EXIT
 
 cat >"$T/claude" <<'PY'
 #!/usr/bin/env python3
@@ -76,6 +115,52 @@ wait_for() { local _; for _ in $(seq "$1"); do eval "$2" && return 0; sleep 1; d
 st() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.status'; }
 sid() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.sid'; }
 idle() { wait_for 20 '[ "$(st '"$1"')" = idle ]'; }
+
+test_unrelated_servers() (
+    # Even inside the registry, an unmarked directory is outside cleanup's scope.
+    registry=$T
+    export TMUX_TMPDIR=$registry/run.foreign
+    mkdir "$TMUX_TMPDIR" || return 1
+    for name in "$unrelated" "$unrelated-old"; do
+        tmux -L "$name" new-session -d -s unrelated || return 1
+    done
+    clean_stale_servers
+    for name in "$unrelated" "$unrelated-old"; do
+        tmux -L "$name" has-session -t unrelated || return 1
+        tmux -L "$name" kill-server || return 1
+    done
+)
+check "cleanup: unrelated servers with dead PID names survive" test_unrelated_servers
+
+fixture_run() (
+    start_run
+    echo "$T $SOCK"
+    for name in "$SOCK" "$SOCK-old"; do
+        tmux -L "$name" new-session -dP -F '#{pid}' || exit 1
+        [[ -S $T/tmux-$UID/$name ]] || exit 1
+    done
+    if [[ $1 == crash ]]; then kill -KILL "$BASHPID"; fi
+)
+test_run_cleanup() {
+    local dir name server rc
+    # Bash reports the intentional SIGKILL on stderr.
+    { fixture_run "$1" >"$T/fixture"; rc=$?; } 2>"$T/fixture.err"
+    if (( rc != 0 && rc != 137 )); then cat "$T/fixture.err" >&2; return 1; fi
+    read -r dir name <"$T/fixture" || return 1
+    if [[ $1 == crash ]]; then
+        [[ $rc == 137 && -S $dir/tmux-$UID/$name && -S $dir/tmux-$UID/$name-old ]] || return 1
+        clean_stale_servers
+    else
+        [[ $rc == 0 ]] || return 1
+    fi
+    [[ ! -e $dir && -f $T/.crss-owner ]] || return 1
+    while read -r server; do
+        [[ $server =~ ^[1-9][0-9]*$ ]] || return 1
+        wait_for 5 '! kill -0 "$server" 2>/dev/null' || return 1
+    done < <(tail -n +2 "$T/fixture")
+}
+check "cleanup: startup reclaims a SIGKILLed self-test and preserves the live run" test_run_cleanup crash
+check "cleanup: normal EXIT removes both servers and socket files" test_run_cleanup normal
 
 # 1. spawn, ls, send a multi-line file, restart keeps the session id
 "$C" spawn a1 "$T/work" -- --foo >/dev/null
@@ -402,7 +487,6 @@ unset CRSS_PRECOMPACT_WAIT
 mkdir -p "$T/tm"
 two() { env -u CRSS_TMUX TMUX_TMPDIR="$T/tm" CRSS_STATE="$T/state2" "$@"; }
 dtm() { env -u TMUX TMUX_TMPDIR="$T/tm" tmux "$@"; }
-trap 'tmux -L $SOCK-old kill-server 2>/dev/null; dtm kill-server 2>/dev/null; dtm -L other kill-server 2>/dev/null; tmux -L $SOCK kill-server 2>/dev/null; rm -rf "$T"' EXIT
 dtm -L other new-session -d -s phone "sleep 600"
 inside=$(dtm -L other display-message -p -t phone '#{socket_path},#{pid},0')
 two TMUX="$inside" "$C" spawn two1 "$T/work" >/dev/null
