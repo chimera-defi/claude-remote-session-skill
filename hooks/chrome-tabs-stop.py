@@ -2,12 +2,21 @@
 """Stop hook: block once if the session left Chrome tabs open (interactive and `claude -p --chrome`).
 Open = tabs_create_mcp calls exceed tabs_close_mcp calls, or a tab-touching chrome call came after the last close.
 Also blocks once while this session still owns servers/render workers/Chrome (env CLAUDE_CODE_SESSION_ID tag in /proc/PID/environ;
-root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped."""
-import json, os, re, sys
+root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped.
+Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spawning Bash, background Agent) must end with a line starting
+"cleaned up:", "kept running:" or "waiting on operator". It also names this turn's leftovers: untracked scratch files it wrote
+(rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -d X; -d refuses unmerged work). All reasons go in one block; stop_hook_active ends it."""
+import json, os, re, shlex, subprocess, sys
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b"
                   r"|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)"
                   r"|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
+DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?operator)", re.I)
+QUOTED = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''', re.S)
+BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<![&<>|])&(?![&>])")
+BRANCH = re.compile(r"\bgit(?:\s+-C\s+(\S+))?\s+(?:switch\s+-c|checkout\s+-b|branch)\s+([^\s-]\S*)")
+TMPB = re.compile(r"(?<![a-z])(tmp|temp|scratch|wip|throwaway)(?![a-z])", re.I)
+SCRATCH = re.compile(r"^(tmp|temp|scratch)[-_.]|\.(tmp|temp|bak|orig|rej|swp)$|~$", re.I)  # prefix or suffix only: review 12-14 found word matches on real notes
 CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell"}
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")
 MSG = "close your Chrome tabs (tabs_context_mcp, tabs_close_mcp) before you finish"
@@ -106,6 +115,87 @@ def turn(h, tail=1 << 20):
     except Exception:
         return ""
 
+def turn_uses(h, tail=4 << 20):
+    """Tool uses, failed call IDs and IDs of Writes that created a new file, since the last real user message, from the last 4 MB."""
+    with open(h["transcript_path"], "rb") as f:
+        f.seek(0, 2)
+        f.seek(max(0, f.tell() - tail))
+        lines = f.read().splitlines()
+    uses = []
+    failed, created = set(), set()
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("type") == "user" and e.get("isMeta"):
+            continue
+        c = (e.get("message") or {}).get("content")
+        if e.get("type") == "user":
+            if not isinstance(c, list) or not c or not all(
+                isinstance(b, dict) and b.get("type") == "tool_result" for b in c
+            ):
+                break
+        for b in c if isinstance(c, list) else []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                uses.append(b)
+            elif b.get("type") == "tool_result" and b.get("tool_use_id"):
+                if b.get("is_error"):
+                    failed.add(b["tool_use_id"])
+                r = e.get("toolUseResult")
+                if isinstance(r, dict) and r.get("type") == "create":  # "update" means the file was there before this turn
+                    created.add(b["tool_use_id"])
+    return uses, failed, created
+
+def git(d, *a):
+    return subprocess.run(["git", "-C", d] + list(a), capture_output=True, text=True, timeout=2).stdout.strip()
+
+def contract(h, msg):
+    """Reasons from this turn's work: missing end line, scratch files, tmp branches."""
+    try:
+        uses, failed, created = turn_uses(h)
+        why, left = [], []
+        cmd = lambda b: (b.get("input") or {}).get("command") or ""
+        bg = lambda b: (b.get("input") or {}).get("run_in_background")
+        work = any(
+            b.get("name") in ("Edit", "Write", "NotebookEdit")
+            or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(QUOTED.sub(" ", cmd(b)))))
+            or (b.get("name") == "Agent" and bg(b))
+            for b in uses
+            if b.get("id") not in failed
+        )
+        last_line = msg.rstrip().rsplit("\n", 1)[-1]
+        if work and not DONE.match(last_line):
+            why.append("end the turn with a 'cleaned up: <what you removed>' line (or 'kept running: <pid, reason>' / 'waiting on operator')")
+        for b in uses:
+            fp = (b.get("input") or {}).get("file_path") or ""
+            try:
+                if b.get("id") in failed:
+                    continue
+                if (b.get("name") == "Write" and b.get("id") in created and fp.startswith("/") and not fp.startswith("/tmp/claude-") and SCRATCH.search(os.path.basename(fp))
+                        and os.path.exists(fp) and git(os.path.dirname(fp), "ls-files", "--others", "--exclude-standard", "--", fp)):
+                    left.append("rm " + shlex.quote(fp))
+                if b.get("name") != "Bash":
+                    continue
+                # Keep quoted arguments in place so a start point cannot become the branch name.
+                for d, n in BRANCH.findall(QUOTED.sub("Q", cmd(b))):
+                    d = os.path.abspath(os.path.join(h.get("cwd") or "/", d))
+                    if TMPB.search(n) and git(d, "rev-parse", "--verify", "-q", "refs/heads/" + n):
+                        k = git(d, "rev-list", "--count", n, "--not", "--remotes")
+                        suggestion = f"git -C {shlex.quote(d)} branch -d {shlex.quote(n)}"
+                        if k not in ("", "0"):
+                            suggestion += f" ({k} commits on no remote: keep it if they matter)"
+                        left.append(suggestion)
+            except Exception:
+                pass
+        if left:
+            why.append("new untracked files or branches from this turn that look like scratch; check each and remove it if it is: " + "; ".join(dict.fromkeys(left)))
+        return why
+    except Exception:
+        return []
+
 def rd(root, pid, n):
     with open("%s/%s/%s" % (root, pid, n), "rb") as f:
         return f.read()
@@ -124,6 +214,8 @@ def _procs(sid):
         try:
             pp[d] = rd(root, d, "stat").decode(errors="ignore").rsplit(")", 1)[1].split()[1]
             av[d] = [x.decode(errors="ignore") for x in rd(root, d, "cmdline").split(b"\0") if x]
+            if len(av[d]) == 1 and " " in av[d][0]:
+                av[d] = av[d][0].split()  # Chrome rewrites its argv into one space-joined string
             if b"CLAUDE_CODE_SESSION_ID=" + sid.encode() + b"\0" in rd(root, d, "environ") + b"\0":
                 tag.add(d)
         except Exception:
@@ -159,12 +251,17 @@ def _procs(sid):
             sc = next((x for x in b[1:] if not x.startswith("-")), "")
             return bool(SCRIPT.match(sc)) or "--serve" in a
         return False
+    kids = {}
+    for p in pp:
+        kids.setdefault(pp[p], []).append(p)
     hit = set()
     for p in pp:
         if p in tag and match(av.get(p, [])) and not skipped(p):
             hit.add(p)
         elif p not in tag and av.get(p) and os.path.basename(av[p][0]) in CHROME and match(av[p]):
             t = next((q for q in up(p) if q in tag), None)  # Chrome hides its tag: charge the tagged parent
+            if t is None and any(c in tag for c in kids.get(p, ())):
+                t = p  # `google-chrome ... &`: the shell is gone, but Chrome's helper children keep the tag
             if t and not skipped(t):
                 hit.add(t)
     roots = [p for p in sorted(hit, key=int) if not any(q in hit for q in list(up(p))[1:])]
@@ -179,6 +276,7 @@ def main():
         if WAIT.search(msg) or WAIT.search(turn(h)[-1500:]):
             return  # mid-task, waiting on the operator (also across split text blocks): keep the tabs open
         why = [MSG] if tabs(h) else []
+        why += contract(h, h.get("last_assistant_message") or "")
         ps = procs(h["session_id"]) if h.get("session_id") and not KEEP.search(msg) else []
         if ps:
             why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay"

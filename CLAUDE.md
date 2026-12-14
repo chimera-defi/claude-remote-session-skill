@@ -101,7 +101,7 @@ After merge, for each changed deployable:
 | `systemd/crss-up.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
 | `hooks/chrome-tabs-stop.py` | `~/.claude/hooks/chrome-tabs-stop/stop.py`, registered as a `Stop` hook in `~/.claude/settings.json` (back it up first) | `diff` first, then `install -m 755` |
 | `scripts/workspace-audit.py` | `~/.local/bin/crss-workspace-audit` | `diff` first, then `install -m 755` |
-| `systemd/workspace-audit.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
+| `systemd/workspace-audit{,-procs}.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload`; enable a new timer with `systemctl --user enable --now` |
 | `scripts/pr-watch.py` | `~/.local/bin/crss-pr-watch` | `diff` first, then `install -m 755` |
 | `systemd/pr-watch.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
 | `agents/<name>.md` | `~/.claude/agents/<name>.md` | `diff` first, then `install -m 644` |
