@@ -116,7 +116,7 @@ def proc_owner(p):
             score = len(os.path.commonpath((tool, path)))
             if score > best:
                 best, owner = score, names[0]
-            elif score == best:
+            elif score == best and names[0] != owner:
                 owner = None
         return owner
 

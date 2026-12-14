@@ -213,4 +213,9 @@ for order in forward reverse; do
   o=$(cat "$T/bus/posts")
   chk "$order tie routes PID 302 to fallback" '--recipient fallback .*302 http.server' 1
 done
+
+# A tie between two tools with the same owner still names that owner.
+printf '%s\n' "$alpha" "| a2 | $other/sub/a2.py | alpha | example |" >"$CRSS_HOME/tool-index.md"
+o=$(CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" --procs)
+chk "same-owner tie keeps owner" 'pid=302 .*owner=alpha cmd=' 1
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail
