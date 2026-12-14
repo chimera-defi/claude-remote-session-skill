@@ -7,7 +7,9 @@ Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spaw
 "cleaned up:", "kept running:" or "waiting on operator". It also names this turn's leftovers: untracked scratch files it wrote
 (rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -d X; -d refuses unmerged work). All reasons go in one block; stop_hook_active ends it."""
 import json, os, re, shlex, subprocess, sys
-WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b", re.I)
+WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b"
+                  r"|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)"
+                  r"|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?operator)", re.I)
 QUOTED = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''', re.S)
@@ -23,34 +25,67 @@ TOUCH = {"tabs_create_mcp", "navigate", "computer", "form_input", "javascript_to
          "get_page_text", "read_page", "gif_creator", "resize_window",
          "upload_image", "file_upload", "read_console_messages", "read_network_requests", "shortcuts_execute"}
 
+def chrome_actions(block):
+    """Yield Chrome action names in order, including actions inside a batch."""
+    name = block.get("name")
+    if not isinstance(name, str) or not name.startswith(P):
+        return
+    name = name[len(P):]
+    if name != "browser_batch":
+        yield name
+        return
+    params = block.get("input")
+    actions = params.get("actions") if isinstance(params, dict) else None
+    if isinstance(actions, str):
+        try:
+            actions = json.loads(actions)
+        except ValueError:
+            return
+    if isinstance(actions, list):
+        for action in actions:
+            if isinstance(action, dict) and isinstance(action.get("name"), str):
+                yield action["name"]
+
 def tabs(h):
+    """Ask for cleanup if tabs are open and no sign-in wait is pending."""
+    balance = 0
+    touched = waiting = False
+    prefix = P.encode()
     try:
-        seq = []
-        with open(h["transcript_path"], errors="ignore") as f:
+        with open(h["transcript_path"], "rb", buffering=1 << 20) as f:
             for line in f:
-                if P not in line:
-                    continue
+                if prefix not in line or b'"tool_use"' not in line:
+                    # Only a Chrome action can end a wait or reopen closed tabs.
+                    if waiting or (balance <= 0 and not touched):
+                        continue
+                    if b'"assistant"' not in line or b'"text"' not in line:
+                        continue
                 try:
-                    c = (json.loads(line).get("message") or {}).get("content")
-                except ValueError:
+                    row = json.loads(line)
+                    content = (row.get("message") or {}).get("content")
+                except (ValueError, AttributeError):
                     continue
-                for b in c if isinstance(c, list) else []:
-                    n = b.get("name", "")
-                    if b.get("type") == "tool_use" and n.startswith(P):
-                        n = n[len(P):]
-                        if n == "browser_batch":  # actions arrive as a list or a JSON string
-                            a = (b.get("input") or {}).get("actions")
-                            try:
-                                a = json.loads(a) if isinstance(a, str) else a
-                            except ValueError:
-                                a = []
-                            seq += [x.get("name", "") for x in a or [] if isinstance(x, dict)]
-                        else:
-                            seq.append(n)
-        creates, closes = seq.count("tabs_create_mcp"), seq.count("tabs_close_mcp")
-        last_close = max((i for i, n in enumerate(seq) if n == "tabs_close_mcp"), default=-1)
-        touched_after = any(n in TOUCH for n in seq[last_close + 1:])
-        return creates > closes or touched_after
+                if not isinstance(content, list):
+                    continue
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") == "text" and row.get("type") == "assistant":
+                        text = block.get("text")
+                        if isinstance(text, str) and WAIT.search(text):
+                            waiting = True
+                    if block.get("type") != "tool_use":
+                        continue
+                    for name in chrome_actions(block):
+                        if name == "tabs_close_mcp":
+                            balance -= 1
+                            touched = waiting = False
+                        elif name in TOUCH:
+                            if name == "tabs_create_mcp":
+                                balance += 1
+                            touched = True
+                            waiting = False
+        return (balance > 0 or touched) and not waiting
     except Exception:
         return False
 
