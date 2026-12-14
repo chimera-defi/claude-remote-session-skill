@@ -124,4 +124,30 @@ for mode in missing failing; do
     fail=1
   }
 done
+
+export CRSS_HOME="$T/config"
+mkdir -p "$CRSS_HOME" "$other/sub"
+cat >"$CRSS_HOME/tool-index.md" <<EOF
+X = $T/ws;
+| tool | path | owner | purpose |
+|---|---|---|---|
+| one | $other/other.py | peer / second (inferred) | shared |
+| two | X/second repo/sub/tool.py | helper (inferred) | example |
+| three | $T/ws/r/bin | shadow | live wins |
+| four | $T/ws/r-linked/bin | ? | unknown |
+| five | $T/ws/r-linked/lib | - | unknown |
+EOF
+for repo in "$other" "$T/ws/r" "$T/ws/r-linked"; do touch "$repo/untracked"; done
+for pid in 302 303 304; do mk "$pid" /user.slice/test.scope; done
+ln -s "$other/sub" "$T/p/302/cwd"
+ln -s "$T/ws/r" "$T/p/303/cwd"
+ln -s "$T/ws/r-linked" "$T/p/304/cwd"
+o=$(python3 "$S" --procs --no-post)
+chk "index from nested cwd" 'pid=302 .*owner=helper cmd=' 1
+chk "live cwd beats index" 'pid=303 .*owner=unrelated cmd=' 1
+chk "unknown process owner" 'pid=304 .*owner=- cmd=' 1
+o=$(python3 "$S" --no-post)
+chk "distinct indexed owners" '^| second repo | .* | helper, peer, second |$' 1
+chk "live repo beats index" '^| r | .* | unrelated |$' 1
+chk "unknown repo owner" '^| r-linked | .* | unknown |$' 1
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail

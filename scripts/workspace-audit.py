@@ -21,9 +21,6 @@ def run(*a, cwd=None):
 live = json.loads(run("crss", "ls", "--json") or "[]")
 dirs = {s["name"]: s.get("dir", "") for s in live}
 
-def owners(repo):
-    return sorted(n for n, d in dirs.items() if d == str(repo) or d.startswith(f"{repo}/") or d.startswith(f"{repo}-"))
-
 def bus_post(key, to, summary):
     subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
         "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR)
@@ -42,6 +39,36 @@ CHROME = ("chrome", "chromium", "chromium-browser", "headless_shell")
 def rd(p):
     try: return open(p, "rb").read().decode(errors="replace")
     except OSError: return ""
+
+def workspace_repo(path):
+    if WS in path.parents:
+        return WS / path.relative_to(WS).parts[0]
+
+def tool_owners():
+    config = Path(os.environ.get("XDG_CONFIG_HOME", H / ".config"))
+    text = rd(Path(os.environ.get("CRSS_HOME", config / "crss")) / "tool-index.md")
+    # The index preamble defines path abbreviations, e.g. R = ~/workspace/repo;
+    aliases = dict(re.findall(r"\b([A-Z]) = ([~/][^;\s]+)", text.partition("\n|")[0]))
+    result = {}
+    for line in text.splitlines():
+        cells = [c.strip(" `") for c in line.split("|")]
+        if len(cells) < 5 or cells[0]: continue
+        names = [s.strip() for s in cells[3].partition("(")[0].split("/")]
+        names = [n for n in names if n not in ("", "?", "-")]
+        if not names: continue
+        for path in cells[2].split(", "):
+            root, sep, rest = path.partition(" (")[0].partition("/")
+            tool = Path(os.path.expanduser(aliases.get(root, root) + sep + rest))
+            repo = workspace_repo(tool)
+            if repo:
+                result.setdefault(repo, {}).setdefault(tool, []).extend(names)
+    return result
+
+indexed = tool_owners()
+def owners(repo):
+    sessions = sorted(n for n, d in dirs.items() if d == str(repo) or d.startswith(f"{repo}/") or d.startswith(f"{repo}-"))
+    if sessions: return sessions
+    return sorted({n for names in indexed.get(repo, {}).values() for n in names})
 
 def kind(argv):
     b = os.path.basename(argv[0]) if argv else ""
@@ -65,7 +92,14 @@ def proc_owner(p):
         cwd = os.readlink(p["d"] / "cwd")
     except OSError:
         return None
-    return next((n for n, d in dirs.items() if d and (cwd == d or cwd.startswith(d + "/"))), None)
+    session = next((n for n, d in dirs.items() if d and (cwd == d or cwd.startswith(d + "/"))), None)
+    if session: return session
+    path = Path(cwd)
+    tools = indexed.get(workspace_repo(path))
+    if tools:
+        # Prefer the tool closest to cwd when a repo has several owners.
+        closest = max(tools, key=lambda tool: len(os.path.commonpath((tool, path))))
+        return tools[closest][0]
 
 def proc_sample(d):
     # After the parenthesized comm, fields 4, 22, 14 and 15 are PPID, starttime and CPU ticks.
@@ -221,7 +255,7 @@ for d in SESS.iterdir():
 over = [r for r in rows if r["dirty"] > DIRTY_MAX or r["big"] or r["stray"] or r["scratch"]]
 rows.sort(key=lambda r: -r["dirty"])
 md = [f"# Workspace audit {time.strftime('%Y-%m-%d %H:%MZ', time.gmtime())}", "",
-      "Report only. Nothing is deleted or reset. Owner = live crss session whose dir is in the repo.", "",
+      "Report only. Nothing is deleted or reset. Owner = live crss session, then tool-index.md.", "",
       "| repo | dirty | untracked >3d | >50MB | stray worktrees | scratch dirs | owner |", "|---|---|---|---|---|---|---|"]
 md += [f"| {r['repo']} | {r['dirty']} | {r['old']} | {r['big']} | {r['stray']} | {', '.join(r['scratch']) or '-'} | {', '.join(r['owner']) or 'unknown'} |"
        for r in rows if r["dirty"] or r["stray"] or r["scratch"] or r["big"]]
