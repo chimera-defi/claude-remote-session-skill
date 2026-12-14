@@ -3,8 +3,9 @@
 `--procs` runs only the process check (orphan headless Chrome, render workers, http servers older than 30 min and idle; hot pytest
 fan-out), prints findings, writes no file; a plain run does both. Never kills. Env: CRSS_AUDIT_PROC (proc root, default /proc),
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
-when no owner session; default CRSS_AUDIT_BUS_TO). Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
-import hashlib, json, os, re, subprocess, sys, time
+when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
+the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
+import calendar, hashlib, json, os, re, shlex, subprocess, sys, time
 from pathlib import Path
 H = Path.home()
 WS = Path(os.environ.get("CRSS_AUDIT_WORKSPACE", H / "workspace")); SESS = Path(os.environ.get("CRSS_AUDIT_SESSIONS", H / ".sessions"))
@@ -27,6 +28,15 @@ def bus_post(key, to, summary):
     subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
         "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR)
 
+PTO = os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO); LI = {}  # LI: owner -> lane-leftover lines
+LANES = dict(kv.split("=", 1) for kv in os.environ.get("CRSS_AUDIT_LANE_UNITS", "").split(",") if "=" in kv)
+TMPRE, PRRE = (re.compile(r"(?<![a-z0-9])(" + w + r")(?![a-z0-9])", re.I) for w in ("tmp|temp|scratch|wip|throwaway", "dnm|tmp|temp|scratch|wip|test-run"))
+def add(o, s): LI.setdefault(o, []).append(s)
+mains = {}
+def main_pid(u):  # MainPID per unit, one systemctl call each; "" if unreadable
+    if u not in mains: mains[u] = run("systemctl", "--user", "show", "-p", "MainPID", "--value", u).strip()
+    return mains[u]
+
 CLK = os.sysconf("SC_CLK_TCK")
 CHROME = ("chrome", "chromium", "chromium-browser", "headless_shell")
 def rd(p):
@@ -35,10 +45,35 @@ def rd(p):
 
 def kind(argv):
     b = os.path.basename(argv[0]) if argv else ""
-    if b in CHROME and not any(a.startswith("--type=") for a in argv): return "chrome"
+    if b in CHROME and (b == "headless_shell" or any(a.startswith("--headless") for a in argv)):  # Playwright's headless_shell takes no flag
+        if not any(a.startswith("--type=") for a in argv):
+            return "chrome"
     if b == "node" and ("--serve" in argv or any(re.match(r"(render|probe|live_check)", os.path.basename(a)) for a in argv[1:])): return "node-render"
     if b.startswith("python") and "-m" in argv and "http.server" in argv: return "http.server"
     if b == "http-server" or (b == "node" and any(os.path.basename(a) == "http-server" for a in argv[1:])): return "http-server"
+
+def proc_owner(p):
+    if "unit" in p:
+        return LANES[p["unit"]]
+    env = dict(kv.partition("=")[::2] for kv in rd(p["d"] / "environ").split("\0") if "=" in kv)
+    sid = env.get("CLAUDE_CODE_SESSION_ID")
+    if sid:
+        for session in live:
+            if session.get("sid") == sid:
+                return session["name"]
+    try:
+        cwd = os.readlink(p["d"] / "cwd")
+    except OSError:
+        return None
+    return next((n for n, d in dirs.items() if d and (cwd == d or cwd.startswith(d + "/"))), None)
+
+def proc_sample(d):
+    # After the parenthesized comm, fields 4, 22, 14 and 15 are PPID, starttime and CPU ticks.
+    st = rd(d / "stat").rpartition(")")[2].split()
+    try:
+        return st[1], int(st[19]), int(st[11]) + int(st[12])
+    except (IndexError, ValueError):
+        return None
 
 def proc_audit():
     root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
@@ -47,10 +82,13 @@ def proc_audit():
     ps = {}
     for d in root.iterdir():
         if not d.name.isdigit(): continue
-        st = rd(d / "stat").rpartition(")")[2].split()
-        if len(st) < 20: continue
-        ps[d.name] = dict(pid=d.name, ppid=st[1], start=int(st[19]), ticks=int(st[11]) + int(st[12]), d=d,
+        sample = proc_sample(d)
+        if sample is None:
+            continue
+        ppid, start, ticks = sample
+        ps[d.name] = dict(pid=d.name, ppid=ppid, start=start, ticks=ticks, d=d,
                           argv=[a for a in rd(d / "cmdline").split("\0") if a])
+        if len(ps[d.name]["argv"]) == 1: ps[d.name]["argv"] = ps[d.name]["argv"][0].split()  # Chrome rewrites argv into one string
     cand, pytest = [], 0
     for p in ps.values():
         a0 = os.path.basename(p["argv"][0]) if p["argv"] else ""
@@ -58,19 +96,23 @@ def proc_audit():
         k = kind(p["argv"])
         par = rd(root / p["ppid"] / "comm").strip()
         p["age"] = up - p["start"] / CLK
-        if k and (p["ppid"] == "1" or par == "systemd") and not rd(p["d"] / "cgroup").strip().rpartition("/")[2].endswith(".service") and p["age"] > min_age:
+        cg = rd(p["d"] / "cgroup").strip(); u = cg.rpartition("/")[2]; u = u if u in LANES else ""  # only mapped Codex/agy units; other services own their children
+        if k and (p["ppid"] == "1" or par == "systemd") and not cg.rpartition("/")[2].endswith(".service") and p["age"] > min_age:
             p["kind"] = k; cand.append(p)
+        elif k and u and par == "systemd" and p["ppid"] != "1" and p["age"] > min_age and main_pid(u) not in ("", "0", p["pid"]):
+            p["kind"], p["unit"] = k, u; cand.append(p)  # lane orphan: child left in a Codex/agy service cgroup
     smp = float(os.environ.get("CRSS_AUDIT_SAMPLE_S", 2)); time.sleep(smp)
     found = []
     for p in cand:
-        st = rd(p["d"] / "stat").rpartition(")")[2].split()
-        p["cpu"] = (int(st[11]) + int(st[12]) - p["ticks"]) / CLK / smp * 100 if smp and len(st) > 12 else 0.0
+        sample = proc_sample(p["d"])
+        if sample is None:
+            continue
+        _, start, ticks = sample
+        if start != p["start"]:
+            continue
+        p["cpu"] = (ticks - p["ticks"]) / CLK / smp * 100 if smp else 0.0
         if p["cpu"] >= 1: continue
-        env = dict(kv.partition("=")[::2] for kv in rd(p["d"] / "environ").split("\0") if "=" in kv)
-        try: cwd = os.readlink(p["d"] / "cwd")
-        except OSError: cwd = ""
-        p["owner"] = next((s["name"] for s in live if env.get("CLAUDE_CODE_SESSION_ID") and s.get("sid") == env["CLAUDE_CODE_SESSION_ID"]), None) or \
-            next((n for n, dd in dirs.items() if dd and cwd and (cwd == dd or cwd.startswith(dd + "/"))), None)
+        p["owner"] = proc_owner(p)
         found.append(p)
     lines = [f"proc: orphan {p['kind']} pid={p['pid']} age={p['age'] / 3600:.0f}h cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={' '.join(p['argv'])[:100]}" for p in found]
     lines.append(f"procs: {len(found)} orphans, pytest={pytest} (max {pmax})")
@@ -78,21 +120,40 @@ def proc_audit():
 
 def post_procs(found, pytest, pmax):
     by = {}
-    for p in found: by.setdefault(p["owner"], []).append(p)
+    for p in found:
+        if not p.get("unit"): by.setdefault(p["owner"], []).append(p)
     for o, ps in by.items():
         key = hashlib.sha1(" ".join(sorted(f"{p['pid']}:{p['start']}" for p in ps)).encode()).hexdigest()[:12]
         bus_post(f"procs-{o or 'none'}-{key}", o or os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO),
             "Orphan processes: " + "; ".join(f"{p['pid']} {p['kind']} {' '.join(p['argv'])[:60]}" for p in ps) + f". kill by PID after checking it is yours: kill {' '.join(p['pid'] for p in ps)}")
     if pytest > pmax:
-        bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}-{pytest}", os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO), f"{pytest} concurrent pytest runs (max {pmax})")
+        bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}-{pytest}", PTO, f"{pytest} concurrent pytest runs (max {pmax})")
+
+def post_lanes(sfx=""):  # one post per owner per day; the 15-min fast path uses its own key so the daily run is not deduped away
+    for o, ls in LI.items():
+        bus_post(f"lanes-{o}-{time.strftime('%Y%m%d')}{sfx}", o, f"Lane leftovers ({len(ls)}), report only: " + " | ".join(ls))
 
 lines, found, pytest, pmax = proc_audit()
+for p in found:
+    if p.get("unit"): add(p["owner"] or PTO, f"orphan {p['kind']} pid={p['pid']} {p['age'] / 3600:.0f}h in {p['unit']}: kill {p['pid']}")
 if "--procs" in sys.argv:  # fast path for the 15-min timer: no git walk, no file
     print("\n".join(lines))
     if BUS_DIR and "--no-post" not in sys.argv and (found or pytest > pmax): post_procs(found, pytest, pmax)
+    if BUS_DIR and "--no-post" not in sys.argv and LI: post_lanes("-p")
     sys.exit(0)
 
+def branch_created(repo, branch, commit_time):
+    # Reflog selectors end in @{unix_time}, newest first.
+    log = run("git", "reflog", "show", "--date=unix", "--format=%gD", f"refs/heads/{branch}", cwd=repo)
+    if log:
+        oldest = log.splitlines()[-1]
+        match = re.search(r"@\{(\d+)\}$", oldest)
+        if match:
+            return int(match[1])
+    return int(commit_time)
+
 rows, now = [], time.time()
+seen_branches = set()
 for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
     st = [l for l in run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()]
     untracked = [l[3:].rstrip("/") for l in st if l.startswith("??")]
@@ -109,7 +170,48 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
     wts = [l.split()[0] for l in run("git", "worktree", "list", cwd=repo).splitlines()[1:]]
     stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
     scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
+    wtb = {m[2]: m[1] for m in map(lambda l: re.match(r"(\S+)\s+\S+\s+\[(.+)\]", l), run("git", "worktree", "list", cwd=repo).splitlines()) if m}
+    common = run("git", "rev-parse", "--git-common-dir", cwd=repo).rstrip("\n")
+    common_dir = (repo / common).resolve()
+    branches = run("git", "for-each-ref", "--format=%(refname:lstrip=2) %(committerdate:unix)", "refs/heads", cwd=repo)
+    for line in branches.splitlines():
+        b, _, ct = line.rpartition(" ")
+        key = (common_dir, b)
+        if not TMPRE.search(b) or key in seen_branches:
+            continue
+        seen_branches.add(key)
+        age = now - branch_created(repo, b, ct)
+        if age > 86400:
+            owner = next((n for n, d in dirs.items() if d == wtb.get(b)), None)
+            owner = owner or next((n for n in dirs if n in b), None) or PTO
+            count = run("git", "rev-list", "--count", b, "--not", "--remotes", cwd=repo).strip() or "?"
+            command = f"git -C {shlex.quote(str(repo))} branch -d {shlex.quote(b)}"
+            add(owner, f"branch {b} in {repo.name} {age / 3600:.0f}h old, "
+                       f"{count} commits on no remote: {command}")
     rows.append(dict(repo=repo.name, dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))
+
+# gh search prs does not expose headRefName.
+query = """
+query {
+  viewer {
+    pullRequests(first: 100, states: [OPEN], orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { repository { nameWithOwner } headRefName title url createdAt }
+    }
+  }
+}
+"""
+try:
+    result = run("gh", "api", "graphql", "-f", f"query={query}", "--jq", ".data.viewer.pullRequests.nodes")
+    prs = json.loads(result)
+except (OSError, ValueError):
+    prs = None
+
+for pr in prs or []:
+    created = calendar.timegm(time.strptime(pr["createdAt"], "%Y-%m-%dT%H:%M:%SZ"))
+    if now - created > 86400 and PRRE.search(pr["headRefName"]):
+        nm = pr["repository"]["nameWithOwner"]
+        owner = (owners(WS / nm.split("/")[1]) or [PTO])[0]
+        add(owner, f'PR {pr["url"]} "{pr["title"][:50]}" open over 24h with a scratch marker; its owner decides')
 
 stale = []
 for d in SESS.iterdir():
@@ -126,6 +228,9 @@ md += [f"| {r['repo']} | {r['dirty']} | {r['old']} | {r['big']} | {r['stray']} |
 md += ["", f"Stale ~/.sessions dirs (not live, untouched 7d+): {len(stale)}", ", ".join(sorted(stale)[:60]),
        "", "Session-scoped crons live in process memory and cannot be audited here."]
 md += ["", "## Processes", ""] + lines
+md += ["", "## Lane leftovers", ""] + [f"- {o}: {x}" for o, ls in LI.items() for x in ls] + ([] if LI else ["none"])
+if prs is None:
+    md.append("PR check skipped: gh unavailable or search failed.")
 OUT.write_text("\n".join(md) + "\n")
 print("\n".join(md))
 post = BUS_DIR and "--no-post" not in sys.argv
@@ -133,3 +238,4 @@ if post and over:
     top = "; ".join(f"{r['repo']} dirty={r['dirty']} owner={','.join(r['owner']) or '?'}" for r in rows[:8])
     bus_post(f"workspace-audit-{time.strftime('%Y%m%d')}", BUS_TO, f"Workspace audit: {len(over)} repos over threshold; top: {top}. Table: {OUT}")
 if post and (found or pytest > pmax): post_procs(found, pytest, pmax)
+if post and LI: post_lanes()
