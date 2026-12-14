@@ -78,6 +78,11 @@ def owners(repo):
     if sessions: return sessions
     return sorted({n for names in indexed.get(repo, {}).values() for n in names})
 
+def branch_owner(repo, branch, checkout):
+    candidates = [n for n, d in dirs.items() if d and in_root(d, checkout)] if checkout else []
+    candidates = candidates or [n for n in dirs if n in branch] or owners(repo)
+    return candidates[0] if len(candidates) == 1 else PTO
+
 def kind(argv):
     b = os.path.basename(argv[0]) if argv else ""
     if b in CHROME and (b == "headless_shell" or any(a.startswith("--headless") for a in argv)):  # Playwright's headless_shell takes no flag
@@ -229,8 +234,7 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
         seen_branches.add(key)
         age = now - branch_created(repo, b, ct)
         if age > 86400:
-            owner = next((n for n, d in dirs.items() if d == wtb.get(b)), None)
-            owner = owner or next((n for n in dirs if n in b), None) or (owners(primary) or [PTO])[0]
+            owner = branch_owner(primary, b, wtb.get(b))
             count = run("git", "rev-list", "--count", b, "--not", "--remotes", cwd=repo).strip() or "?"
             command = f"git -C {shlex.quote(str(repo))} branch -d {shlex.quote(b)}"
             add(owner, f"branch {b} in {repo.name} {age / 3600:.0f}h old, "

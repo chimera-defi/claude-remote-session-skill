@@ -186,4 +186,15 @@ EOF
   chk "$root subdir beats index and excludes sibling" '^| r | .* | nested |$' 1
   chk "$root subdir gets PR" 'nested: PR .*pull/7 ' 1
 done
+
+git -C "$T/ws/other checkout" checkout -q tmp-old
+GIT_COMMITTER_DATE=$OLD g branch tmp-alpha-zeta
+cat >"$T/bin/crss" <<EOF
+#!/bin/sh
+echo '[{"name":"alpha","dir":"$T/ws/r/sub"},{"name":"zeta","dir":"$T/ws/other checkout/sub"}]'
+EOF
+o=$(python3 "$S" --no-post)
+chk "checked-out branch belongs to nested worktree session" 'zeta: branch tmp-old in ' 1
+chk "ambiguous repo owners use fallback" 'fallback: branch tmp-updated in ' 1
+chk "ambiguous branch names use fallback" 'fallback: branch tmp-alpha-zeta in ' 1
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail
