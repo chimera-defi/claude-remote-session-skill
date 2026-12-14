@@ -1,0 +1,8 @@
+[Unit]
+Description=Workspace audit process check: orphan servers/Chrome, lane leftovers, pytest fan-out (report only)
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.config/crss/crss.env
+ExecStart=/usr/bin/timeout 120 /usr/bin/python3 %h/.local/bin/crss-workspace-audit --procs
