@@ -51,6 +51,11 @@ chk split-block block false "I will resume after that."
 U() { printf '{"type":"user","message":{"content":"%s"}}\n' "$1"; }
 { use tabs_create_mcp; use navigate; } >"$T/t.jsonl"
 chk then-tell-quiet quiet false 'The pages are open. **Sign in, then tell me \"signed in\" (5 tabs):** 1. AWS'
+# review 12-14: these are not waits
+chk let-me-check-block block false 'After login, let me check the dashboard.'
+chk tell-me-if-block block false 'Sign-in worked, tell me if the page looks right.'
+chk tell-me-what-block block false 'Merged the login page PR, tell me what to do next.'
+chk let-me-know-quiet quiet false 'Log in to Porkbun and let me know.'
 { use tabs_create_mcp; use navigate; say "Sign in, then tell me signed in (5 tabs)."; U "make tutor articles"; say "A new session is doing this."; } >"$T/t.jsonl"
 chk later-ask-keeps-wait quiet false "A new session is doing this."
 { use tabs_create_mcp; use navigate; say "Sign in, then tell me signed in."; U "x"; use tabs_context_mcp; say "Still on the login pages."; } >"$T/t.jsonl"
