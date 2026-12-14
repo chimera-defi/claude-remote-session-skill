@@ -74,7 +74,28 @@ chk "lane beats shared cwd" 'orphan http.server pid=300 .*owner=lane-box' 1
 chk "lane beats session ID" 'orphan http.server pid=301 .*owner=lane-box' 1
 chk "MainPID not flagged" 'pid=777 ' 0
 [ -e "$T/gh.calls" ] && { echo "FAIL --procs called gh"; fail=1; }
-o=$(python3 "$S" --no-post | sed -n '/## Lane leftovers/,$p')
+# Reap the first repo after discovery, immediately before git starts.
+git init -q "$T/ws/gone"
+if ! python3 - "$S" --no-post >"$T/daily" <<'PYTHON'
+import os, runpy, subprocess, sys
+from pathlib import Path
+
+gone = Path(os.environ["CRSS_AUDIT_WORKSPACE"]) / "gone"
+original = subprocess.run
+def reap(args, **kwargs):
+    if kwargs.get("cwd") == gone and "--porcelain" in args:
+        gone.rename(gone.parent.parent / "reaped")
+    return original(args, **kwargs)
+
+subprocess.run = reap
+runpy.run_path(sys.argv.pop(1), run_name="__main__")
+PYTHON
+then
+  echo "FAIL vanished repo aborted daily audit"
+  exit 1
+fi
+[ -d "$T/reaped" ] || { echo "FAIL repo never vanished"; exit 1; }
+o=$(sed -n '/## Lane leftovers/,$p' "$T/daily")
 chk "lane section orphan" 'lane-box: orphan http.server pid=300 .*kill 300' 1
 chk "old tmp branch" "tmp-old in r .*2 commits on no remote: .*branch -d tmp-old" 1; chk "feature branch" 'feature-x' 0; chk "fresh tmp branch" 'scratch-new' 0
 chk "fresh branch on old tip" 'branch tmp-fresh ' 0

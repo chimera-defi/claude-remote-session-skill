@@ -30,6 +30,7 @@ chk nofield-block block false
 # ported from infra/chrome-wait-1212: tell-me-when, split blocks, transcript fallback, wait cleared
 chk tellwhen-quiet quiet false "Tell me when you have signed in."
 chk letmeknow-quiet quiet false "Open. Let me know when you\u2019ve signed in."
+chk tell-logged-in-quiet quiet false "Tabs are open. Tell me 'logged in' once you are through."
 chk tellwhen-done-block block false "Sign-in succeeded. Let me know when you need another export."
 say() { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$1"; }
 two() { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"},{"type":"text","text":"%s"}]}}\n' "$1" "$2"; }

@@ -2,6 +2,7 @@
 name: builder
 description: Implementation and deep-research subagent spawned by an orchestrator session, for bounded builds, focused debugging and research fan-out. Pinned to Sonnet, effort low, so it stays cheap and keeps advisor.
 model: sonnet
+permissionMode: bypassPermissions
 effort: low
 maxTurns: 250
 ---
