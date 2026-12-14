@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""Report-only workspace audit: writes WORKSPACE_AUDIT.md, posts to the bus when over threshold. Deletes nothing."""
-import json, os, subprocess, sys, time
+"""Report-only workspace audit: writes WORKSPACE_AUDIT.md, posts to the bus when over threshold. Deletes nothing.
+`--procs` runs only the process check (orphan headless Chrome, render workers, http servers older than 30 min and idle; hot pytest
+fan-out), prints findings, writes no file; a plain run does both. Never kills. Env: CRSS_AUDIT_PROC (proc root, default /proc),
+CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
+when no owner session; default CRSS_AUDIT_BUS_TO). Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
+import hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 H = Path.home()
 WS = Path(os.environ.get("CRSS_AUDIT_WORKSPACE", H / "workspace")); SESS = Path(os.environ.get("CRSS_AUDIT_SESSIONS", H / ".sessions"))
@@ -18,6 +22,75 @@ dirs = {s["name"]: s.get("dir", "") for s in live}
 
 def owners(repo):
     return sorted(n for n, d in dirs.items() if d == str(repo) or d.startswith(f"{repo}/") or d.startswith(f"{repo}-"))
+
+def bus_post(key, to, summary):
+    subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
+        "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR)
+
+CLK = os.sysconf("SC_CLK_TCK")
+CHROME = ("chrome", "chromium", "chromium-browser", "headless_shell")
+def rd(p):
+    try: return open(p, "rb").read().decode(errors="replace")
+    except OSError: return ""
+
+def kind(argv):
+    b = os.path.basename(argv[0]) if argv else ""
+    if b in CHROME and not any(a.startswith("--type=") for a in argv): return "chrome"
+    if b == "node" and ("--serve" in argv or any(re.match(r"(render|probe|live_check)", os.path.basename(a)) for a in argv[1:])): return "node-render"
+    if b.startswith("python") and "-m" in argv and "http.server" in argv: return "http.server"
+    if b == "http-server" or (b == "node" and any(os.path.basename(a) == "http-server" for a in argv[1:])): return "http-server"
+
+def proc_audit():
+    root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
+    min_age, pmax = int(os.environ.get("CRSS_AUDIT_PROC_MIN_AGE", 1800)), int(os.environ.get("CRSS_AUDIT_PYTEST_MAX", 6))
+    up = float(rd(root / "uptime").split()[0] or 0)
+    ps = {}
+    for d in root.iterdir():
+        if not d.name.isdigit(): continue
+        st = rd(d / "stat").rpartition(")")[2].split()
+        if len(st) < 20: continue
+        ps[d.name] = dict(pid=d.name, ppid=st[1], start=int(st[19]), ticks=int(st[11]) + int(st[12]), d=d,
+                          argv=[a for a in rd(d / "cmdline").split("\0") if a])
+    cand, pytest = [], 0
+    for p in ps.values():
+        a0 = os.path.basename(p["argv"][0]) if p["argv"] else ""
+        pytest += a0 == "pytest" or any(a == "pytest" or a.endswith("/pytest") for a in p["argv"][:3])
+        k = kind(p["argv"])
+        par = rd(root / p["ppid"] / "comm").strip()
+        p["age"] = up - p["start"] / CLK
+        if k and (p["ppid"] == "1" or par == "systemd") and not rd(p["d"] / "cgroup").strip().rpartition("/")[2].endswith(".service") and p["age"] > min_age:
+            p["kind"] = k; cand.append(p)
+    smp = float(os.environ.get("CRSS_AUDIT_SAMPLE_S", 2)); time.sleep(smp)
+    found = []
+    for p in cand:
+        st = rd(p["d"] / "stat").rpartition(")")[2].split()
+        p["cpu"] = (int(st[11]) + int(st[12]) - p["ticks"]) / CLK / smp * 100 if smp and len(st) > 12 else 0.0
+        if p["cpu"] >= 1: continue
+        env = dict(kv.partition("=")[::2] for kv in rd(p["d"] / "environ").split("\0") if "=" in kv)
+        try: cwd = os.readlink(p["d"] / "cwd")
+        except OSError: cwd = ""
+        p["owner"] = next((s["name"] for s in live if env.get("CLAUDE_CODE_SESSION_ID") and s.get("sid") == env["CLAUDE_CODE_SESSION_ID"]), None) or \
+            next((n for n, dd in dirs.items() if dd and cwd and (cwd == dd or cwd.startswith(dd + "/"))), None)
+        found.append(p)
+    lines = [f"proc: orphan {p['kind']} pid={p['pid']} age={p['age'] / 3600:.0f}h cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={' '.join(p['argv'])[:100]}" for p in found]
+    lines.append(f"procs: {len(found)} orphans, pytest={pytest} (max {pmax})")
+    return lines, found, pytest, pmax
+
+def post_procs(found, pytest, pmax):
+    by = {}
+    for p in found: by.setdefault(p["owner"], []).append(p)
+    for o, ps in by.items():
+        key = hashlib.sha1(" ".join(sorted(f"{p['pid']}:{p['start']}" for p in ps)).encode()).hexdigest()[:12]
+        bus_post(f"procs-{o or 'none'}-{key}", o or os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO),
+            "Orphan processes: " + "; ".join(f"{p['pid']} {p['kind']} {' '.join(p['argv'])[:60]}" for p in ps) + f". kill by PID after checking it is yours: kill {' '.join(p['pid'] for p in ps)}")
+    if pytest > pmax:
+        bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}-{pytest}", os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO), f"{pytest} concurrent pytest runs (max {pmax})")
+
+lines, found, pytest, pmax = proc_audit()
+if "--procs" in sys.argv:  # fast path for the 15-min timer: no git walk, no file
+    print("\n".join(lines))
+    if BUS_DIR and "--no-post" not in sys.argv and (found or pytest > pmax): post_procs(found, pytest, pmax)
+    sys.exit(0)
 
 rows, now = [], time.time()
 for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
@@ -52,11 +125,11 @@ md += [f"| {r['repo']} | {r['dirty']} | {r['old']} | {r['big']} | {r['stray']} |
        for r in rows if r["dirty"] or r["stray"] or r["scratch"] or r["big"]]
 md += ["", f"Stale ~/.sessions dirs (not live, untouched 7d+): {len(stale)}", ", ".join(sorted(stale)[:60]),
        "", "Session-scoped crons live in process memory and cannot be audited here."]
+md += ["", "## Processes", ""] + lines
 OUT.write_text("\n".join(md) + "\n")
 print("\n".join(md))
-if over and BUS_DIR and "--no-post" not in sys.argv:
+post = BUS_DIR and "--no-post" not in sys.argv
+if post and over:
     top = "; ".join(f"{r['repo']} dirty={r['dirty']} owner={','.join(r['owner']) or '?'}" for r in rows[:8])
-    subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", f"workspace-audit-{time.strftime('%Y%m%d')}",
-        "--sender", "workspace-audit", "--recipient", BUS_TO, "--kind", "report",
-        "--summary", f"Workspace audit: {len(over)} repos over threshold; top: {top}. Table: {OUT}"],
-        cwd=BUS_DIR)
+    bus_post(f"workspace-audit-{time.strftime('%Y%m%d')}", BUS_TO, f"Workspace audit: {len(over)} repos over threshold; top: {top}. Table: {OUT}")
+if post and (found or pytest > pmax): post_procs(found, pytest, pmax)

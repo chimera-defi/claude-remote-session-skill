@@ -5,13 +5,21 @@ Lists open PRs by `@me` (`gh search prs`), reads each one's checks and review de
 the state file and calls the notify command once per change: new PR, checks red, checks green, review decision
 changed, merged or closed. The first run only writes the state file. A gh failure exits 1 and sends nothing, and the
 state file keeps its old content.
-Env: PR_WATCH_STATE (default $XDG_STATE_HOME/crss/pr-watch.json), PR_WATCH_NOTIFY (default ~/.local/bin/notify-op).
+Completion loop: when a PR goes merged it (a) is tracked under state key `_deploy` if the repo has a deploy/pages workflow, and
+flagged once if the latest successful deploy run is not at or past the merge commit after one more run (dropped after 7 days);
+(b) is checked against the ASKS table for rows still open that mention it.
+Env: PR_WATCH_STATE (default $XDG_STATE_HOME/crss/pr-watch.json), PR_WATCH_NOTIFY (default ~/.local/bin/notify-op),
+PR_WATCH_ASKS (markdown table of asks; unset or missing skips (b)), PR_WATCH_FLAG_CMD (shell-split command that gets the
+(a)/(b) flag as its last argument; on failure or unset: PR_WATCH_NOTIFY). Flags go first; any failure leaves state unwritten.
 """
-import json, os, subprocess, sys
+import json, os, re, shlex, subprocess, sys, time
 
 H = os.path.expanduser("~")
 STATE = os.environ.get("PR_WATCH_STATE") or f"{os.environ.get('XDG_STATE_HOME') or H + '/.local/state'}/crss/pr-watch.json"
 NOTIFY = os.environ.get("PR_WATCH_NOTIFY") or f"{H}/.local/bin/notify-op"
+FLAG = shlex.split(os.environ.get("PR_WATCH_FLAG_CMD") or "")
+ASKS = os.environ.get("PR_WATCH_ASKS")
+CLOSED = r"\W*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)"
 CAP = 200  # a search that returns CAP rows may be truncated: that is an error, never a silent drop
 
 def gh(*a):
@@ -42,16 +50,54 @@ def snapshot():
     return snap
 
 def final_state(ref):
+    """(state, merge sha) once merged/closed, else None."""
     repo, _, n = ref.rpartition("#")
     try:
-        st = ((gh("pr", "view", n, "-R", repo, "--json", "state") or {}).get("state") or "").lower()
+        v = gh("pr", "view", n, "-R", repo, "--json", "state,mergeCommit") or {}
     except (RuntimeError, ValueError, subprocess.SubprocessError):
         return None
-    return st if st in ("merged", "closed") else None
+    st = (v.get("state") or "").lower()
+    return (st, (v.get("mergeCommit") or {}).get("oid") or "") if st in ("merged", "closed") else None
+
+def deploy_wf(repo, cache):
+    if repo not in cache:
+        try:
+            ws = (gh("api", f"repos/{repo}/actions/workflows") or {}).get("workflows") or []
+            cache[repo] = next((w["id"] for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
+        except (RuntimeError, ValueError, subprocess.SubprocessError):
+            cache[repo] = None
+    return cache[repo]
+
+def deploy_check(dep, flags):
+    """Drop deployed or old entries, flag one that is still undeployed after a grace cycle. gh errors keep the entry."""
+    for ref, e in list(dep.items()):
+        repo = ref.rpartition("#")[0]
+        if time.time() - e.get("t", 0) > 7 * 86400: del dep[ref]; continue
+        try:
+            runs = gh("run", "list", "-R", repo, "--workflow", str(e["wf"]), "--status", "success", "--limit", "1", "--json", "headSha") or []
+            head = runs[0]["headSha"] if runs else ""
+            if head and (gh("api", f"repos/{repo}/compare/{e['sha']}...{head}") or {}).get("status") in ("identical", "ahead"):
+                del dep[ref]
+            elif e["seen"] >= 1:
+                flags.append(f"{ref} merged {e['sha'][:7]} but not deployed (last deploy {head[:7] or 'none'}): {e['title']}"); del dep[ref]
+            else: e["seen"] += 1
+        except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError): pass
+
+def open_asks(ref):
+    repo, _, n = ref.rpartition("#")
+    if not ASKS or not os.path.exists(ASKS): return []
+    pat = re.compile(rf"\bPR ?#?{n}\b|(?<![\w/])#{n}\b|/pull/{n}\b")
+    out = []
+    for l in open(ASKS, errors="replace"):
+        c = [x.strip() for x in l.strip().strip("|").split("|")] if l.startswith("|") else []
+        if c and pat.search(l) and not any(re.match(CLOSED, x) for x in c):
+            out.append(f"ASKS {c[0]} still open after {ref} merged" if repo.rpartition("/")[2] in l else
+                       f"possible: ASKS {c[0]} still open after {ref} merged (row names no repo)")
+    return out[:3]
 
 def changes(old, new):
-    """(messages, entries kept from old): a PR gone from the search is reported only when a lookup says merged/closed."""
-    out, keep = [], {}
+    """(messages, entries kept from old, merged [(ref, title, sha)]): a PR gone from the search is reported only when a lookup says merged/closed."""
+    out, keep, merged = [], {}, []
     for ref, n in new.items():
         o = old.get(ref)
         if o is None:
@@ -61,11 +107,13 @@ def changes(old, new):
         if n["review"] != o["review"]:
             out.append(f"{ref} review {o['review'].lower()} -> {n['review'].lower()}: {n['title']}")
     for ref, o in old.items():
-        if ref not in new:
+        if ref not in new and not ref.startswith("_"):
             st = final_state(ref)
-            if st: out.append(f"{ref} {st}: {o['title']}")
+            if st:
+                out.append(f"{ref} {st[0]}: {o['title']}")
+                if st[0] == "merged": merged.append((ref, o["title"], st[1]))
             else: keep[ref] = o
-    return out, keep
+    return out, keep, merged
 
 def main():
     try:
@@ -73,21 +121,31 @@ def main():
         old = None
         if os.path.exists(STATE):
             with open(STATE) as f: old = json.load(f)
-        msgs, keep = changes(old, new) if old is not None else ([], {})
+        dep = (old or {}).pop("_deploy", {}) if old is not None else {}
+        msgs, keep, merged = changes(old, new) if old is not None else ([], {}, [])
         new.update(keep)
+        flags, cache = [], {}
+        for ref, title, sha in merged:
+            flags += open_asks(ref)
+            wf = deploy_wf(ref.rpartition("#")[0], cache) if sha else None
+            if wf: dep[ref] = dict(sha=sha, title=title, seen=0, wf=wf, t=time.time())
+        deploy_check(dep, flags)
+        new["_deploy"] = dep
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
         print(f"pr-watch: UNAVAILABLE: {type(e).__name__}: {e}", file=sys.stderr); return 1
-    bad = 0
-    for m in msgs:
-        try: bad += subprocess.run([NOTIFY, m], check=False).returncode != 0
-        except OSError as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); bad += 1
+    def send(cmd, m):
+        try: return subprocess.run(cmd + [m], check=False).returncode == 0
+        except OSError as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); return False
+    # flags first, falling back to NOTIFY; a failed flag stops before the operator's pushes, so a rerun never repeats them
+    bad = sum(not ((FLAG and send(FLAG, m)) or send([NOTIFY], m)) for m in flags)
+    bad = bad or sum(not send([NOTIFY], m) for m in msgs)
     if bad:
         print(f"pr-watch: {bad} notify call(s) failed; state not written, changes resend next run", file=sys.stderr); return 1
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp"
     with open(tmp, "w") as f: json.dump(new, f)
     os.replace(tmp, STATE)
-    print(f"pr-watch: {len(new)} open PRs, {len(msgs)} changes" + (" (first run, state written)" if old is None else ""))
+    print(f"pr-watch: {len(new) - 1} open PRs, {len(msgs) + len(flags)} changes" + (" (first run, state written)" if old is None else ""))
     return 0
 
 if __name__ == "__main__":
