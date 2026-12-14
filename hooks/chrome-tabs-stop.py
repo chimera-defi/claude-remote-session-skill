@@ -63,6 +63,8 @@ def _procs(sid):
         try:
             pp[d] = rd(root, d, "stat").decode(errors="ignore").rsplit(")", 1)[1].split()[1]
             av[d] = [x.decode(errors="ignore") for x in rd(root, d, "cmdline").split(b"\0") if x]
+            if len(av[d]) == 1 and " " in av[d][0]:
+                av[d] = av[d][0].split()  # Chrome rewrites its argv into one space-joined string
             if b"CLAUDE_CODE_SESSION_ID=" + sid.encode() + b"\0" in rd(root, d, "environ") + b"\0":
                 tag.add(d)
         except Exception:
