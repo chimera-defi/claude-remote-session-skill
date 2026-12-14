@@ -61,6 +61,7 @@ def proc_audit():
         if len(st) < 20: continue
         ps[d.name] = dict(pid=d.name, ppid=st[1], start=int(st[19]), ticks=int(st[11]) + int(st[12]), d=d,
                           argv=[a for a in rd(d / "cmdline").split("\0") if a])
+        if len(ps[d.name]["argv"]) == 1: ps[d.name]["argv"] = ps[d.name]["argv"][0].split()  # Chrome rewrites argv into one string
     cand, pytest = [], 0
     for p in ps.values():
         a0 = os.path.basename(p["argv"][0]) if p["argv"] else ""
