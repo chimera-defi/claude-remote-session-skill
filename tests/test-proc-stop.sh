@@ -32,6 +32,10 @@ rm -rf "$T/proc/50" "$T/proc/51"; mk 20 1 python3 me python3 -m http.server 8765
 chk keep quiet x "The render is kept running on purpose until 06:00Z."
 chk stopped-block block 20 "Done. I stopped the server; nothing is running."
 chk keeping-block block 20 "Keeping the tests green."
+# review 12-14: a sign-in ask split across text blocks keeps the session's server too
+for x in "Please sign in." "I will resume after that."; do printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$x"; done >"$T/t.jsonl"
+chk split-wait-quiet quiet x "I will resume after that."
+: >"$T/t.jsonl"
 ACTIVE=true chk refire quiet x
 printf '{"message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__tabs_create_mcp"}]}}\n' >"$T/t.jsonl"
 chk both block 20; case $out in *"close your Chrome tabs"*"20 python3"*) ;; *) echo "FAIL both: '$out'"; fail=1 ;; esac
