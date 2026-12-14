@@ -4,7 +4,10 @@ set -u
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/workspace-audit.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/ws/r" "$T/sess" "$T/p" "$T/bus/bin"; fail=0
-printf '#!/bin/sh\necho "[]"\n' >"$T/bin/crss"
+cat >"$T/bin/crss" <<EOF
+#!/bin/sh
+echo '[{"name":"unrelated","sid":"other","dir":"$T/ws/r"}]'
+EOF
 printf '#!/bin/sh\necho 777\n' >"$T/bin/systemctl"   # MainPID of every unit
 printf '#!/bin/sh\necho x >>"%s/gh.calls"\ncat "%s/gh.json"\n' "$T" "$T" >"$T/bin/gh"; chmod +x "$T"/bin/*
 printf '#!/usr/bin/env python3\nimport sys\nopen("posts","a").write(" ".join(sys.argv[1:])+"\\n")\n' >"$T/bus/bin/coordination_bus_cli.py"
@@ -16,23 +19,64 @@ mk() { local pid=$1 cg=$2; mkdir -p "$T/p/$pid"
 mkdir -p "$T/p/60"; echo systemd >"$T/p/60/comm"
 A=@; U="/user.slice/user-1000.slice/user${A}1000.service/app.slice/lane-a.service"
 mk 300 $U; mk 777 $U
+ln -s "$T/ws/r" "$T/p/300/cwd"
+mk 301 "$U"
+printf 'CLAUDE_CODE_SESSION_ID=other\0' >"$T/p/301/environ"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 g() { git -C "$T/ws/r" "$@"; }
 g init -q -b main; g commit -q --allow-empty -m a
 OLD=$(( $(date +%s) - 3*86400 ))
-for b in tmp-old feature-x; do g branch $b; done; g branch scratch-new
-GIT_COMMITTER_DATE=$OLD g commit -q --allow-empty -m o --date=@$OLD; g branch -f tmp-old; g branch -f feature-x
-g reset -q --hard HEAD~1; g branch -f scratch-new
+GIT_COMMITTER_DATE=$OLD g commit -q --allow-empty -m o --date=@$OLD
+for b in tmp-old tmp-updated feature-x; do
+  GIT_COMMITTER_DATE=$OLD g branch "$b"
+done
+g branch tmp-fresh tmp-old
+g -c core.logAllRefUpdates=false branch tmp-unlogged tmp-old
+g reset -q --hard HEAD~1
+g branch -f tmp-updated
+g branch scratch-new
 printf '[{"repository":{"nameWithOwner":"acme/r"},"title":"DNM: x","url":"https://example.invalid/acme/r/pull/7","createdAt":"2020-01-01T00:00:00Z"},{"repository":{"nameWithOwner":"acme/r"},"title":"Fix y","url":"https://example.invalid/acme/r/pull/8","createdAt":"2020-01-01T00:00:00Z"}]' >"$T/gh.json"
 chk() { grep -q -- "$2" <<<"$o" && w=1 || w=0; [ "$w" = "$3" ] || { echo "FAIL $1"; fail=1; }; }
 o=$(python3 "$S" --procs --no-post)
-chk "lane orphan flagged" 'orphan http.server pid=300 .*owner=lane-box' 1; chk "MainPID not flagged" 'pid=777 ' 0
+chk "lane beats shared cwd" 'orphan http.server pid=300 .*owner=lane-box' 1
+chk "lane beats session ID" 'orphan http.server pid=301 .*owner=lane-box' 1
+chk "MainPID not flagged" 'pid=777 ' 0
 [ -e "$T/gh.calls" ] && { echo "FAIL --procs called gh"; fail=1; }
 o=$(python3 "$S" --no-post | sed -n '/## Lane leftovers/,$p')
 chk "lane section orphan" 'lane-box: orphan http.server pid=300 .*kill 300' 1
 chk "old tmp branch" "tmp-old in r .*2 commits on no remote: .*branch -d tmp-old" 1; chk "feature branch" 'feature-x' 0; chk "fresh tmp branch" 'scratch-new' 0
+chk "fresh branch on old tip" 'branch tmp-fresh ' 0
+chk "oldest reflog entry survives tip update" 'branch tmp-updated in r 72h old' 1
+chk "commit fallback without reflog" 'branch tmp-unlogged in r 72h old' 1
 chk "old DNM PR" 'gh pr close 7 -R acme/r' 1; chk "normal PR" 'pull/8' 0
+chk "successful gh has no skip notice" 'PR check skipped' 0
 [ "$(wc -l <"$T/gh.calls")" = 1 ] || { echo "FAIL gh calls != 1"; fail=1; }
 CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" >/dev/null
 o=$(cat "$T/bus/posts"); chk "post key" "lanes-lane-box-$(date +%Y%m%d)" 1; chk "post to fallback" "lanes-fallback-$(date +%Y%m%d)" 1
+chk "lane gets kill advice" '--recipient lane-box .*kill 300' 1
+chk "unrelated session gets no kill advice" '--recipient unrelated .*kill ' 0
+
+# Give the audit a PATH with no system gh, even on developer machines.
+ln -s "$(command -v git)" "$T/bin/git"
+ln -s "$(command -v python3)" "$T/bin/python3"
+mv "$T/bin/gh" "$T/gh-ok"
+for mode in missing failing; do
+  if [ "$mode" = failing ]; then
+    printf '#!/bin/sh\nexit 1\n' >"$T/bin/gh"
+    chmod +x "$T/bin/gh"
+  fi
+  report="$T/$mode.md"
+  if ! PATH="$T/bin" CRSS_AUDIT_OUT="$report" python3 "$S" --no-post >/dev/null; then
+    echo "FAIL $mode gh aborted daily audit"
+    fail=1
+    continue
+  fi
+  o=$(cat "$report")
+  chk "$mode gh preserves lane findings" 'lane-box: orphan http.server pid=300' 1
+  chk "$mode gh preserves branch findings" 'branch tmp-old in r' 1
+  [ "$(grep -c 'PR check skipped.*gh' "$report")" = 1 ] || {
+    echo "FAIL $mode gh skip notice"
+    fail=1
+  }
+done
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail

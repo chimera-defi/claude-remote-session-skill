@@ -50,6 +50,21 @@ def kind(argv):
     if b.startswith("python") and "-m" in argv and "http.server" in argv: return "http.server"
     if b == "http-server" or (b == "node" and any(os.path.basename(a) == "http-server" for a in argv[1:])): return "http-server"
 
+def proc_owner(p):
+    if "unit" in p:
+        return LANES[p["unit"]]
+    env = dict(kv.partition("=")[::2] for kv in rd(p["d"] / "environ").split("\0") if "=" in kv)
+    sid = env.get("CLAUDE_CODE_SESSION_ID")
+    if sid:
+        for session in live:
+            if session.get("sid") == sid:
+                return session["name"]
+    try:
+        cwd = os.readlink(p["d"] / "cwd")
+    except OSError:
+        return None
+    return next((n for n, d in dirs.items() if d and (cwd == d or cwd.startswith(d + "/"))), None)
+
 def proc_audit():
     root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
     min_age, pmax = int(os.environ.get("CRSS_AUDIT_PROC_MIN_AGE", 1800)), int(os.environ.get("CRSS_AUDIT_PYTEST_MAX", 6))
@@ -80,11 +95,7 @@ def proc_audit():
         st = rd(p["d"] / "stat").rpartition(")")[2].split()
         p["cpu"] = (int(st[11]) + int(st[12]) - p["ticks"]) / CLK / smp * 100 if smp and len(st) > 12 else 0.0
         if p["cpu"] >= 1: continue
-        env = dict(kv.partition("=")[::2] for kv in rd(p["d"] / "environ").split("\0") if "=" in kv)
-        try: cwd = os.readlink(p["d"] / "cwd")
-        except OSError: cwd = ""
-        p["owner"] = next((s["name"] for s in live if env.get("CLAUDE_CODE_SESSION_ID") and s.get("sid") == env["CLAUDE_CODE_SESSION_ID"]), None) or \
-            next((n for n, dd in dirs.items() if dd and cwd and (cwd == dd or cwd.startswith(dd + "/"))), None) or LANES.get(p.get("unit"))
+        p["owner"] = proc_owner(p)
         found.append(p)
     lines = [f"proc: orphan {p['kind']} pid={p['pid']} age={p['age'] / 3600:.0f}h cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={' '.join(p['argv'])[:100]}" for p in found]
     lines.append(f"procs: {len(found)} orphans, pytest={pytest} (max {pmax})")
@@ -114,6 +125,16 @@ if "--procs" in sys.argv:  # fast path for the 15-min timer: no git walk, no fil
     if BUS_DIR and "--no-post" not in sys.argv and LI: post_lanes("-p")
     sys.exit(0)
 
+def branch_created(repo, branch, commit_time):
+    # Reflog selectors end in @{unix_time}, newest first.
+    log = run("git", "reflog", "show", "--date=unix", "--format=%gD", f"refs/heads/{branch}", cwd=repo)
+    if log:
+        oldest = log.splitlines()[-1]
+        match = re.search(r"@\{(\d+)\}$", oldest)
+        if match:
+            return int(match[1])
+    return int(commit_time)
+
 rows, now = [], time.time()
 for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
     st = [l for l in run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()]
@@ -132,14 +153,28 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
     stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
     scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
     wtb = {m[2]: m[1] for m in map(lambda l: re.match(r"(\S+)\s+\S+\s+\[(.+)\]", l), run("git", "worktree", "list", cwd=repo).splitlines()) if m}
-    for l in run("git", "for-each-ref", "--format=%(refname:short) %(committerdate:unix)", "refs/heads", cwd=repo).splitlines():
-        b, _, ct = l.rpartition(" ")
-        if TMPRE.search(b) and now - int(ct) > 86400:
-            add(next((n for n, d in dirs.items() if d == wtb.get(b)), None) or next((n for n in dirs if n in b), None) or PTO,
-                f"branch {b} in {repo.name} {(now - int(ct)) / 3600:.0f}h old, {run('git', 'rev-list', '--count', b, '--not', '--remotes', cwd=repo).strip() or '?'} commits on no remote: git -C {repo} branch -d {b}")
+    branches = run("git", "for-each-ref", "--format=%(refname:lstrip=2) %(committerdate:unix)", "refs/heads", cwd=repo)
+    for line in branches.splitlines():
+        b, _, ct = line.rpartition(" ")
+        if not TMPRE.search(b):
+            continue
+        age = now - branch_created(repo, b, ct)
+        if age > 86400:
+            owner = next((n for n, d in dirs.items() if d == wtb.get(b)), None)
+            owner = owner or next((n for n in dirs if n in b), None) or PTO
+            count = run("git", "rev-list", "--count", b, "--not", "--remotes", cwd=repo).strip() or "?"
+            add(owner, f"branch {b} in {repo.name} {age / 3600:.0f}h old, "
+                       f"{count} commits on no remote: git -C {repo} branch -d {b}")
     rows.append(dict(repo=repo.name, dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))
 
-for pr in json.loads(run("gh", "search", "prs", "--author=@me", "--state=open", "--json", "repository,title,url,createdAt", "--limit", "100") or "[]"):  # the one GitHub call
+try:
+    result = run("gh", "search", "prs", "--author=@me", "--state=open", "--json",
+                 "repository,title,url,createdAt", "--limit", "100")
+    prs = json.loads(result)
+except (OSError, ValueError):
+    prs = None
+
+for pr in prs or []:
     nm = pr["repository"]["nameWithOwner"]
     if now - calendar.timegm(time.strptime(pr["createdAt"], "%Y-%m-%dT%H:%M:%SZ")) > 86400 and PRRE.search(pr["title"]):
         add((owners(WS / nm.split("/")[1]) or [PTO])[0], f"PR {pr['url']} \"{pr['title'][:50]}\": gh pr close {pr['url'].rsplit('/', 1)[1]} -R {nm}")
@@ -160,6 +195,8 @@ md += ["", f"Stale ~/.sessions dirs (not live, untouched 7d+): {len(stale)}", ",
        "", "Session-scoped crons live in process memory and cannot be audited here."]
 md += ["", "## Processes", ""] + lines
 md += ["", "## Lane leftovers", ""] + [f"- {o}: {x}" for o, ls in LI.items() for x in ls] + ([] if LI else ["none"])
+if prs is None:
+    md.append("PR check skipped: gh unavailable or search failed.")
 OUT.write_text("\n".join(md) + "\n")
 print("\n".join(md))
 post = BUS_DIR and "--no-post" not in sys.argv
