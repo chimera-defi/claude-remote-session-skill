@@ -110,15 +110,15 @@ def proc_owner(p):
     path = Path(cwd)
     tools = indexed.get(workspace_repo(path))
     if tools:
-        # Attribute the process only when one tool is closest to cwd.
-        best, owner = -1, None
+        # Attribute the process only when the closest tools name one owner.
+        best, found = -1, set()
         for tool, names in tools.items():
             score = len(os.path.commonpath((tool, path)))
             if score > best:
-                best, owner = score, names[0]
-            elif score == best and names[0] != owner:
-                owner = None
-        return owner
+                best, found = score, set(names)
+            elif score == best:
+                found.update(names)
+        return found.pop() if len(found) == 1 else None
 
 def proc_sample(d):
     # After the parenthesized comm, fields 4, 22, 14 and 15 are PPID, starttime and CPU ticks.

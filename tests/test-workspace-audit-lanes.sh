@@ -218,4 +218,12 @@ done
 printf '%s\n' "$alpha" "| a2 | $other/sub/a2.py | alpha | example |" >"$CRSS_HOME/tool-index.md"
 o=$(CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" --procs)
 chk "same-owner tie keeps owner" 'pid=302 .*owner=alpha cmd=' 1
+
+# One tool path listed twice with different owners is a tie in either row order.
+for first in alpha zeta; do
+  second=zeta; [ "$first" = zeta ] && second=alpha
+  printf '%s\n' "| a | $other/sub/a.py | $first | example |" "| a | $other/sub/a.py | $second | example |" >"$CRSS_HOME/tool-index.md"
+  o=$(CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" --procs)
+  chk "duplicate path $first first leaves owner unknown" 'pid=302 .*owner=- cmd=' 1
+done
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail
