@@ -4,7 +4,7 @@ Open = tabs_create_mcp calls exceed tabs_close_mcp calls, or a tab-touching chro
 Also blocks once while this session still owns servers/render workers/Chrome (env CLAUDE_CODE_SESSION_ID tag in /proc/PID/environ;
 root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped."""
 import json, os, re, sys
-WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b", re.I)
+WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell"}
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")
@@ -44,6 +44,32 @@ def tabs(h):
         return creates > closes or touched_after
     except Exception:
         return False
+
+def turn(h, tail=1 << 20):
+    """Assistant text since the last user prompt or tool call, from the transcript's last 1 MB (split replies)."""
+    try:
+        t = ""
+        with open(h["transcript_path"], "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - tail))
+            for line in f.read().decode(errors="ignore").splitlines():
+                try:
+                    row = json.loads(line)
+                    c = (row.get("message") or {}).get("content")
+                except (ValueError, AttributeError):
+                    continue  # also the cut first line
+                if row.get("type") == "user" and not row.get("isMeta"):
+                    t = ""
+                if row.get("type") != "assistant":
+                    continue
+                for b in c if isinstance(c, list) else []:
+                    if isinstance(b, dict) and b.get("type") == "text":
+                        t += (b.get("text") or "") + "\n"
+                    elif isinstance(b, dict) and b.get("type") == "tool_use":
+                        t = ""
+        return t
+    except Exception:
+        return ""
 
 def rd(root, pid, n):
     with open("%s/%s/%s" % (root, pid, n), "rb") as f:
@@ -115,8 +141,8 @@ def main():
         if h.get("stop_hook_active"):
             return
         msg = (h.get("last_assistant_message") or "")[-1500:]
-        if WAIT.search(msg):
-            return  # mid-task, waiting on the operator: keep the tabs open
+        if WAIT.search(msg) or WAIT.search(turn(h)[-1500:]):
+            return  # mid-task, waiting on the operator (also across split text blocks): keep the tabs open
         why = [MSG] if tabs(h) else []
         ps = procs(h["session_id"]) if h.get("session_id") and not KEEP.search(msg) else []
         if ps:
