@@ -3,9 +3,10 @@
 set -u
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/workspace-audit.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/bin" "$T/ws" "$T/sess" "$T/p"; fail=0
-printf '#!/bin/sh\necho '"'"'[{"name":"foo","sid":"SID1","dir":"%s/ws/foo"}]'"'"'\n' "$T" >"$T/bin/crss"; chmod +x "$T/bin/crss"
-export PATH="$T/bin:$PATH" CRSS_AUDIT_WORKSPACE="$T/ws" CRSS_AUDIT_SESSIONS="$T/sess" CRSS_AUDIT_OUT="$T/out.md" CRSS_AUDIT_PROC="$T/p" CRSS_AUDIT_SAMPLE_S=0
+mkdir -p "$T/bin" "$T/ws" "$T/sess" "$T/p" "$T/bus/bin"; fail=0
+printf '#!/bin/sh\ncase "${CRSS_AUDIT_CRSS_MODE:-}" in\n  empty) echo "[]" ;;\n  fail) exit 1 ;;\n  *) echo '"'"'[{"name":"foo","sid":"SID1","dir":"%s/ws/foo"}]'"'"' ;;\nesac\n' "$T" >"$T/bin/crss"; chmod +x "$T/bin/crss"
+printf '#!/usr/bin/env python3\nimport os, sys\nopen(os.path.join(os.environ["CRSS_AUDIT_BUS_DIR"], "posts"), "a").write(" ".join(sys.argv[1:]) + "\\n")\n' >"$T/bus/bin/coordination_bus_cli.py"
+export PATH="$T/bin:$PATH" CRSS_AUDIT_WORKSPACE="$T/ws" CRSS_AUDIT_SESSIONS="$T/sess" CRSS_AUDIT_OUT="$T/out.md" CRSS_AUDIT_PROC="$T/p" CRSS_AUDIT_CGROUP="$T/cg" CRSS_AUDIT_SAMPLE_S=0 CRSS_AUDIT_TEST_BUS="$T/bus"
 CLK=$(getconf CLK_TCK); echo "200000.0 0" >"$T/p/uptime"
 # mk PID PPID AGE_S COMM CGROUP SID ARGV...   (NUL-joined argv)
 mk() { local pid=$1 ppid=$2 age=$3 comm=$4 cg=$5 sid=$6; shift 6; mkdir -p "$T/p/$pid"
@@ -23,9 +24,38 @@ mk 110 1 120000 chrome /user.slice/a x /usr/bin/chrome --profile-directory=Defau
 mk 111 1 120000 chrome /user.slice/a x /usr/bin/chrome --user-data-dir=/tmp/--headless
 mk 112 1 120000 chrome /user.slice/a x /usr/bin/chrome --headless=new
 mk 113 1 120000 headless_shell /user.slice/a x /x/chrome-headless-shell/headless_shell --no-sandbox
+mk 114 1 120000 chrome /user.slice/a x /usr/bin/chrome --headless
+printf 'DISPLAY=:1\0' >>"$T/p/114/environ"
+mk 115 1 120000 chrome /user.slice/a x /usr/bin/chrome --headless
+printf 'WAYLAND_DISPLAY=wayland-0\0' >>"$T/p/115/environ"
+mk 116 1 120000 chrome /user.slice/a x /usr/bin/chrome --headless
+chmod 000 "$T/p/116/environ"
 A=@; U="/user.slice/user-1000.slice/user${A}1000.service"; mkdir -p "$T/p/1092"; echo systemd >"$T/p/1092/comm"
 mk 106 1092 120000 python3 "$U/app.slice/tmux-spawn-x.scope" x python3 -m http.server 12
 mk 107 1092 120000 python3 "$U/app.slice/foo.service" x python3 -m http.server 13
+# Reparented headless Chrome protected by live owner in leaf .scope cgroup.procs; dead/non-scope not protected; --headless=<any>.
+mk 120 1 120000 2.1.345-0cb6427 /user.slice/session-ccd.scope x /home/youruser/.claude/remote/ccd-cli/2.1.345 --resume
+mk 121 1 120000 chrome /user.slice/session-ccd.scope x /usr/bin/chrome --headless
+mk 122 1 120000 server /user.slice/session-srv.scope x /home/youruser/.claude/remote/srv/1.0/server
+mk 123 1 120000 chrome /user.slice/session-srv.scope x /usr/bin/chrome --headless
+mk 124 1 120000 tmux /user.slice/session-tmux.scope x tmux new-session
+mk 125 1 120000 chrome /user.slice/session-tmux.scope x /usr/bin/chrome --headless
+mk 126 1 120000 claude /user.slice/session-dead.scope x claude
+sed -i 's/ S / Z /' "$T/p/126/stat"
+mk 127 1 120000 chrome /user.slice/session-dead.scope x /usr/bin/chrome --headless
+mk 128 1 120000 chrome /user.slice/shared.slice x /usr/bin/chrome --headless
+mk 129 1 120000 chrome /user.slice/a x /usr/bin/chrome --headless=custom
+# Detached batch scope: sid on a live claude (argv, not crss ls) owns it; a sid nobody holds does not.
+B=11111111-1111-4111-8111-111111111111
+mk 130 1 120000 claude /user.slice/session-holder.scope x claude --session-id "$B"
+mk 131 1 120000 chrome /user.slice/app.slice/batch-131.scope "$B" /usr/bin/chrome --headless
+mk 132 1 120000 chrome /user.slice/app.slice/batch-132.scope 22222222-2222-4222-8222-222222222222 /usr/bin/chrome --headless
+mkdir -p "$T/cg/user.slice/session-ccd.scope" "$T/cg/user.slice/session-srv.scope" "$T/cg/user.slice/session-tmux.scope" "$T/cg/user.slice/session-dead.scope" "$T/cg/user.slice/shared.slice"
+printf '120\n121\n' >"$T/cg/user.slice/session-ccd.scope/cgroup.procs"
+printf '122\n123\n' >"$T/cg/user.slice/session-srv.scope/cgroup.procs"
+printf '124\n125\n' >"$T/cg/user.slice/session-tmux.scope/cgroup.procs"
+printf '126\n99999\n127\n' >"$T/cg/user.slice/session-dead.scope/cgroup.procs"
+printf '120\n128\n' >"$T/cg/user.slice/shared.slice/cgroup.procs"
 out() { python3 "$S" --procs --no-post; }
 chk() { grep -q "$2" <<<"$o" && w=1 || w=0; [ "$w" = "$3" ] || { echo "FAIL $1"; fail=1; }; }
 o=$(out)
@@ -36,9 +66,22 @@ chk "interactive Chrome" 'pid=110 ' 0
 chk "headless text inside a path" 'pid=111 ' 0
 chk "headless Chrome with mode" 'orphan chrome pid=112 ' 1
 chk "Playwright headless_shell" 'orphan chrome pid=113 ' 1
+chk "headless Chrome with DISPLAY still idle-reported" 'orphan chrome pid=114 ' 1
+chk "headless Chrome with WAYLAND_DISPLAY still idle-reported" 'orphan chrome pid=115 ' 1
+chk "headless Chrome with unreadable environ still idle-reported" 'orphan chrome pid=116 ' 1
 chk "orphan under user@.service scope (real host cgroup)" 'pid=106 ' 1; chk "user unit .service leaf" 'pid=107 ' 0
-chk "summary" 'procs: 5 orphans, pytest=0 (max 6)' 1
+chk "ccd-cli scope protects reparented chrome" 'pid=121 ' 0
+chk "srv scope protects reparented chrome" 'pid=123 ' 0
+chk "tmux scope protects reparented chrome" 'pid=125 ' 0
+chk "zombie owner in scope does not protect" 'orphan chrome pid=127 ' 1
+chk "non-scope slice does not protect" 'orphan chrome pid=128 ' 1
+chk "arbitrary --headless=<any> matched" 'orphan chrome pid=129 ' 1
+chk "batch scope held by live claude" 'pid=131 ' 0
+chk "batch scope with no live holder" 'orphan chrome pid=132 ' 1
+chk "summary" 'procs: 12 orphans, pytest=0 (max 6)' 1
+chmod 600 "$T/p/116/environ"
 [ -e "$T/out.md" ] && { echo "FAIL --procs wrote OUT"; fail=1; }
+[ -e "$T/workspace-audit-hot.json" ] && { echo "FAIL --procs without --reap wrote hot state"; fail=1; }
 for i in 1 2 3 4 5 6; do mk 20$i 50 10 python3 /user.slice/a x python3 -m pytest tests; done
 o=$(out); chk "6 pytest ok" 'pytest=6 (max 6)' 1
 mk 207 50 10 pytest /user.slice/a x /usr/bin/pytest
@@ -67,4 +110,180 @@ PY
 chk "stable orphan survives resampling" 'pid=100 ' 1
 chk "vanished PID" 'pid=108 ' 0
 chk "recycled PID" 'pid=109 ' 0
+# Real sleepers and pidfds. Restrict enumeration to our children and simulate CPU,
+# elapsed time and the parent above them, independent of the test runner's cgroup.
+python3 - "$S" --procs --no-post <<'PY' || fail=1
+import contextlib, io, json, os, runpy, signal, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+
+root = Path("/proc")
+bus_dir = os.environ.pop("CRSS_AUDIT_TEST_BUS")
+os.environ.update(CRSS_AUDIT_PROC=str(root), CRSS_AUDIT_SAMPLE_S="2", CRSS_AUDIT_REAP="0",
+                  CRSS_AUDIT_CHROME_MIN="20")
+children = {}
+def spawn(name, *flags, sid=None):
+    env = dict(os.environ)
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CODE_SESSION_ID"): env.pop(key, None)
+    if name in ("display", "display_idle"): env["DISPLAY"] = ":1"
+    if sid: env["CLAUDE_CODE_SESSION_ID"] = sid
+    proc = subprocess.Popen(["bash", "-c", 'exec -a "$0" python3 -c \'print("ready", flush=True); import time; time.sleep(120)\' "$@"',
+                             "claude" if name == "session" else "chrome", *flags], stdout=subprocess.PIPE, env=env)
+    children[name] = proc
+    assert proc.stdout.readline() == b"ready\n"
+    return root / str(proc.pid)
+
+def audit(*options, post=False, cool=frozenset(), crss_mode=""):
+    phase = 0
+    reused_final_reads = 0
+    def advance(_):
+        nonlocal phase
+        phase += 1
+    def read(path, mode):
+        nonlocal reused_final_reads
+        if path.name == "uptime": return io.BytesIO(f"{up + 1260} 0".encode())
+        if path.name == "cgroup":
+            if path.parent == service: return io.BytesIO(b"0::/render.service/child")
+            if path.parent in (ccd_anc, ccd_reparented): return io.BytesIO(b"0::/user.slice/session-live-ccd.scope")
+            return io.BytesIO(b"0::/app.slice/test.scope")
+        if path.name == "cgroup.procs" and path.parent.name == "session-live-ccd.scope":
+            return io.BytesIO(f"{ccd_anc.name}\n{ccd_reparented.name}\n".encode())
+        if path.name == "comm" and path.parent == parent: return io.BytesIO(b"bash")
+        if path.name == "cmdline" and path.parent == parent: return io.BytesIO(b"bash\0")
+        if path.parent in anc_meta and path.name in ("comm", "cmdline"):
+            idx = 0 if path.name == "comm" else 1
+            return io.BytesIO(anc_meta[path.parent][idx])
+        if path.name != "stat": return io.open(path, mode)
+        fields = path.read_bytes().split()
+        if path.parent in (parent, detached_sid, display_idle, ccd_reparented, *anc_meta): fields[3] = b"1"
+        if path.parent in child_parent: fields[3] = child_parent[path.parent].name.encode()
+        if path.parent == young: fields[21] = str(int((up + 1200)*clk)).encode()
+        if path.parent == display_idle:
+            fields[21] = str(int((up - 740)*clk)).encode()
+            fields[13] = b"0"
+        elif path.parent in cool:
+            fields[13] = b"0"
+        else:
+            fields[13] = str(clk * (min(phase, 1) if path.parent in (burst, browser, browser_deep, zygote, anc_changed) else phase)).encode()
+        if path.parent == reused and phase == 2:
+            reused_final_reads += 1
+            if reused_final_reads > 1: fields[21] = str(int(fields[21]) + 1).encode()
+        return io.BytesIO(b" ".join(fields))
+    def cmdline(path):
+        if path.name == "cmdline" and path.parent in anc_meta: return anc_meta[path.parent][1]
+        data = original_bytes(path)
+        if path in (changed / "cmdline", anc_changed / "cmdline") and phase == 2: return b"other\0"
+        return data
+    output = io.StringIO()
+    argv = [sys.argv[1], "--procs", *(() if post else ("--no-post",)), *options]
+    if crss_mode: os.environ["CRSS_AUDIT_CRSS_MODE"] = crss_mode
+    else: os.environ.pop("CRSS_AUDIT_CRSS_MODE", None)
+    if post: os.environ["CRSS_AUDIT_BUS_DIR"] = bus_dir
+    else: os.environ.pop("CRSS_AUDIT_BUS_DIR", None)
+    live_paths = [root / str(p.pid) for p in children.values() if p.poll() is None]
+    with patch.object(Path, "iterdir", return_value=live_paths), patch("builtins.open", read), \
+         patch.object(Path, "read_bytes", cmdline), patch("time.sleep", advance), \
+         patch.object(sys, "argv", argv), contextlib.redirect_stdout(output):
+        try: runpy.run_path(sys.argv[0], run_name="__main__")
+        except SystemExit as exc: assert exc.code == 0
+    return output.getvalue()
+
+try:
+    gpu = ("--type=gpu-process", "--headless=new")
+    old = spawn("gpu", *gpu)
+    spawn("main", "--headless")
+    browser = spawn("browser", "--headless")
+    inherited = spawn("inherited", "--type=gpu-process")
+    browser_deep = spawn("browser_deep", "--headless")
+    zygote = spawn("zygote", "--type=zygote")
+    gpu_deep = spawn("gpu_deep", *gpu)
+    anc_changed = spawn("anc_changed", "--headless")
+    anc_changed_gpu = spawn("anc_changed_gpu", *gpu)
+    cool = spawn("cool", *gpu)
+    young = spawn("young", *gpu)
+    service = spawn("service", *gpu)
+    protected = spawn("protected", *gpu)
+    session = spawn("session")
+    burst = spawn("burst", *gpu)
+    changed = spawn("changed", *gpu)
+    reused = spawn("reused", *gpu)
+    spawn("operator", "--user-data-dir=/profile", "--type=gpu-process")
+    spawn("display", "--user-data-dir=/profile", *gpu)
+    display_idle = spawn("display_idle", "--headless")
+    detached_sid = spawn("detached_sid", *gpu, sid="SID1")
+    ccd_anc = spawn("ccd_anc"); ccd_child = spawn("ccd_child", *gpu)
+    ccd_reparented = spawn("ccd_reparented", *gpu)
+    srv_anc = spawn("srv_anc"); srv_child = spawn("srv_child", *gpu)
+    agy_anc = spawn("agy_anc"); agy_child = spawn("agy_child", *gpu)
+    codex_anc = spawn("codex_anc"); codex_child = spawn("codex_child", *gpu)
+    devin_anc = spawn("devin_anc"); devin_child = spawn("devin_child", *gpu)
+    tmux_anc = spawn("tmux_anc"); tmux_child = spawn("tmux_child", *gpu)
+    anc_meta = {
+        ccd_anc: (b"2.1.345-0cb6427", b"/home/youruser/.claude/remote/ccd-cli/2.1.345-0cb6427fc088\0--resume\0"),
+        srv_anc: (b"server", b"/home/youruser/.claude/remote/srv/1.0/server\0"),
+        agy_anc: (b"agy", b"agy\0-p\0"),
+        codex_anc: (b"codex", b"codex\0exec\0"),
+        devin_anc: (b"devin", b"devin\0-p\0"),
+        tmux_anc: (b"tmux: server", b"tmux\0new-session\0"),
+    }
+    child_parent = {
+        protected: session, inherited: browser,
+        zygote: browser_deep, gpu_deep: zygote, anc_changed_gpu: anc_changed,
+        ccd_child: ccd_anc, srv_child: srv_anc, agy_child: agy_anc,
+        codex_child: codex_anc, devin_child: devin_anc, tmux_child: tmux_anc,
+    }
+    parent = root / str(os.getpid())
+    hot_state = Path(os.environ["CRSS_AUDIT_OUT"]).parent / "workspace-audit-hot.json"
+    original_bytes = Path.read_bytes
+    clk = os.sysconf("SC_CLK_TCK")
+    up = int((old / "stat").read_bytes().split()[21]) / clk
+    out = audit()
+    assert f"chrome-gpu pid={old.name} age=21m cpu=100.0%" in out and "procs: 9 orphans" in out, out
+    assert f"orphan chrome pid={display_idle.name} age=1h cpu=0.0%" in out, out
+    assert f"pid={ccd_reparented.name} " not in out, out
+    assert not hot_state.exists(), "non-reap wrote hot state"
+    assert all(p.poll() is None for p in children.values())
+
+    # 1st --reap run records pid+starttime without terminating.
+    out = audit("--reap")
+    assert f"hot once (reap requires 2 runs) pid={old.name}" in out, out
+    assert hot_state.exists() and old.name in json.loads(hot_state.read_text()), hot_state.read_text()
+    assert all(p.poll() is None for p in children.values())
+
+    # Failed or empty crss ls skips reap and leaves state intact.
+    for bad_mode in ("empty", "fail"):
+        out = audit("--reap", crss_mode=bad_mode)
+        assert "skipped reap" in out, out
+        assert all(p.poll() is None for p in children.values())
+
+    # 2nd consecutive --reap run signals main/reparented Chrome and topmost Chrome ancestor of gpu-process;
+    # cooling 'cool' drops it from state.
+    out = audit("--reap", post=True, cool={cool})
+    assert f"skipped changed process pid={changed.name}" in out, out
+    assert f"skipped changed process pid={reused.name}" in out, out
+    assert f"skipped changed process pid={anc_changed_gpu.name}" in out, out
+    assert f"sent SIGTERM target={browser.name} pid={inherited.name}" in out, out
+    assert f"sent SIGTERM target={browser_deep.name} pid={gpu_deep.name}" in out, out
+    posts = (Path(bus_dir) / "posts").read_text()
+    assert f"kill {display_idle.name}" in posts, posts
+    for skip_pid in (changed.name, reused.name, anc_changed_gpu.name, old.name, inherited.name, gpu_deep.name):
+        assert skip_pid not in posts, posts
+    assert cool.name not in json.loads(hot_state.read_text())
+    for name, proc in children.items():
+        if name in ("gpu", "main", "browser", "browser_deep"):
+            assert (name in ("browser", "browser_deep") or f"sent SIGTERM pid={proc.pid}" in out) and proc.wait(timeout=3) == -signal.SIGTERM, (name, out)
+        else:
+            assert proc.poll() is None and (name in ("changed", "reused", "anc_changed_gpu", "display_idle", "inherited", "gpu_deep") or f"pid={proc.pid} " not in out), (name, out)
+
+    # Mismatched starttime in state does not trigger reap on next hot run; the consecutive run after does.
+    hot_state.write_text(json.dumps({cool.name: 1}))
+    out = audit("--reap")
+    assert f"hot once (reap requires 2 runs) pid={cool.name}" in out and children["cool"].poll() is None, out
+    out = audit("--reap")
+    assert f"sent SIGTERM pid={cool.name}" in out and children["cool"].wait(timeout=3) == -signal.SIGTERM, out
+finally:
+    for proc in children.values():
+        if proc.poll() is None: proc.terminate()
+        proc.wait()
+PY
 [ $fail = 0 ] && echo "ok workspace-audit-procs"; exit $fail
