@@ -30,7 +30,7 @@ chk "lane orphan flagged" 'orphan http.server pid=300 .*owner=lane-box' 1; chk "
 [ -e "$T/gh.calls" ] && { echo "FAIL --procs called gh"; fail=1; }
 o=$(python3 "$S" --no-post | sed -n '/## Lane leftovers/,$p')
 chk "lane section orphan" 'lane-box: orphan http.server pid=300 .*kill 300' 1
-chk "old tmp branch" "branch -D tmp-old" 1; chk "feature branch" 'feature-x' 0; chk "fresh tmp branch" 'scratch-new' 0
+chk "old tmp branch" "branch -d tmp-old" 1; chk "feature branch" 'feature-x' 0; chk "fresh tmp branch" 'scratch-new' 0
 chk "old DNM PR" 'gh pr close 7 -R acme/r' 1; chk "normal PR" 'pull/8' 0
 [ "$(wc -l <"$T/gh.calls")" = 1 ] || { echo "FAIL gh calls != 1"; fail=1; }
 CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" >/dev/null

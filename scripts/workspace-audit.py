@@ -130,12 +130,12 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
     wts = [l.split()[0] for l in run("git", "worktree", "list", cwd=repo).splitlines()[1:]]
     stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
     scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
-    wtb = {m[2]: m[1] for m in map(lambda l: re.match(r"(\S+) \S+ \[(.+)\]", l), run("git", "worktree", "list", cwd=repo).splitlines()) if m}
+    wtb = {m[2]: m[1] for m in map(lambda l: re.match(r"(\S+)\s+\S+\s+\[(.+)\]", l), run("git", "worktree", "list", cwd=repo).splitlines()) if m}
     for l in run("git", "for-each-ref", "--format=%(refname:short) %(committerdate:unix)", "refs/heads", cwd=repo).splitlines():
         b, _, ct = l.rpartition(" ")
         if TMPRE.search(b) and now - int(ct) > 86400:
             add(next((n for n, d in dirs.items() if d == wtb.get(b)), None) or next((n for n in dirs if n in b), None) or PTO,
-                f"branch {b} in {repo.name} {(now - int(ct)) / 3600:.0f}h old: git -C {repo} branch -D {b}")
+                f"branch {b} in {repo.name} {(now - int(ct)) / 3600:.0f}h old, {run('git', 'rev-list', '--count', b, '--not', '--remotes', cwd=repo).strip() or '?'} commits on no remote: git -C {repo} branch -d {b}")
     rows.append(dict(repo=repo.name, dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))
 
 for pr in json.loads(run("gh", "search", "prs", "--author=@me", "--state=open", "--json", "repository,title,url,createdAt", "--limit", "100") or "[]"):  # the one GitHub call
