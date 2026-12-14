@@ -2,10 +2,18 @@
 """Stop hook: block once if the session left Chrome tabs open (interactive and `claude -p --chrome`).
 Open = tabs_create_mcp calls exceed tabs_close_mcp calls, or a tab-touching chrome call came after the last close.
 Also blocks once while this session still owns servers/render workers/Chrome (env CLAUDE_CODE_SESSION_ID tag in /proc/PID/environ;
-root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped."""
-import json, os, re, sys
+root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped.
+Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spawning Bash, background Agent) must end with a line starting
+"cleaned up:", "kept running:" or "waiting on operator". It also names this turn's leftovers: untracked scratch files it wrote
+(rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -D X). All reasons go in one block; stop_hook_active ends it."""
+import json, os, re, subprocess, sys
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
+DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?operator)", re.I | re.M)
+BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<!&)&\s*$")
+BRANCH = re.compile(r"\bgit(?:\s+-C\s+(\S+))?\s+(?:switch\s+-c|checkout\s+-b|branch)\s+([^\s-]\S*)")
+TMPB = re.compile(r"(?<![a-z])(tmp|temp|scratch|wip|throwaway)(?![a-z])", re.I)
+SCRATCH = re.compile(r"(?<![a-z])(tmp|temp|scratch|bak|orig|rej|log|out)(?![a-z])|~$", re.I)
 CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell"}
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")
 MSG = "close your Chrome tabs (tabs_context_mcp, tabs_close_mcp) before you finish"
@@ -44,6 +52,53 @@ def tabs(h):
         return creates > closes or touched_after
     except Exception:
         return False
+
+def turn(h):
+    """-> tool_use blocks after the last real user message; reads the file once."""
+    with open(h["transcript_path"], "rb") as f:
+        lines = f.read().splitlines()
+    uses = []
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        c = (e.get("message") or {}).get("content")
+        if e.get("type") == "user" and not (isinstance(c, list) and c and all(isinstance(b, dict) and b.get("type") == "tool_result" for b in c)):
+            break
+        uses += [b for b in c if isinstance(b, dict) and b.get("type") == "tool_use"] if isinstance(c, list) else []
+    return uses
+
+def git(d, *a):
+    return subprocess.run(["git", "-C", d] + list(a), capture_output=True, text=True, timeout=2).stdout.strip()
+
+def contract(h, msg):
+    """Reasons from this turn's work: missing end line, scratch files, tmp branches."""
+    try:
+        uses, why, left = turn(h), [], []
+        cmd = lambda b: (b.get("input") or {}).get("command") or ""
+        bg = lambda b: (b.get("input") or {}).get("run_in_background")
+        work = any(b.get("name") in ("Edit", "Write", "NotebookEdit") or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(cmd(b))))
+                   or (b.get("name") == "Agent" and bg(b)) for b in uses)
+        if work and not DONE.search(msg):
+            why.append("end the turn with a 'cleaned up: <what you removed>' line (or 'kept running: <pid, reason>' / 'waiting on operator')")
+        for b in uses:
+            fp = (b.get("input") or {}).get("file_path") or ""
+            try:
+                if (b.get("name") == "Write" and fp.startswith("/") and not fp.startswith("/tmp/claude-") and SCRATCH.search(os.path.basename(fp))
+                        and os.path.exists(fp) and git(os.path.dirname(fp), "ls-files", "--others", "--exclude-standard", "--", fp)):
+                    left.append("rm " + fp)
+                for d, n in BRANCH.findall(cmd(b)) if b.get("name") == "Bash" else []:
+                    d = os.path.abspath(os.path.join(h.get("cwd") or "/", d))
+                    if TMPB.search(n) and git(d, "rev-parse", "--verify", "-q", "refs/heads/" + n):
+                        left.append("git -C %s branch -D %s" % (d, n))
+            except Exception:
+                pass
+        if left:
+            why.append("leftovers from this turn, remove with: " + "; ".join(dict.fromkeys(left)))
+        return why
+    except Exception:
+        return []
 
 def rd(root, pid, n):
     with open("%s/%s/%s" % (root, pid, n), "rb") as f:
@@ -118,6 +173,7 @@ def main():
         if WAIT.search(msg):
             return  # mid-task, waiting on the operator: keep the tabs open
         why = [MSG] if tabs(h) else []
+        why += contract(h, h.get("last_assistant_message") or "")
         ps = procs(h["session_id"]) if h.get("session_id") and not KEEP.search(msg) else []
         if ps:
             why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay"
