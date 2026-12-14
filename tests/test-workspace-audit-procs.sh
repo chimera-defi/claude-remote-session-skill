@@ -45,6 +45,11 @@ sed -i 's/ S / Z /' "$T/p/126/stat"
 mk 127 1 120000 chrome /user.slice/session-dead.scope x /usr/bin/chrome --headless
 mk 128 1 120000 chrome /user.slice/shared.slice x /usr/bin/chrome --headless
 mk 129 1 120000 chrome /user.slice/a x /usr/bin/chrome --headless=custom
+# Detached batch scope: sid on a live claude (argv, not crss ls) owns it; a sid nobody holds does not.
+B=11111111-1111-4111-8111-111111111111
+mk 130 1 120000 claude /user.slice/session-holder.scope x claude --session-id "$B"
+mk 131 1 120000 chrome /user.slice/app.slice/batch-131.scope "$B" /usr/bin/chrome --headless
+mk 132 1 120000 chrome /user.slice/app.slice/batch-132.scope 22222222-2222-4222-8222-222222222222 /usr/bin/chrome --headless
 mkdir -p "$T/cg/user.slice/session-ccd.scope" "$T/cg/user.slice/session-srv.scope" "$T/cg/user.slice/session-tmux.scope" "$T/cg/user.slice/session-dead.scope" "$T/cg/user.slice/shared.slice"
 printf '120\n121\n' >"$T/cg/user.slice/session-ccd.scope/cgroup.procs"
 printf '122\n123\n' >"$T/cg/user.slice/session-srv.scope/cgroup.procs"
@@ -71,7 +76,9 @@ chk "tmux scope protects reparented chrome" 'pid=125 ' 0
 chk "zombie owner in scope does not protect" 'orphan chrome pid=127 ' 1
 chk "non-scope slice does not protect" 'orphan chrome pid=128 ' 1
 chk "arbitrary --headless=<any> matched" 'orphan chrome pid=129 ' 1
-chk "summary" 'procs: 11 orphans, pytest=0 (max 6)' 1
+chk "batch scope held by live claude" 'pid=131 ' 0
+chk "batch scope with no live holder" 'orphan chrome pid=132 ' 1
+chk "summary" 'procs: 12 orphans, pytest=0 (max 6)' 1
 chmod 600 "$T/p/116/environ"
 [ -e "$T/out.md" ] && { echo "FAIL --procs wrote OUT"; fail=1; }
 [ -e "$T/workspace-audit-hot.json" ] && { echo "FAIL --procs without --reap wrote hot state"; fail=1; }

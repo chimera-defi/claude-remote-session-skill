@@ -118,13 +118,33 @@ def kind(argv):
     if b.startswith("python") and "-m" in argv and "http.server" in argv: return "http.server"
     if b == "http-server" or (b == "node" and any(os.path.basename(a) == "http-server" for a in argv[1:])): return "http-server"
 
+_HELD = None
+def held_sids():
+    # Live claude/ccd-cli carry the conversation id in env or --session-id/--resume. tmux-spawn scope uuids are a different id.
+    global _HELD
+    if _HELD is not None: return _HELD
+    root, found = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc")), set()
+    try: entries = list(root.iterdir())
+    except OSError: entries = []
+    for d in entries:
+        if not d.name.isdigit(): continue
+        st, args = rd(d / "stat").rpartition(")")[2].split(), proc_args(d)
+        if not st or st[0] == "Z" or not (rd(d / "comm").strip() == "claude" or (args and "/.claude/remote/ccd-cli/" in args[0])): continue
+        vals = [v.split("=", 1)[1] for v in rd(d / "environ").split("\0") if v.startswith("CLAUDE_CODE_SESSION_ID=")]
+        for i, a in enumerate(args):
+            if a.startswith(("--session-id=", "--resume=")): vals.append(a.split("=", 1)[1])
+            elif a in ("--session-id", "--resume") and i + 1 < len(args): vals.append(args[i + 1])
+        found.update(v for v in vals if re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", v))
+    _HELD = found
+    return found
+
 def sid_owner(d):
     env = dict(kv.partition("=")[::2] for kv in rd(d / "environ").split("\0") if "=" in kv)
     sid = env.get("CLAUDE_CODE_SESSION_ID")
-    if sid:
-        for session in live:
-            if session.get("sid") == sid:
-                return session["name"]
+    if not sid: return None
+    for session in live:
+        if session.get("sid") == sid: return session["name"]
+    if sid in held_sids(): return sid
 
 def proc_owner(p):
     if "unit" in p:
