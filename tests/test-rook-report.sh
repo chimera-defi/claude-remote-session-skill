@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # rook-report against fixtures: a fake crss, a fake ledger folder, no real host state.
+# Set ASKS_OPEN_BIN to the host-tools asks-open.py executable to test regeneration.
 set -u
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/rook-report.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -13,25 +14,63 @@ case "$1 $2" in
   "pr view") echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":"APPROVED","mergeable":"MERGEABLE"}' ;;
 esac
 X
-chmod +x "$T/bin/"*
+# The legacy generator reads the ledger but never publishes JSON.
+cat >"$T/legacy" <<'X'
+#!/usr/bin/env python3
+import os
+from pathlib import Path
+Path(os.environ["ASKS_DIR"], "ASKS.md").read_bytes()
+X
+chmod +x "$T/bin/"* "$T/legacy"
+generator=${ASKS_OPEN_BIN:-"$T/legacy"}
+[[ -f "$generator" && -x "$generator" ]] || { echo "FAIL invalid generator: $generator"; exit 1; }
+ln -s "$(realpath "$generator")" "$T/bin/asks-open" || exit 1
 git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t.t commit -q --allow-empty -m one && echo x >"$T/repo/u.txt"
 echo 'ARGS=(--model claude-opus-5-5 )' >"$T/st/sterling-a-1.env"
 cat >"$T/led/ASKS.md" <<'X'
 | id | date | words | owner | owed | state | ev | next |
 | 1 | 12-20 | old ask | sterling-a-1 | us | OPEN | e | - |
 | 2 | 12-20 | done ask | wren-b-1 | us | CLOSED | e | - |
+| 2a | 12-20 | suffix | a | us | OPEN |
 X
 printf '2020-01-01T00:00Z\tsterling-a-1\told deadline\n' >"$T/led/DEADLINES.tsv"
 printf -- '- [ ] do thing\n- [x] done thing\n- [ ] wire USDC to desk\n' >"$T/led/OPERATOR_TODO.md"
 LEDG="$T/led"
 run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$LEDG" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" "$@"; }
-out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z ROOK_REPORT_CLUSTERS=Sterling=zz-priv- run all) || { echo "FAIL exit"; exit 1; }
 fail=0
+chk() { # name want-rc want-text
+  [ "$RC" = "$2" ] || { echo "FAIL $1: exit $RC, want $2"; fail=1; }
+  grep -q "$3" <<<"$OUT" || { echo "FAIL $1: no '$3'"; fail=1; }
+}
+# Offline, require a failed refresh before supplying the recorded snapshot.
+# With host-tools, leave the missing/stale file for rook-report to regenerate.
+offline_snapshot() {
+  [ -z "${ASKS_OPEN_BIN:-}" ] || return 0
+  OUT=$(run asks); RC=$?; chk "$1 with legacy generator" 1 'asks-open did not refresh ASKS_OPEN.json'
+  python3 - "$LEDG" "$2" <<'X'
+import hashlib, json, sys
+from pathlib import Path
+ledger = Path(sys.argv[1])
+rows = [
+    dict(line=2, cells=["1","12-20","old ask","sterling-a-1","us","OPEN","e","-"], open_status="OPEN"),
+    dict(line=3, cells=["2","12-20","done ask","wren-b-1","us","CLOSED","e","-"], open_status=None),
+    dict(line=4, cells=["2a","12-20","suffix","a","us","OPEN"], open_status="OPEN"),
+    dict(line=5, cells=["18","12-21","new ask","","","OPEN"], open_status="OPEN"),
+]
+rows[0]["source_sha256"] = hashlib.sha256((ledger / "ASKS.md").read_bytes()).hexdigest()
+(ledger / "ASKS_OPEN.json").write_text(json.dumps(rows[:int(sys.argv[2])]))
+X
+}
+offline_snapshot "missing snapshot" 3
+out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z ROOK_REPORT_CLUSTERS=Sterling=zz-priv- run all) || { echo "FAIL exit: $out"; exit 1; }
 for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +approved +3d' 'other-x-1 +no remote' 'total: 0 of 1 git' 'TIMERCOST' 'sterling-a-1 .*opus-5-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
   grep -Eq "$w" <<<"$out" || { echo "FAIL missing: $w"; fail=1; }
 done
 grep -q 'done ask' <<<"$out" && { echo "FAIL closed row listed"; fail=1; }
 grep -q 'done thing' <<<"$out" && { echo "FAIL checked todo listed"; fail=1; }
+if [ ! -f "$LEDG/ASKS_OPEN.json" ] || ! grep -q "1 OPEN of 2 rows" <<<"$out"; then
+  echo "FAIL missing snapshot regeneration"; fail=1
+fi
 # failed reads: UNAVAILABLE, no empty "none", exit 1, other sections still print
 printf '#!/bin/sh\necho boom >&2; exit 3\n' >"$T/bin/systemctl"
 o2=$(run all); rc=$?
@@ -39,14 +78,66 @@ o2=$(run all); rc=$?
 grep -q 'UNAVAILABLE: systemctl --user list-timers exit 3: boom' <<<"$o2" || { echo "FAIL no UNAVAILABLE"; fail=1; }
 tsec=$(grep -A2 '## TIMERS' <<<"$o2"); grep -q none <<<"$tsec" && { echo "FAIL empty none"; fail=1; }
 grep -q '## ASKS' <<<"$o2" || { echo "FAIL other sections dropped"; fail=1; }
-# unreadable data says UNAVAILABLE and exits 1, never an empty section
-chk() { # name want-rc want-text
-  [ "$RC" = "$2" ] || { echo "FAIL $1: exit $RC, want $2"; fail=1; }
-  grep -q "$3" <<<"$OUT" || { echo "FAIL $1: no '$3'"; fail=1; }
-}
 printf '#!/bin/sh\necho "[]"\n' >"$T/bin/systemctl"
+# An append can share the snapshot timestamp.
+echo '| 18 | 12-21 | new ask | | | OPEN |' >>"$LEDG/ASKS.md"
+touch -r "$LEDG/ASKS.md" "$LEDG/ASKS_OPEN.json"
+offline_snapshot "equal-time append" 4
+OUT=$(run asks); RC=$?; chk "equal-time append" 0 '#18 .*new ask .*ASKS.md:5'
+chk "blank cells render empty" 0 'owner  *owed-by  *new ask'
+# Corrupt the snapshot without touching the source. Require both a usable
+# report and a repaired snapshot, including when the IDs and hash still match.
+cp "$LEDG/ASKS_OPEN.json" "$T/good.json"
+for defect in missing-fields integer-cell short-row; do
+  python3 - "$T/good.json" "$defect" >"$LEDG/ASKS_OPEN.json" <<'X' || exit 1
+import json, sys
+with open(sys.argv[1]) as f:
+    rows = json.load(f)
+if sys.argv[2] == "missing-fields":
+    rows = [{}]
+elif sys.argv[2] == "integer-cell":
+    rows[-1]["cells"][2] = 42
+else:
+    rows[0]["cells"].pop()
+print(json.dumps(rows))
+X
+  offline_snapshot "$defect" 4
+  OUT=$(run asks); RC=$?; chk "$defect" 0 '#18 .*new ask .*ASKS.md:5'
+  cmp -s "$T/good.json" "$LEDG/ASKS_OPEN.json" || { echo "FAIL $defect not repaired"; fail=1; }
+done
+mv "$LEDG/ASKS.md" "$T/source.md"
+sed -i 's/"new ask", *"", *""/"new ask", null, null/' "$LEDG/ASKS_OPEN.json"
+OUT=$(run asks); RC=$?; chk "standalone null cells" 0 'owner  *owed-by  *new ask'
+sed -i 's/"18"/null/' "$LEDG/ASKS_OPEN.json"
+OUT=$(run asks); RC=$?; chk "standalone null id ignored" 0 '1 OPEN of 2 rows'
+mv "$T/source.md" "$LEDG/ASKS.md"
+offline_snapshot "incomplete snapshot" 4
+OUT=$(run asks); RC=$?; chk "incomplete snapshot" 0 '#18 .*new ask .*ASKS.md:5'
+# No generator on PATH. A current snapshot still works, a stale one must fail.
+mv "$T/bin/asks-open" "$T/generator"
+ln -s "$(command -v python3)" "$T/bin/python3"
+touch -t 200001010000 "$LEDG/ASKS_OPEN.json"
+OUT=$(PATH="$T/bin" run asks); RC=$?; chk "fresh snapshot" 0 '#18 .*new ask .*ASKS.md:5'
+# Invalid UTF-8 and a bare CR affect decoding, not the hash of the source bytes.
+mkdir "$T/mixed"; touch "$T/mixed/DEADLINES.tsv"
+printf '# comment \377\r| 19 | 12-21 | mixed | | | OPEN |\n' >"$T/mixed/ASKS.md"
+printf '[{"line":2,"cells":["19","12-21","mixed","","","OPEN"],"open_status":"OPEN","source_sha256":"%s"}]\n' \
+  "$(sha256sum "$T/mixed/ASKS.md" | cut -d' ' -f1)" >"$T/mixed/ASKS_OPEN.json"
+OUT=$(PATH="$T/bin" LEDG="$T/mixed" run asks); RC=$?; chk "mixed encoding" 0 '#19 .*mixed .*ASKS.md:2'
+sed -i 's/new ask/edited ask/' "$LEDG/ASKS.md"
+touch -t 200001010000 "$LEDG/ASKS.md"
+touch "$LEDG/ASKS_OPEN.json"
+OUT=$(PATH="$T/bin" run asks 2>&1); RC=$?; chk "missing generator" 1 'UNAVAILABLE: .*asks-open'
+grep -Eq 'Traceback|new ask|edited ask' <<<"$OUT" && { echo "FAIL generator error"; fail=1; }
+ln -s "$T/legacy" "$T/bin/asks-open"
+OUT=$(run asks); RC=$?; chk "generator left stale JSON" 1 'UNAVAILABLE: .*asks-open did not refresh ASKS_OPEN.json'
+mv "$LEDG/ASKS_OPEN.json" "$T/stale.json"
+mv "$T/bin/asks-open" "$T/old-generator"
+OUT=$(PATH="$T/bin" run asks 2>&1); RC=$?; chk "no Markdown fallback" 1 'UNAVAILABLE: .*asks-open'
+mv "$T/generator" "$T/bin/asks-open"
 mkdir -p "$T/led2"; cp "$T/led/"* "$T/led2/"; rm -f "$T/led2/ASKS.md" "$T/led2/OPERATOR_TODO.md"
 OUT=$(LEDG="$T/led2" run all); RC=$?; chk "missing ASKS" 1 'UNAVAILABLE: .*ASKS.md'; chk "missing TODO" 1 'UNAVAILABLE: .*OPERATOR_TODO.md'
+grep -q 'Traceback' <<<"$OUT" && { echo "FAIL missing ASKS traceback"; fail=1; }
 OUT=$(LEDG="$T/led2" run blockers); RC=$?; chk "blockers only" 1 'UNAVAILABLE: .*OPERATOR_TODO.md'
 cp "$T/bin/crss" "$T/crss.good"; printf '#!/bin/sh\necho "not json"\n' >"$T/bin/crss"
 OUT=$(run all); RC=$?; chk "malformed crss" 1 'UNAVAILABLE: crss ls --json malformed'

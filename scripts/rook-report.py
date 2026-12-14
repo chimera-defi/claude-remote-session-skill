@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """rook-report [fleet|clusters|timers|timercost|money|prs|branches|asks|blockers|forgotten|all]: one scannable report for the launcher.
 
-Reads, never writes: `crss ls --json`, $CRSS_STATE/NAME.env (model), session transcripts (idle time),
+Reads `crss ls --json`, $CRSS_STATE/NAME.env (model), session transcripts (idle time),
 `systemctl --user` timers, `gh` (open PRs), `git` (session dirs), and the ledger files ASKS.md, DEADLINES.tsv, OPERATOR_TODO.md, FLEET_TABLE.md.
+Runs asks-open to refresh a missing or stale ASKS_OPEN.json.
 Env: LAUNCHER_LEDGER (default ~/.sessions/launcher-ledger), CRSS_STATE (default ~/.local/state/crss),
 CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g. 2027-01-02T00:00Z),
 ROOK_REPORT_CLUSTERS (extra name prefixes, "Cluster=prefix,Cluster=prefix"; default none). A failed read prints
 UNAVAILABLE for its section and the exit code is 1. Every item ends with its source file:line.
 """
-import json, os, re, subprocess, sys, time
+import hashlib, json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
+from io import StringIO
 
 H = os.path.expanduser("~")
 LED = os.environ.get("LAUNCHER_LEDGER", f"{H}/.sessions/launcher-ledger")
@@ -49,15 +51,17 @@ def cluster(name):
             return c
     return "Other"
 
-def sh(*a):
+def sh(*a, env=None):
     cmd = " ".join(a[:3])
     try:
-        p = subprocess.run(a, capture_output=True, text=True, timeout=30)
+        p = subprocess.run(a, capture_output=True, text=True, timeout=30, env=env)
     except Exception as e:
         FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} {type(e).__name__}: {e}")
         return ""
     if p.returncode != 0:
-        err = (p.stderr.strip().splitlines() or [""])[0]
+        errors = p.stderr.strip().splitlines() or [""]
+        # A Python traceback puts the exception and failing ledger path last.
+        err = errors[-1] if a[0] == "asks-open" else errors[0]
         FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} exit {p.returncode}: {err}")
         return ""
     return p.stdout
@@ -129,13 +133,65 @@ def working(s):
 def parked(s):
     return not working(s) and s["idle"] is not None and s["idle"] > PARK_H * 3600
 
+def ask_cells():
+    """Use asks-open as the sole parser of ASKS.md."""
+    path, source = f"{LED}/ASKS_OPEN.json", f"{LED}/ASKS.md"
+
+    def snapshot():
+        try:
+            with open(path, encoding="utf-8") as f:
+                records = json.load(f)
+        except (FileNotFoundError, ValueError):
+            return None
+        if not isinstance(records, list):
+            return None
+        try:
+            with open(source, "rb") as f:
+                data = f.read()
+        except FileNotFoundError:
+            data = None
+        for record in records:
+            if not isinstance(record, dict) or type(record.get("line")) is not int or record["line"] < 1:
+                return None
+            cells = record.get("cells")
+            if not isinstance(cells, list) or not cells:
+                return None
+            if data is None:  # Legacy standalone JSON uses null for blank cells.
+                cells = record["cells"] = ["" if cell is None else cell for cell in cells]
+            if not all(isinstance(cell, str) for cell in cells):
+                return None
+        if data is None:
+            return records
+        # Match asks-loop, including empty snapshots, which have no hash.
+        # asks-open preserves short rows and extra columns, so widths vary by line.
+        text = StringIO(data.decode("utf-8", errors="replace"), newline=None)
+        shape = [(m[1], line.strip().strip("|").count("|") + 1)
+                 for line in text if (m := re.match(r"^\|\s*(\d+[a-z]?)\s*\|", line))]
+        if shape != [(r["cells"][0], len(r["cells"])) for r in records]:
+            return None
+        if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
+            return None
+        return records
+
+    try:
+        records = snapshot()
+        if records is None:
+            sh("asks-open", env=dict(os.environ, ASKS_DIR=LED))
+            if "asks-open" in FAILED:
+                FAILED["ASKS.md"] = FAILED["asks-open"]
+                return []
+            records = snapshot()
+            if records is None:
+                raise ValueError("asks-open did not refresh ASKS_OPEN.json")
+        return [(r["line"], r["cells"]) for r in records if r["cells"][0].isdecimal()]
+    except (OSError, ValueError) as e:
+        FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
+        return []
+
 def asks():
     """Rows of ASKS.md: (line_no, id, date, words, owner, owed, state_text, last_update_ts)."""
     rows = []
-    for i, ln in enumerate(need(f"{LED}/ASKS.md", "ASKS.md"), 1):
-        if not re.match(r"\|\s*\d+\s*\|", ln):
-            continue
-        c = [x.strip() for x in ln.strip().strip("|").split("|")]
+    for i, c in ask_cells():
         if len(c) < 6:
             continue
         dates = re.findall(r"\b(1[0-2]|0?[1-9])-(0[1-9]|[12]\d|3[01])\b", " ".join(c))
@@ -373,7 +429,8 @@ def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else "all"
     if arg in ("-h", "--help") or arg not in ("fleet", "clusters", "timers", "timercost", "money", "prs", "branches", "asks", "blockers", "forgotten", "all"):
         print(__doc__); return 0 if arg in ("-h", "--help") else 2
-    S, A, D = sessions(), asks(), deadlines()
+    S, D = sessions(), deadlines()
+    A = asks() if arg in ("clusters", "asks", "forgotten", "all") else []
     names = {s["name"] for s in S}
     print(f"ROOK REPORT {UTC:%Y-%m-%d %H:%MZ}\n")
     if arg in ("fleet", "all"): sec_fleet(S)
