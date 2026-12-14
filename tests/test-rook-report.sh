@@ -32,6 +32,23 @@ for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +
 done
 grep -q 'done ask' <<<"$out" && { echo "FAIL closed row listed"; fail=1; }
 grep -q 'done thing' <<<"$out" && { echo "FAIL checked todo listed"; fail=1; }
+# Same report rows as the Markdown fallback, including source lines and closed asks.
+LAUNCHER_LEDGER="$T/led" python3 - "$S" <<'PYTEST' || fail=1
+import json, pathlib, runpy, sys
+report = runpy.run_path(sys.argv[1])
+expected = report["asks"]()
+ledger = pathlib.Path(report["LED"])
+records = [
+    dict(line=2, cells=["1","12-20","old ask","sterling-a-1","us","OPEN","e","-"], open_status="OPEN"),
+    dict(line=3, cells=["2","12-20","done ask","wren-b-1","us","CLOSED","e","-"], open_status=None),
+    dict(line=4, cells=["2a","12-20","suffix","a","us","OPEN"], open_status="OPEN"),
+]
+(ledger / "ASKS.md").rename(ledger / "original.md")
+(ledger / "ASKS_OPEN.json").write_text(json.dumps(records))
+assert len(expected) == 2 and report["asks"]() == expected
+(ledger / "ASKS_OPEN.json").rename(ledger / "snapshot.json")
+(ledger / "original.md").rename(ledger / "ASKS.md")
+PYTEST
 # failed reads: UNAVAILABLE, no empty "none", exit 1, other sections still print
 printf '#!/bin/sh\necho boom >&2; exit 3\n' >"$T/bin/systemctl"
 o2=$(run all); rc=$?

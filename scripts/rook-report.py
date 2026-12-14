@@ -129,13 +129,24 @@ def working(s):
 def parked(s):
     return not working(s) and s["idle"] is not None and s["idle"] > PARK_H * 3600
 
+def ask_cells():
+    """Prefer the ledger's generated snapshot. Standalone installs still use Markdown."""
+    path = f"{LED}/ASKS_OPEN.json"
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [(r["line"], r["cells"]) for r in json.load(f) if r["cells"][0].isdecimal()]
+    except FileNotFoundError:
+        return [(i, [x.strip() for x in ln.strip().strip("|").split("|")])
+                for i, ln in enumerate(need(f"{LED}/ASKS.md", "ASKS.md"), 1)
+                if re.match(r"\|\s*\d+\s*\|", ln)]
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
+        FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
+        return []
+
 def asks():
     """Rows of ASKS.md: (line_no, id, date, words, owner, owed, state_text, last_update_ts)."""
     rows = []
-    for i, ln in enumerate(need(f"{LED}/ASKS.md", "ASKS.md"), 1):
-        if not re.match(r"\|\s*\d+\s*\|", ln):
-            continue
-        c = [x.strip() for x in ln.strip().strip("|").split("|")]
+    for i, c in ask_cells():
         if len(c) < 6:
             continue
         dates = re.findall(r"\b(1[0-2]|0?[1-9])-(0[1-9]|[12]\d|3[01])\b", " ".join(c))
