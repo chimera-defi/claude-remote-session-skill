@@ -69,8 +69,12 @@ def tool_owners():
 
 indexed = tool_owners()
 linked = {}
+def in_root(directory, root):
+    return directory == root or directory.startswith(root + "/")
+
 def owners(repo):
-    sessions = sorted(n for n, d in dirs.items() if d == str(repo) or d in linked.get(repo, ()))
+    roots = (str(repo), *linked.get(repo, ()))
+    sessions = sorted(n for n, d in dirs.items() if d and any(in_root(d, root) for root in roots))
     if sessions: return sessions
     return sorted({n for names in indexed.get(repo, {}).values() for n in names})
 
@@ -212,7 +216,7 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
         elif field.startswith("branch refs/heads/"): wtb[field[len("branch refs/heads/"):]] = roots[-1]
     primary = Path(roots[0]) if roots else repo
     wts = linked[primary] = set(roots[1:])
-    stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
+    stray = [w for w in wts if not any(in_root(d, w) for d in dirs.values())]
     scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
     common = run("git", "rev-parse", "--git-common-dir", cwd=repo).rstrip("\n")
     common_dir = (repo / common).resolve()

@@ -175,4 +175,15 @@ EOF
 o=$(python3 "$S" --no-post)
 chk "registered worktree beats index" '^| r | .* | linked |$' 1
 chk "registered worktree gets PR" 'linked: PR .*pull/7 ' 1
+
+for root in r "other checkout"; do
+  mkdir -p "$T/ws/$root/sub" "$T/ws/$root-2/sub"
+  cat >"$T/bin/crss" <<EOF
+#!/bin/sh
+echo '[{"name":"nested","dir":"$T/ws/$root/sub"},{"name":"neighbor","dir":"$T/ws/$root-2/sub"}]'
+EOF
+  o=$(python3 "$S" --no-post)
+  chk "$root subdir beats index and excludes sibling" '^| r | .* | nested |$' 1
+  chk "$root subdir gets PR" 'nested: PR .*pull/7 ' 1
+done
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail
