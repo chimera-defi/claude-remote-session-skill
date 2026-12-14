@@ -11,7 +11,10 @@ cat >"$T/bin/gh" <<'X'
 [ -f "$FAKE/viewopen" ] && case "$*" in *"--json state"*) true;; *) false;; esac && { echo '{"state":"OPEN"}'; exit 0; }
 case "$1 $2" in
   "search prs") cat "$FAKE/search.json" ;;
-  "pr view") case "$*" in *"--json state"*) echo '{"state":"MERGED"}' ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
+  "pr view") case "$*" in *"--json state"*) echo '{"state":"MERGED","mergeCommit":{"oid":"abc1234def"}}' ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
+  "api repos/o/r/actions/workflows") [ -f "$FAKE/wf" ] && echo '{"workflows":[{"id":5,"name":"Deploy site","path":".github/workflows/d.yml"}]}' || echo '{"workflows":[{"id":6,"name":"CI","path":"ci.yml"}]}' ;;
+  "run list") echo '[{"headSha":"fff0000"}]' ;;
+  api*) case "$2" in */compare/*) cat "$FAKE/cmp" ;; esac ;;
 esac
 X
 printf '#!/bin/sh\necho "$1" >>"$FAKE/sent"\n' >"$T/bin/notify"; chmod +x "$T/bin/"*
@@ -53,4 +56,32 @@ printf '#!/bin/sh\nexit 1\n' >"$T/bin/notify-bad"; chmod +x "$T/bin/notify-bad"
 PR_WATCH_NOTIFY="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1; chk "notify fail exit" $? 1
 cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL state written after notify failure"; fail=1; }
 python3 "$S" >/dev/null; chk "resend after notify fix" "$(sent)" $((n+2))
+# completion loop: deploy tracking, ASKS rows, flag routing (FLAG_CMD gets flags, NOTIFY keeps PR changes)
+printf '#!/bin/sh\necho "$1" >>"$FAKE/flags"\n' >"$T/bin/flag"; chmod +x "$T/bin/flag"
+export PR_WATCH_FLAG_CMD="$T/bin/flag" PR_WATCH_ASKS="$T/asks.md"
+nflag() { if [ -f "$T/flags" ]; then wc -l <"$T/flags"; else echo 0; fi; }
+merge7() { echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"; python3 "$S" >/dev/null
+  echo '[]' >"$T/search.json"; python3 "$S" >/dev/null; }
+cat >"$T/asks.md" <<'X'
+| id | what | status |
+|---|---|---|
+| A1 | ship PR 7 | open |
+| A2 | PR #7 in r | OPEN |
+| A3 | PR 7 | DONE |
+X
+rm "$PR_WATCH_STATE"; echo "[]" >"$T/search.json"; python3 "$S" >/dev/null
+touch "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; rm -f "$T/flags"; n=$(sent)
+merge7; chk "behind: notify got new+merge" "$(sent)" $((n+2)); grep -q "^o/r#7 merged" "$T/flags" && { echo "FAIL merge msg in flags"; fail=1; }
+grep -qF 'possible: ASKS A1 still open after o/r#7 merged (row names no repo)' "$T/flags" || { echo "FAIL possible flag"; fail=1; }
+grep -qF 'ASKS A2 still open after o/r#7 merged' "$T/flags" && ! grep -q 'possible: ASKS A2' "$T/flags" || { echo "FAIL plain flag"; fail=1; }
+grep -q 'A3' "$T/flags" && { echo "FAIL DONE row flagged"; fail=1; }
+chk "first run: asks only, no deploy flag" "$(nflag)" 2; grep -q '_deploy' "$PR_WATCH_STATE" && grep -q abc1234def "$PR_WATCH_STATE" || { echo "FAIL no pending entry"; fail=1; }
+python3 "$S" >/dev/null; chk "second run flags undeployed" "$(nflag)" 3
+grep -qF 'o/r#7 merged abc1234 but not deployed (last deploy fff0000): Add x' "$T/flags" || { echo "FAIL deploy flag text"; fail=1; }
+python3 "$S" >/dev/null; chk "then silent" "$(nflag)" 3
+echo '{"status":"ahead"}' >"$T/cmp"; rm -f "$T/asks.md"; merge7; python3 "$S" >/dev/null; chk "ahead: no flag" "$(nflag)" 3
+grep -q abc1234def "$PR_WATCH_STATE" && { echo "FAIL deployed entry kept"; fail=1; }
+rm "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; merge7; python3 "$S" >/dev/null
+grep -q abc1234def "$PR_WATCH_STATE" && { echo "FAIL entry without deploy workflow"; fail=1; }
+chk "no workflow: no flag" "$(nflag)" 3
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail
