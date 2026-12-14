@@ -97,4 +97,7 @@ chk chrome-use-ends-wait block false "AWS case read."
 { use tabs_create_mcp; say "Sign-in succeeded. Let me know when you need another export."; U "x"; say "ok"; } >"$T/t.jsonl"
 chk done-text-no-wait block false "ok"
 { :; } >"$T/t.jsonl";                                                      chk no-chrome quiet false
+{ use tabs_create_mcp; use navigate; } >"$T/t.jsonl"
+chk esig-wait-quiet quiet false "IBKR form is filled except the e-signature.\nwaiting on operator: type your legal name in the signature box"
+chk cleaned-up-block block false "Done.\ncleaned up: scratch files"
 [ $fail = 0 ] && echo "test-chrome-tabs-stop: PASS"; exit $fail

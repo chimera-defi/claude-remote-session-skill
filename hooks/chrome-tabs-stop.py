@@ -12,6 +12,7 @@ WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(s
                   r"|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?operator)", re.I)
+OPWAIT = re.compile(r"^[\s>*_-]*waiting on (the )?(operator|user)\b", re.I | re.M)  # a DONE-style wait line: a form or signature is half filled
 QUOTED = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''', re.S)
 BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<![&<>|])&(?![&>])")
 BRANCH = re.compile(r"\bgit(?:\s+-C\s+(\S+))?\s+(?:switch\s+-c|checkout\s+-b|branch)\s+([^\s-]\S*)")
@@ -273,7 +274,7 @@ def main():
         if h.get("stop_hook_active"):
             return
         msg = (h.get("last_assistant_message") or "")[-1500:]
-        if WAIT.search(msg) or WAIT.search(turn(h)[-1500:]):
+        if WAIT.search(msg) or WAIT.search(turn(h)[-1500:]) or OPWAIT.search(msg):
             return  # mid-task, waiting on the operator (also across split text blocks): keep the tabs open
         why = [MSG] if tabs(h) else []
         why += contract(h, h.get("last_assistant_message") or "")
