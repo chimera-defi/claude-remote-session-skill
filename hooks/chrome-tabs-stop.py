@@ -125,6 +125,7 @@ def contract(h, msg):
             or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(QUOTED.sub(" ", cmd(b)))))
             or (b.get("name") == "Agent" and bg(b))
             for b in uses
+            if b.get("id") not in failed
         )
         last_line = msg.rstrip().rsplit("\n", 1)[-1]
         if work and not DONE.match(last_line):
@@ -139,7 +140,8 @@ def contract(h, msg):
                     left.append("rm " + shlex.quote(fp))
                 if b.get("name") != "Bash":
                     continue
-                for d, n in BRANCH.findall(QUOTED.sub(" ", cmd(b))):
+                # Keep quoted arguments in place so a start point cannot become the branch name.
+                for d, n in BRANCH.findall(QUOTED.sub("Q", cmd(b))):
                     d = os.path.abspath(os.path.join(h.get("cwd") or "/", d))
                     if TMPB.search(n) and git(d, "rev-parse", "--verify", "-q", "refs/heads/" + n):
                         k = git(d, "rev-list", "--count", n, "--not", "--remotes")

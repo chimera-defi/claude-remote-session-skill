@@ -61,11 +61,13 @@ edit | chk bullet-line quiet x "- cleaned up: nothing"
 { echo "$U"; use Bash '{"command":"x","run_in_background":true}'; } | chk bg-flag block "cleaned up:"
 { echo "$U"; use Agent '{"run_in_background":true}'; } | chk bg-agent block "cleaned up:"
 { echo "$U"; use Write "{\"file_path\":\"$R/notes.tmp\"}"; } | chk scratch block "rm $R/notes.tmp" "ok\ncleaned up: none"
-{
+write_error() {
   echo "$U"
   use Write "{\"file_path\":\"$R/notes.tmp\"}" failed
   result failed true
-} | chk failed-write quiet x "ok\ncleaned up: none"
+}
+write_error | chk failed-write quiet x "ok\ncleaned up: none"
+write_error | chk failed-write-no-line quiet x
 : >"$R/my notes.tmp"
 {
   echo "$U"
@@ -81,6 +83,10 @@ X=/tmp/claude-; { echo "$U"; use Write "{\"file_path\":\"${X}1/s/a.tmp\"}"; } | 
   echo "$U"
   use Bash '{"command":"echo \"git branch wip-x HEAD\""}'
 } | chk echoed-branch quiet x
+{
+  echo "$U"
+  use Bash '{"command":"git branch \"feature/login2\" wip-x"}'
+} | chk quoted-branch-start-point quiet x
 subdir="$R/sub dir"
 mkdir "$subdir"
 {
