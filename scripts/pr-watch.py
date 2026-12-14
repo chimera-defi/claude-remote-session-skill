@@ -10,7 +10,7 @@ flagged once if the latest successful deploy run is not at or past the merge com
 (b) is checked against the ASKS table for rows still open that mention it.
 Env: PR_WATCH_STATE (default $XDG_STATE_HOME/crss/pr-watch.json), PR_WATCH_NOTIFY (default ~/.local/bin/notify-op),
 PR_WATCH_ASKS (markdown table of asks; unset or missing skips (b)), PR_WATCH_FLAG_CMD (shell-split command that gets the
-(a)/(b) flag as its last argument; unset: PR_WATCH_NOTIFY). Both commands failing counts as a failed notify.
+(a)/(b) flag as its last argument; on failure or unset: PR_WATCH_NOTIFY). Flags go first; any failure leaves state unwritten.
 """
 import json, os, re, shlex, subprocess, sys, time
 
@@ -133,10 +133,12 @@ def main():
         new["_deploy"] = dep
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
         print(f"pr-watch: UNAVAILABLE: {type(e).__name__}: {e}", file=sys.stderr); return 1
-    bad = 0
-    for cmd, m in [([NOTIFY], m) for m in msgs] + [(FLAG or [NOTIFY], m) for m in flags]:
-        try: bad += subprocess.run(cmd + [m], check=False).returncode != 0
-        except OSError as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); bad += 1
+    def send(cmd, m):
+        try: return subprocess.run(cmd + [m], check=False).returncode == 0
+        except OSError as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); return False
+    # flags first, falling back to NOTIFY; a failed flag stops before the operator's pushes, so a rerun never repeats them
+    bad = sum(not ((FLAG and send(FLAG, m)) or send([NOTIFY], m)) for m in flags)
+    bad = bad or sum(not send([NOTIFY], m) for m in msgs)
     if bad:
         print(f"pr-watch: {bad} notify call(s) failed; state not written, changes resend next run", file=sys.stderr); return 1
     os.makedirs(os.path.dirname(STATE), exist_ok=True)

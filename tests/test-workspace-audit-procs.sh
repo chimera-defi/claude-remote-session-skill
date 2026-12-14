@@ -19,13 +19,17 @@ mk 102 1 120000 python3 /system.slice/x.service x python3 -m http.server 10
 mk 103 50 120000 python3 /user.slice/a x python3 -m http.server 11
 mk 104 1 120000 chrome /user.slice/a x /usr/bin/chrome --type=renderer
 mk 105 1 120000 chrome /user.slice/a x /usr/bin/chrome --headless
+U=/user.slice/user-1000.slice/user@1000.service; mkdir -p "$T/p/1092"; echo systemd >"$T/p/1092/comm"
+mk 106 1092 120000 python3 "$U/app.slice/tmux-spawn-x.scope" x python3 -m http.server 12
+mk 107 1092 120000 python3 "$U/app.slice/foo.service" x python3 -m http.server 13
 out() { python3 "$S" --procs --no-post; }
 chk() { grep -q "$2" <<<"$o" && w=1 || w=0; [ "$w" = "$3" ] || { echo "FAIL $1"; fail=1; }; }
 o=$(out)
 chk "old orphan flagged with owner" 'orphan http.server pid=100 age=33h cpu=0.0% owner=foo' 1
 chk "young orphan" 'pid=101 ' 0; chk "service cgroup" 'pid=102 ' 0; chk "non-orphan" 'pid=103 ' 0
 chk "chrome renderer" 'pid=104 ' 0; chk "headless chrome main" 'orphan chrome pid=105 ' 1
-chk "summary" 'procs: 2 orphans, pytest=0 (max 6)' 1
+chk "orphan under user@.service scope (real host cgroup)" 'pid=106 ' 1; chk "user unit .service leaf" 'pid=107 ' 0
+chk "summary" 'procs: 3 orphans, pytest=0 (max 6)' 1
 [ -e "$T/out.md" ] && { echo "FAIL --procs wrote OUT"; fail=1; }
 for i in 1 2 3 4 5 6; do mk 20$i 50 10 python3 /user.slice/a x python3 -m pytest tests; done
 o=$(out); chk "6 pytest ok" 'pytest=6 (max 6)' 1

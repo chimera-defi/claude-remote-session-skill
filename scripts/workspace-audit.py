@@ -58,7 +58,7 @@ def proc_audit():
         k = kind(p["argv"])
         par = rd(root / p["ppid"] / "comm").strip()
         p["age"] = up - p["start"] / CLK
-        if k and (p["ppid"] == "1" or par == "systemd") and ".service" not in rd(p["d"] / "cgroup") and p["age"] > min_age:
+        if k and (p["ppid"] == "1" or par == "systemd") and not rd(p["d"] / "cgroup").strip().rpartition("/")[2].endswith(".service") and p["age"] > min_age:
             p["kind"] = k; cand.append(p)
     smp = float(os.environ.get("CRSS_AUDIT_SAMPLE_S", 2)); time.sleep(smp)
     found = []
@@ -82,9 +82,9 @@ def post_procs(found, pytest, pmax):
     for o, ps in by.items():
         key = hashlib.sha1(" ".join(sorted(f"{p['pid']}:{p['start']}" for p in ps)).encode()).hexdigest()[:12]
         bus_post(f"procs-{o or 'none'}-{key}", o or os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO),
-            "Orphan processes: " + "; ".join(f"{p['pid']} {p['kind']} {p['age'] / 3600:.0f}h" for p in ps) + f". kill by PID after checking it is yours: kill {' '.join(p['pid'] for p in ps)}")
+            "Orphan processes: " + "; ".join(f"{p['pid']} {p['kind']} {' '.join(p['argv'])[:60]}" for p in ps) + f". kill by PID after checking it is yours: kill {' '.join(p['pid'] for p in ps)}")
     if pytest > pmax:
-        bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}", os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO), f"{pytest} concurrent pytest runs (max {pmax})")
+        bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}-{pytest}", os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO), f"{pytest} concurrent pytest runs (max {pmax})")
 
 lines, found, pytest, pmax = proc_audit()
 if "--procs" in sys.argv:  # fast path for the 15-min timer: no git walk, no file
