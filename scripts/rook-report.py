@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """rook-report [fleet|clusters|timers|timercost|money|prs|branches|asks|blockers|forgotten|all]: one scannable report for the launcher.
 
-Reads, never writes: `crss ls --json`, $CRSS_STATE/NAME.env (model), session transcripts (idle time),
+Reads `crss ls --json`, $CRSS_STATE/NAME.env (model), session transcripts (idle time),
 `systemctl --user` timers, `gh` (open PRs), `git` (session dirs), and the ledger files ASKS.md, DEADLINES.tsv, OPERATOR_TODO.md, FLEET_TABLE.md.
+Runs asks-open to refresh a missing or stale ASKS_OPEN.json.
 Env: LAUNCHER_LEDGER (default ~/.sessions/launcher-ledger), CRSS_STATE (default ~/.local/state/crss),
 CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g. 2027-01-02T00:00Z),
 ROOK_REPORT_CLUSTERS (extra name prefixes, "Cluster=prefix,Cluster=prefix"; default none). A failed read prints
@@ -49,10 +50,10 @@ def cluster(name):
             return c
     return "Other"
 
-def sh(*a):
+def sh(*a, env=None):
     cmd = " ".join(a[:3])
     try:
-        p = subprocess.run(a, capture_output=True, text=True, timeout=30)
+        p = subprocess.run(a, capture_output=True, text=True, timeout=30, env=env)
     except Exception as e:
         FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} {type(e).__name__}: {e}")
         return ""
@@ -130,15 +131,29 @@ def parked(s):
     return not working(s) and s["idle"] is not None and s["idle"] > PARK_H * 3600
 
 def ask_cells():
-    """Prefer the ledger's generated snapshot. Standalone installs still use Markdown."""
-    path = f"{LED}/ASKS_OPEN.json"
+    """Use asks-open as the sole parser of ASKS.md."""
+    path, source = f"{LED}/ASKS_OPEN.json", f"{LED}/ASKS.md"
+
+    def stale():
+        if not os.path.exists(path):
+            return True
+        return os.path.exists(source) and os.stat(path).st_mtime_ns < os.stat(source).st_mtime_ns
+
     try:
+        if stale():
+            sh("asks-open", env=dict(os.environ, ASKS_DIR=LED))
+            if "asks-open" in FAILED:
+                FAILED["ASKS.md"] = FAILED["asks-open"]
+                return []
+            if stale():
+                raise ValueError("asks-open did not refresh ASKS_OPEN.json")
+        rows = []
         with open(path, encoding="utf-8") as f:
-            return [(r["line"], r["cells"]) for r in json.load(f) if r["cells"][0].isdecimal()]
-    except FileNotFoundError:
-        return [(i, [x.strip() for x in ln.strip().strip("|").split("|")])
-                for i, ln in enumerate(need(f"{LED}/ASKS.md", "ASKS.md"), 1)
-                if re.match(r"\|\s*\d+\s*\|", ln)]
+            for record in json.load(f):
+                cells = [cell if cell is not None else "" for cell in (record["cells"] or [])]
+                if cells and cells[0].isdecimal():
+                    rows.append((record["line"], cells))
+        return rows
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
@@ -384,7 +399,8 @@ def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else "all"
     if arg in ("-h", "--help") or arg not in ("fleet", "clusters", "timers", "timercost", "money", "prs", "branches", "asks", "blockers", "forgotten", "all"):
         print(__doc__); return 0 if arg in ("-h", "--help") else 2
-    S, A, D = sessions(), asks(), deadlines()
+    S, D = sessions(), deadlines()
+    A = asks() if arg in ("clusters", "asks", "forgotten", "all") else []
     names = {s["name"] for s in S}
     print(f"ROOK REPORT {UTC:%Y-%m-%d %H:%MZ}\n")
     if arg in ("fleet", "all"): sec_fleet(S)
