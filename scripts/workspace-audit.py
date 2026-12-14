@@ -45,7 +45,9 @@ def rd(p):
 
 def kind(argv):
     b = os.path.basename(argv[0]) if argv else ""
-    if b in CHROME and not any(a.startswith("--type=") for a in argv): return "chrome"
+    if b in CHROME and any(a.startswith("--headless") for a in argv):
+        if not any(a.startswith("--type=") for a in argv):
+            return "chrome"
     if b == "node" and ("--serve" in argv or any(re.match(r"(render|probe|live_check)", os.path.basename(a)) for a in argv[1:])): return "node-render"
     if b.startswith("python") and "-m" in argv and "http.server" in argv: return "http.server"
     if b == "http-server" or (b == "node" and any(os.path.basename(a) == "http-server" for a in argv[1:])): return "http-server"
@@ -188,17 +190,28 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
                        f"{count} commits on no remote: {command}")
     rows.append(dict(repo=repo.name, dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))
 
+# gh search prs does not expose headRefName.
+query = """
+query {
+  viewer {
+    pullRequests(first: 100, states: [OPEN], orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { repository { nameWithOwner } headRefName title url createdAt }
+    }
+  }
+}
+"""
 try:
-    result = run("gh", "search", "prs", "--author=@me", "--state=open", "--json",
-                 "repository,title,url,createdAt", "--limit", "100")
+    result = run("gh", "api", "graphql", "-f", f"query={query}", "--jq", ".data.viewer.pullRequests.nodes")
     prs = json.loads(result)
 except (OSError, ValueError):
     prs = None
 
 for pr in prs or []:
-    nm = pr["repository"]["nameWithOwner"]
-    if now - calendar.timegm(time.strptime(pr["createdAt"], "%Y-%m-%dT%H:%M:%SZ")) > 86400 and PRRE.search(pr["title"]):
-        add((owners(WS / nm.split("/")[1]) or [PTO])[0], f"PR {pr['url']} \"{pr['title'][:50]}\": gh pr close {pr['url'].rsplit('/', 1)[1]} -R {nm}")
+    created = calendar.timegm(time.strptime(pr["createdAt"], "%Y-%m-%dT%H:%M:%SZ"))
+    if now - created > 86400 and PRRE.search(pr["headRefName"]):
+        nm = pr["repository"]["nameWithOwner"]
+        owner = (owners(WS / nm.split("/")[1]) or [PTO])[0]
+        add(owner, f'PR {pr["url"]} "{pr["title"][:50]}" open over 24h with a scratch marker; its owner decides')
 
 stale = []
 for d in SESS.iterdir():

@@ -9,7 +9,16 @@ cat >"$T/bin/crss" <<EOF
 echo '[{"name":"unrelated","sid":"other","dir":"$T/ws/r"}]'
 EOF
 printf '#!/bin/sh\necho 777\n' >"$T/bin/systemctl"   # MainPID of every unit
-printf '#!/bin/sh\necho x >>"%s/gh.calls"\ncat "%s/gh.json"\n' "$T" "$T" >"$T/bin/gh"; chmod +x "$T"/bin/*
+cat >"$T/bin/gh" <<'EOF'
+#!/bin/sh
+root=$(dirname "$0")/..
+echo x >>"$root/gh.calls"
+case "$*" in
+  "api graphql "*headRefName*) cat "$root/gh.json" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$T"/bin/*
 printf '#!/usr/bin/env python3\nimport sys\nopen("posts","a").write(" ".join(sys.argv[1:])+"\\n")\n' >"$T/bus/bin/coordination_bus_cli.py"
 export PATH="$T/bin:$PATH" CRSS_AUDIT_WORKSPACE="$T/ws" CRSS_AUDIT_SESSIONS="$T/sess" CRSS_AUDIT_OUT="$T/out.md" CRSS_AUDIT_PROC="$T/p" CRSS_AUDIT_SAMPLE_S=0 CRSS_AUDIT_PROC_TO=fallback CRSS_AUDIT_LANE_UNITS=lane-a.service=lane-box
 CLK=$(getconf CLK_TCK); echo "200000.0 0" >"$T/p/uptime"
@@ -41,7 +50,24 @@ git init -q -b main "$other"
 git -C "$other" commit -q --allow-empty -m other
 GIT_COMMITTER_DATE=$OLD git -C "$other" branch tmp-old
 GIT_COMMITTER_DATE=$OLD git -C "$other" branch 'tmp-odd;name'
-printf '[{"repository":{"nameWithOwner":"acme/r"},"title":"DNM: x","url":"https://example.invalid/acme/r/pull/7","createdAt":"2020-01-01T00:00:00Z"},{"repository":{"nameWithOwner":"acme/r"},"title":"Fix y","url":"https://example.invalid/acme/r/pull/8","createdAt":"2020-01-01T00:00:00Z"}]' >"$T/gh.json"
+cat >"$T/gh.json" <<'EOF'
+[
+  {
+    "repository": {"nameWithOwner": "acme/r"},
+    "headRefName": "dnm/experiment",
+    "title": "Check the audit",
+    "url": "https://example.invalid/acme/r/pull/7",
+    "createdAt": "2020-01-01T00:00:00Z"
+  },
+  {
+    "repository": {"nameWithOwner": "acme/r"},
+    "headRefName": "fix/cleanup",
+    "title": "test: no leftover /tmp/tmp.* after a full suite run",
+    "url": "https://example.invalid/acme/r/pull/8",
+    "createdAt": "2020-01-01T00:00:00Z"
+  }
+]
+EOF
 chk() { grep -q -- "$2" <<<"$o" && w=1 || w=0; [ "$w" = "$3" ] || { echo "FAIL $1"; fail=1; }; }
 o=$(python3 "$S" --procs --no-post)
 chk "lane beats shared cwd" 'orphan http.server pid=300 .*owner=lane-box' 1
@@ -63,13 +89,17 @@ grep -Fq "git -C '$other' branch -d 'tmp-odd;name'" <<<"$o" || {
   echo "FAIL quoted path and branch"
   fail=1
 }
-chk "old DNM PR" 'gh pr close 7 -R acme/r' 1; chk "normal PR" 'pull/8' 0
+chk "old DNM branch" 'unrelated: PR .*pull/7 "Check the audit" open over 24h with a scratch marker; its owner decides' 1
+chk "scratch marker in title only" 'pull/8' 0
+chk "no PR close advice" 'gh pr close' 0
 chk "successful gh has no skip notice" 'PR check skipped' 0
 [ "$(wc -l <"$T/gh.calls")" = 1 ] || { echo "FAIL gh calls != 1"; fail=1; }
 CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" >/dev/null
 o=$(cat "$T/bus/posts"); chk "post key" "lanes-lane-box-$(date +%Y%m%d)" 1; chk "post to fallback" "lanes-fallback-$(date +%Y%m%d)" 1
 chk "lane gets kill advice" '--recipient lane-box .*kill 300' 1
 chk "unrelated session gets no kill advice" '--recipient unrelated .*kill ' 0
+chk "owner gets PR report" '--recipient unrelated .*PR .*pull/7' 1
+chk "no PR close advice on bus" 'gh pr close' 0
 
 # Give the audit a PATH with no system gh, even on developer machines.
 ln -s "$(command -v git)" "$T/bin/git"
