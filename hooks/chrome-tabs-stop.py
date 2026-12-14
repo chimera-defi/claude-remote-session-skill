@@ -50,6 +50,12 @@ def rd(root, pid, n):
         return f.read()
 
 def procs(sid):
+    try:
+        return _procs(sid)
+    except Exception:
+        return []  # no /proc (macOS) or a race: never cost the tab check
+
+def _procs(sid):
     root, pp, av, tag = os.environ.get("CRSS_PROC_ROOT", "/proc"), {}, {}, set()
     for d in os.listdir(root):
         if not d.isdigit():
@@ -65,14 +71,19 @@ def procs(sid):
         while p in pp and p != "1":
             yield p
             p = pp[p]
+    def comm(p):
+        try:
+            return rd(root, p, "comm").strip()
+        except OSError:
+            return b""
     me, claude = str(os.getpid()), os.environ.get("CLAUDE_PID")
     anc = set(up(me))
     skip = set()
     for p in up(me):
-        if claude is None and rd(root, p, "comm").strip() == b"claude":
+        if claude is None and comm(p) == b"claude":
             claude = p
     for p in pp:  # direct children of claude that are not shells: MCP servers, with their subtrees
-        if pp[p] == claude and rd(root, p, "comm").strip() not in (b"bash", b"sh", b"zsh", b"dash"):
+        if pp[p] == claude and comm(p) not in (b"bash", b"sh", b"zsh", b"dash"):
             skip.add(p)
     skipped = lambda p: p in anc or any(q in skip for q in up(p))
     def match(a):
@@ -89,14 +100,14 @@ def procs(sid):
         return False
     hit = set()
     for p in pp:
-        if p in tag and match(av[p]) and not skipped(p):
+        if p in tag and match(av.get(p, [])) and not skipped(p):
             hit.add(p)
-        elif p not in tag and av[p] and os.path.basename(av[p][0]) in CHROME and match(av[p]):
+        elif p not in tag and av.get(p) and os.path.basename(av[p][0]) in CHROME and match(av[p]):
             t = next((q for q in up(p) if q in tag), None)  # Chrome hides its tag: charge the tagged parent
             if t and not skipped(t):
                 hit.add(t)
     roots = [p for p in sorted(hit, key=int) if not any(q in hit for q in list(up(p))[1:])]
-    return [(p, " ".join(av[p])[:60]) for p in roots]
+    return [(p, " ".join(av.get(p, []))[:60]) for p in roots]
 
 def main():
     try:

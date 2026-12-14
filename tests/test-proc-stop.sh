@@ -36,4 +36,14 @@ ACTIVE=true chk refire quiet x
 printf '{"message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__tabs_create_mcp"}]}}\n' >"$T/t.jsonl"
 chk both block 20; case $out in *"close your Chrome tabs"*"20 python3"*) ;; *) echo "FAIL both: '$out'"; fail=1 ;; esac
 [ "$(printf %s "$out" | wc -l)" = 0 ] || { echo "FAIL both: not one line"; fail=1; }
+# review 12-14: a broken /proc scan must not cost the tab block (no /proc on macOS; races on live hosts)
+for bad in nofs nocomm nocmdline; do
+  case $bad in
+    nofs) R=$T/none ;;
+    nocomm) R=$T/proc; mk 30 10 node - node x.js; rm "$T/proc/30/comm" ;;
+    nocmdline) R=$T/proc; mk 31 10 node me node render.js; rm "$T/proc/31/cmdline" ;;
+  esac
+  out=$(printf '{"session_id":"S1","transcript_path":"%s","stop_hook_active":false,"last_assistant_message":"done"}' "$T/t.jsonl" | CRSS_PROC_ROOT=$R python3 "$H")
+  case $out in *"close your Chrome tabs"*) ;; *) echo "FAIL tabs-survive-$bad: '$out'"; fail=1 ;; esac
+done
 [ $fail = 0 ] && echo "test-proc-stop: PASS"; exit $fail
