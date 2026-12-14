@@ -34,6 +34,7 @@ chk() { # name want(block|quiet) substring-or-x [last message] ; transcript on s
   esac
 }
 edit() { echo "$U"; use Edit '{"file_path":"/x/a.py"}'; echo "$TR"; }
+{ echo "$U"; use Edit '{"file_path":"/x/a.py"}' e1; result e1 false; } | chk bullet-waiting-block block "cleaned up:" "Report:\n- PR 296 merged\n- Waiting on operator review of PR 300\nAll merged."
 # A mismatched expectation must survive the pipeline and reach the script's exit.
 if (edit | chk wrong-substring block "impossible expectation"; exit "$fail") >"$T/mismatch"; then
   echo "FAIL pipeline-status: chk lost a failure"

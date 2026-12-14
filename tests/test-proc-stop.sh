@@ -21,6 +21,7 @@ chk() { # name want(block|quiet) pid-substring [last message]
 }
 : >"$T/t.jsonl"
 mk 20 1 python3 me python3 -m http.server 8765;           chk orphan-http block 20
+mk 4242 1 python3 me python3 -m http.server 8765; chk bullet-waiting-block block 4242 "Report:\n- Waiting on operator review of PR 300\nAll merged."; rm -rf "$T/proc/4242"
 mk 20 1 python3 other python3 -m http.server 8765;        chk other-session quiet
 mk 30 10 node me node /x/mcp-remote http://h;             mk 31 30 chrome me chrome --x; chk mcp-quiet quiet
 mk 40 1 node me node render.js --workers 2;               mk 41 40 chrome - chrome --headless; chk node-chrome block 40

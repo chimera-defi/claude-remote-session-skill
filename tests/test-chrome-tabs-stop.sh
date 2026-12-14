@@ -100,4 +100,7 @@ chk done-text-no-wait block false "ok"
 { use tabs_create_mcp; use navigate; } >"$T/t.jsonl"
 chk esig-wait-quiet quiet false "IBKR form is filled except the e-signature.\nwaiting on operator: type your legal name in the signature box"
 chk cleaned-up-block block false "Done.\ncleaned up: scratch files"
+W="IBKR form is filled except the e-signature.\nwaiting on operator: type your legal name in the signature box"
+{ use tabs_create_mcp; say "$W"; U "what is the status of PR 296?"; say "PR 296 is merged."; } >"$T/t.jsonl"; nf opwait-next-turn-quiet quiet
+{ use tabs_create_mcp; say "$W"; U "what is the status of PR 296?"; use tabs_context_mcp; say "Still on the signature page."; } >"$T/t.jsonl"; nf opwait-chrome-use-quiet quiet
 [ $fail = 0 ] && echo "test-chrome-tabs-stop: PASS"; exit $fail
