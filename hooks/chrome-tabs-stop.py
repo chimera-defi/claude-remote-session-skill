@@ -15,61 +15,67 @@ TOUCH = {"tabs_create_mcp", "navigate", "computer", "form_input", "javascript_to
          "get_page_text", "read_page", "gif_creator", "resize_window",
          "upload_image", "file_upload", "read_console_messages", "read_network_requests", "shortcuts_execute"}
 
-def tabs(h):
-    try:
-        seq = []
-        with open(h["transcript_path"], errors="ignore") as f:
-            for line in f:
-                if P not in line:
-                    continue
-                try:
-                    c = (json.loads(line).get("message") or {}).get("content")
-                except ValueError:
-                    continue
-                for b in c if isinstance(c, list) else []:
-                    n = b.get("name", "")
-                    if b.get("type") == "tool_use" and n.startswith(P):
-                        n = n[len(P):]
-                        if n == "browser_batch":  # actions arrive as a list or a JSON string
-                            a = (b.get("input") or {}).get("actions")
-                            try:
-                                a = json.loads(a) if isinstance(a, str) else a
-                            except ValueError:
-                                a = []
-                            seq += [x.get("name", "") for x in a or [] if isinstance(x, dict)]
-                        else:
-                            seq.append(n)
-        creates, closes = seq.count("tabs_create_mcp"), seq.count("tabs_close_mcp")
-        last_close = max((i for i, n in enumerate(seq) if n == "tabs_close_mcp"), default=-1)
-        touched_after = any(n in TOUCH for n in seq[last_close + 1:])
-        return creates > closes or touched_after
-    except Exception:
-        return False
+def chrome_actions(block):
+    """Yield Chrome action names in order, including actions inside a batch."""
+    name = block.get("name")
+    if not isinstance(name, str) or not name.startswith(P):
+        return
+    name = name[len(P):]
+    if name != "browser_batch":
+        yield name
+        return
+    params = block.get("input")
+    actions = params.get("actions") if isinstance(params, dict) else None
+    if isinstance(actions, str):
+        try:
+            actions = json.loads(actions)
+        except ValueError:
+            return
+    if isinstance(actions, list):
+        for action in actions:
+            if isinstance(action, dict) and isinstance(action.get("name"), str):
+                yield action["name"]
 
-def turn(h, tail=1 << 20):
-    """True while a sign-in ask is open: assistant text matching WAIT with no tab-touching Chrome call after it, in the
-    transcript's last 1 MB. Unrelated user turns do not end it (12-13: two later asks ended Rook's wait and it closed
-    the operator's sign-in tabs on the third block); the session's next Chrome action does."""
+def tabs(h):
+    """Ask for cleanup if tabs are open and no sign-in wait is pending."""
+    balance = 0
+    touched = waiting = False
+    prefix = P.encode()
     try:
-        t = False
-        with open(h["transcript_path"], "rb") as f:
-            f.seek(0, 2)
-            f.seek(max(0, f.tell() - tail))
-            for line in f.read().decode(errors="ignore").splitlines():
+        with open(h["transcript_path"], "rb", buffering=1 << 20) as f:
+            for line in f:
+                if prefix not in line or b'"tool_use"' not in line:
+                    # Only a Chrome action can end a wait or reopen closed tabs.
+                    if waiting or (balance <= 0 and not touched):
+                        continue
+                    if b'"assistant"' not in line or b'"text"' not in line:
+                        continue
                 try:
                     row = json.loads(line)
-                    c = (row.get("message") or {}).get("content")
+                    content = (row.get("message") or {}).get("content")
                 except (ValueError, AttributeError):
-                    continue  # also the cut first line
-                if row.get("type") != "assistant":
                     continue
-                for b in c if isinstance(c, list) else []:
-                    if isinstance(b, dict) and b.get("type") == "text" and WAIT.search(b.get("text") or ""):
-                        t = True
-                    elif isinstance(b, dict) and b.get("type") == "tool_use" and (b.get("name") or "").startswith(P) \
-                            and b["name"][len(P):] in TOUCH | {"tabs_close_mcp", "browser_batch"}:
-                        t = False
-        return t
+                if not isinstance(content, list):
+                    continue
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") == "text" and row.get("type") == "assistant":
+                        text = block.get("text")
+                        if isinstance(text, str) and WAIT.search(text):
+                            waiting = True
+                    if block.get("type") != "tool_use":
+                        continue
+                    for name in chrome_actions(block):
+                        if name == "tabs_close_mcp":
+                            balance -= 1
+                            touched = waiting = False
+                        elif name in TOUCH:
+                            if name == "tabs_create_mcp":
+                                balance += 1
+                            touched = True
+                            waiting = False
+        return (balance > 0 or touched) and not waiting
     except Exception:
         return False
 
@@ -145,7 +151,7 @@ def main():
         msg = (h.get("last_assistant_message") or "")[-1500:]
         if WAIT.search(msg):
             return  # mid-task, waiting on the operator: keep the tabs open
-        why = [MSG] if tabs(h) and not turn(h) else []  # a sign-in ask still open in the transcript keeps the tabs too
+        why = [MSG] if tabs(h) else []
         ps = procs(h["session_id"]) if h.get("session_id") and not KEEP.search(msg) else []
         if ps:
             why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay"

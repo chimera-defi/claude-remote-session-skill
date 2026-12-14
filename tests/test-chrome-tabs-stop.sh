@@ -60,6 +60,30 @@ chk let-me-know-quiet quiet false 'Log in to Porkbun and let me know.'
 chk later-ask-keeps-wait quiet false "A new session is doing this."
 { use tabs_create_mcp; use navigate; say "Sign in, then tell me signed in."; U "x"; use tabs_context_mcp; say "Still on the login pages."; } >"$T/t.jsonl"
 chk context-keeps-wait quiet false "Still on the login pages."
+{
+  use tabs_create_mcp
+  say "Please sign in."
+  printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"%1048576s"}]}}\n' "output"
+  say "Other work is done."
+} >"$T/t.jsonl"
+chk large-output-keeps-wait quiet false "Other work is done."
+use navigate >>"$T/t.jsonl"
+chk navigate-after-large-output block false
+{
+  use tabs_create_mcp
+  say "Please sign in."
+  batch '[{"name":"tabs_context_mcp"}]'
+} >"$T/t.jsonl"
+chk batch-context-keeps-wait quiet false
+batch '"[{\"name\":\"tabs_context_mcp\"},{\"name\":\"navigate\"}]"' >>"$T/t.jsonl"
+chk batch-navigate-ends-wait block false
+{
+  use tabs_create_mcp
+  use tabs_create_mcp
+  say "Please sign in."
+  batch '[{"name":"tabs_close_mcp"}]'
+} >"$T/t.jsonl"
+chk batch-close-ends-wait block false
 { use tabs_create_mcp; say "Sign in, then tell me signed in."; U "signed in"; use get_page_text; say "AWS case read."; } >"$T/t.jsonl"
 chk chrome-use-ends-wait block false "AWS case read."
 { use tabs_create_mcp; say "Sign-in succeeded. Let me know when you need another export."; U "x"; say "ok"; } >"$T/t.jsonl"
