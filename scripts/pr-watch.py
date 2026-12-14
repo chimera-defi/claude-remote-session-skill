@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""pr-watch: tell the operator when their open PRs change. Plain script for a systemd timer, no model tokens.
+"""pr-watch: watch the operator's open PRs. Plain script for a systemd timer, no model tokens.
 
 Lists open PRs by `@me` (`gh search prs`), reads each one's checks and review decision (`gh pr view`), compares with
-the state file and calls the notify command once per change: new PR, checks red, checks green, review decision
-changed, merged or closed. The first run only writes the state file. A gh failure exits 1 and sends nothing, and the
+the state file. Routine changes (new PR, checks red or green, review decision changed, merged or closed) go as ONE
+digest per run to the digest command (default: bus post to claude-launcher), never to the operator's phone. The first run only writes the state file. A gh failure exits 1 and sends nothing, and the
 state file keeps its old content.
 Completion loop: when a PR goes merged it (a) is tracked under state key `_deploy` if the repo has a deploy/pages workflow, and
 flagged once if the latest successful deploy run is not at or past the merge commit after one more run (dropped after 7 days);
 (b) is checked against the ASKS table for rows still open that mention it.
 Env: PR_WATCH_STATE (default $XDG_STATE_HOME/crss/pr-watch.json), PR_WATCH_NOTIFY (default ~/.local/bin/notify-op),
 PR_WATCH_ASKS (markdown table of asks; unset or missing skips (b)), PR_WATCH_FLAG_CMD (shell-split command that gets the
-(a)/(b) flag as its last argument; on failure or unset: PR_WATCH_NOTIFY). Flags go first; any failure leaves state unwritten.
+(a)/(b) flag as its last argument; on failure or unset: PR_WATCH_NOTIFY; flags are the only pushes that reach the phone),
+PR_WATCH_DIGEST_CMD (shell-split, digest text appended last; default `bus post claude-launcher` with BUS_SENDER=pr-watch,
+kind report). Flags go first; any failure, digest included, leaves state unwritten and resends next run.
 """
 import json, os, re, shlex, subprocess, sys, time
 
@@ -18,6 +20,7 @@ H = os.path.expanduser("~")
 STATE = os.environ.get("PR_WATCH_STATE") or f"{os.environ.get('XDG_STATE_HOME') or H + '/.local/state'}/crss/pr-watch.json"
 NOTIFY = os.environ.get("PR_WATCH_NOTIFY") or f"{H}/.local/bin/notify-op"
 FLAG = shlex.split(os.environ.get("PR_WATCH_FLAG_CMD") or "")
+DIGEST = shlex.split(os.environ.get("PR_WATCH_DIGEST_CMD") or f"{H}/.local/bin/bus post claude-launcher")
 ASKS = os.environ.get("PR_WATCH_ASKS")
 CLOSED = r"\W*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)"
 CAP = 200  # a search that returns CAP rows may be truncated: that is an error, never a silent drop
@@ -138,7 +141,9 @@ def main():
         except OSError as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); return False
     # flags first, falling back to NOTIFY; a failed flag stops before the operator's pushes, so a rerun never repeats them
     bad = sum(not ((FLAG and send(FLAG, m)) or send([NOTIFY], m)) for m in flags)
-    bad = bad or sum(not send([NOTIFY], m) for m in msgs)
+    if not bad and msgs:  # routine changes: one digest, never the phone
+        os.environ.setdefault("BUS_SENDER", "pr-watch")
+        bad = not send(DIGEST, "\n".join(msgs)[:3900])
     if bad:
         print(f"pr-watch: {bad} notify call(s) failed; state not written, changes resend next run", file=sys.stderr); return 1
     os.makedirs(os.path.dirname(STATE), exist_ok=True)

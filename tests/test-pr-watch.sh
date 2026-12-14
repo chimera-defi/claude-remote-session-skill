@@ -17,33 +17,38 @@ case "$1 $2" in
   api*) case "$2" in */compare/*) cat "$FAKE/cmp" ;; esac ;;
 esac
 X
-printf '#!/bin/sh\necho "$1" >>"$FAKE/sent"\n' >"$T/bin/notify"; chmod +x "$T/bin/"*
+printf '#!/bin/sh\necho "$1" >>"$FAKE/sent"\n' >"$T/bin/notify"; printf '#!/bin/sh\necho "$1" >>"$FAKE/digest"\necho x >>"$FAKE/dcalls"\n' >"$T/bin/digest"; chmod +x "$T/bin/"*
+export PR_WATCH_DIGEST_CMD="$T/bin/digest"
 export FAKE="$T" PR_WATCH_STATE="$T/st/pr-watch.json" PR_WATCH_NOTIFY="$T/bin/notify" PATH="$T/bin:$PATH"
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
 echo '{"statusCheckRollup":[{"conclusion":"SUCCESS"}],"reviewDecision":""}' >"$T/view-7.json"
+dcalls() { if [ -f "$T/dcalls" ]; then wc -l <"$T/dcalls"; else echo 0; fi; }
 sent() { if [ -f "$T/sent" ]; then wc -l <"$T/sent"; else echo 0; fi; }
 chk() { [ "$2" = "$3" ] || { echo "FAIL $1: got '$2', want '$3'"; fail=1; }; }
 python3 "$S" >/dev/null; chk "first run exit" $? 0; chk "first run silent" "$(sent)" 0
 [ -f "$PR_WATCH_STATE" ] || { echo "FAIL no state file"; fail=1; }
 echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":""}' >"$T/view-7.json"
-python3 "$S" >/dev/null; chk "red run exit" $? 0; chk "red notifies once" "$(sent)" 1
-grep -q 'o/r#7 checks went red' "$T/sent" || { echo "FAIL red text"; fail=1; }
-python3 "$S" >/dev/null; chk "no change silent" "$(sent)" 1
+python3 "$S" >/dev/null; chk "red run exit" $? 0; chk "red: one digest call" "$(dcalls)" 1; chk "red: phone silent" "$(sent)" 0
+grep -q 'o/r#7 checks went red' "$T/digest" || { echo "FAIL red text"; fail=1; }
+python3 "$S" >/dev/null; chk "no change silent" "$(dcalls)" 1
+echo '{"statusCheckRollup":[{"conclusion":"SUCCESS"}],"reviewDecision":"APPROVED"}' >"$T/view-7.json"; : >"$T/digest"
+python3 "$S" >/dev/null; chk "green+review: still one call" "$(dcalls)" 2; chk "digest carries both lines" "$(wc -l <"$T/digest")" 2
+echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":""}' >"$T/view-7.json"; python3 "$S" >/dev/null; : >"$T/digest"; echo x >"$T/dcalls"  # back to red, counter reset to 1
 touch "$T/down"; cp "$PR_WATCH_STATE" "$T/state.before"
-python3 "$S" 2>"$T/err" >/dev/null; chk "gh down exit" $? 1; chk "gh down silent" "$(sent)" 1
+python3 "$S" 2>"$T/err" >/dev/null; chk "gh down exit" $? 1; chk "gh down silent" "$(dcalls)" 1
 grep -q 'UNAVAILABLE.*boom' "$T/err" || { echo "FAIL no error text"; fail=1; }
 cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL state changed on failure"; fail=1; }
 rm "$T/down"; echo '[]' >"$T/search.json"
-python3 "$S" >/dev/null; chk "merged notifies" "$(sent)" 2
-grep -q 'o/r#7 merged' "$T/sent" || { echo "FAIL merged text"; fail=1; }
+python3 "$S" >/dev/null; chk "merged digests" "$(dcalls)" 2
+grep -q 'o/r#7 merged' "$T/digest" || { echo "FAIL merged text"; fail=1; }
 # blocker: a PR missing from search whose lookup fails, or is still open, keeps its entry and sends nothing
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
-python3 "$S" >/dev/null; n=$(sent)
+python3 "$S" >/dev/null; n=$(dcalls)
 echo '[]' >"$T/search.json"; touch "$T/viewdown"
-python3 "$S" >/dev/null; chk "lookup fail silent" "$(sent)" "$n"
+python3 "$S" >/dev/null; chk "lookup fail silent" "$(dcalls)" "$n"
 grep -q 'o/r#7' "$PR_WATCH_STATE" || { echo "FAIL lookup fail dropped entry"; fail=1; }
 rm "$T/viewdown"; touch "$T/viewopen"
-python3 "$S" >/dev/null; chk "still open silent" "$(sent)" "$n"
+python3 "$S" >/dev/null; chk "still open silent" "$(dcalls)" "$n"
 grep -q 'o/r#7' "$PR_WATCH_STATE" || { echo "FAIL still-open dropped entry"; fail=1; }
 rm "$T/viewopen"
 # blocker: a search that hits the cap is an error
@@ -51,11 +56,11 @@ python3 -c 'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"}
 python3 "$S" >/dev/null 2>"$T/err"; chk "cap exit" $? 1; grep -q truncated "$T/err" || { echo "FAIL cap msg"; fail=1; }
 # blocker: notify failure leaves state unwritten so the change resends
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":8,"title":"New"}]' >"$T/search.json"; echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$T/view-8.json"
-cp "$PR_WATCH_STATE" "$T/state.before"; n=$(sent)
+cp "$PR_WATCH_STATE" "$T/state.before"; n=$(dcalls)
 printf '#!/bin/sh\nexit 1\n' >"$T/bin/notify-bad"; chmod +x "$T/bin/notify-bad"
-PR_WATCH_NOTIFY="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1; chk "notify fail exit" $? 1
-cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL state written after notify failure"; fail=1; }
-python3 "$S" >/dev/null; chk "resend after notify fix" "$(sent)" $((n+2))
+PR_WATCH_DIGEST_CMD="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1; chk "digest fail exit" $? 1
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL state written after digest failure"; fail=1; }
+python3 "$S" >/dev/null; chk "resend after digest fix" "$(dcalls)" $((n+1)); chk "digest fail never hit phone" "$(sent)" 0
 # completion loop: deploy tracking, ASKS rows, flag routing (FLAG_CMD gets flags, NOTIFY keeps PR changes)
 printf '#!/bin/sh\necho "$1" >>"$FAKE/flags"\n' >"$T/bin/flag"; chmod +x "$T/bin/flag"
 export PR_WATCH_FLAG_CMD="$T/bin/flag" PR_WATCH_ASKS="$T/asks.md"
@@ -70,8 +75,8 @@ cat >"$T/asks.md" <<'X'
 | A3 | PR 7 | DONE |
 X
 rm "$PR_WATCH_STATE"; echo "[]" >"$T/search.json"; python3 "$S" >/dev/null
-touch "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; rm -f "$T/flags"; n=$(sent)
-merge7; chk "behind: notify got new+merge" "$(sent)" $((n+2)); grep -q "^o/r#7 merged" "$T/flags" && { echo "FAIL merge msg in flags"; fail=1; }
+touch "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; rm -f "$T/flags"; n=$(dcalls)
+merge7; chk "behind: digest got new+merge" "$(dcalls)" $((n+2)); chk "behind: phone silent" "$(sent)" 0; grep -q "^o/r#7 merged" "$T/flags" && { echo "FAIL merge msg in flags"; fail=1; }
 grep -qF 'possible: ASKS A1 still open after o/r#7 merged (row names no repo)' "$T/flags" || { echo "FAIL possible flag"; fail=1; }
 grep -qF 'ASKS A2 still open after o/r#7 merged' "$T/flags" && ! grep -q 'possible: ASKS A2' "$T/flags" || { echo "FAIL plain flag"; fail=1; }
 grep -q 'A3' "$T/flags" && { echo "FAIL DONE row flagged"; fail=1; }
