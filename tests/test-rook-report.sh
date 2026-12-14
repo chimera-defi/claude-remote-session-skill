@@ -14,10 +14,18 @@ case "$1 $2" in
 esac
 X
 cat >"$T/bin/asks-open" <<'X'
-#!/bin/sh
-cd "${ASKS_DIR:?}" || exit 1
-[ -f ASKS.md ] || { echo "missing ASKS.md" >&2; exit 1; }
-cp generated.json ASKS_OPEN.json
+#!/usr/bin/env python3
+import hashlib, json, os
+from pathlib import Path
+os.chdir(os.environ["ASKS_DIR"])
+if not Path("ASKS.md").exists():
+    raise SystemExit("missing ASKS.md")
+source = Path("ASKS.md").read_bytes()
+rows = json.loads(Path("generated.json").read_text())
+if b"| 18 |" in source:
+    rows.append({"line":5,"cells":["18","12-21","generated ask",None,None,"OPEN",None]})
+rows[0]["source_sha256"] = hashlib.sha256(source).hexdigest()
+Path("ASKS_OPEN.json").write_text(json.dumps(rows))
 X
 chmod +x "$T/bin/"*
 git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t.t commit -q --allow-empty -m one && echo x >"$T/repo/u.txt"
@@ -26,6 +34,7 @@ cat >"$T/led/ASKS.md" <<'X'
 | id | date | words | owner | owed | state | ev | next |
 | 1 | 12-20 | old ask | sterling-a-1 | us | OPEN | e | - |
 | 2 | 12-20 | done ask | wren-b-1 | us | CLOSED | e | - |
+| 2a | 12-20 | suffix | a | us | OPEN |
 X
 printf '2020-01-01T00:00Z\tsterling-a-1\told deadline\n' >"$T/led/DEADLINES.tsv"
 printf -- '- [ ] do thing\n- [x] done thing\n- [ ] wire USDC to desk\n' >"$T/led/OPERATOR_TODO.md"
@@ -61,23 +70,24 @@ chk() { # name want-rc want-text
   grep -q "$3" <<<"$OUT" || { echo "FAIL $1: no '$3'"; fail=1; }
 }
 printf '#!/bin/sh\necho "[]"\n' >"$T/bin/systemctl"
-# A newer ledger must cause a refresh. Only the generator knows the new row.
-echo '| 3 | 12-21 | new ask | | | OPEN |' >>"$LEDG/ASKS.md"
-touch -t 200001010000 "$LEDG/ASKS_OPEN.json"
-cat >"$LEDG/generated.json" <<'X'
-[
-  {"line":4,"cells":["3","12-21","generated ask",null,null,"OPEN",null]},
-  {"line":5,"cells":[null,"12-21","no id",null,null,"OPEN"]}
-]
-X
-OUT=$(run asks); RC=$?; chk "stale snapshot" 0 'generated ask .*ASKS.md:4'
+# An append can share the snapshot timestamp. Only the generator knows the new row.
+echo '| 18 | 12-21 | new ask | | | OPEN |' >>"$LEDG/ASKS.md"
+touch -r "$LEDG/ASKS.md" "$LEDG/ASKS_OPEN.json"
+OUT=$(run asks); RC=$?; chk "equal-time append" 0 '#18 .*generated ask .*ASKS.md:5'
 chk "null cells render empty" 0 'owner  *owed-by  *generated ask'
-chk "null id ignored" 0 '1 OPEN of 1 rows'
+mv "$LEDG/ASKS.md" "$T/source.md"
+sed -i 's/"18"/null/' "$LEDG/ASKS_OPEN.json"
+OUT=$(run asks); RC=$?; chk "standalone null id ignored" 0 '1 OPEN of 2 rows'
+mv "$T/source.md" "$LEDG/ASKS.md"
+OUT=$(run asks); RC=$?; chk "incomplete snapshot" 0 'generated ask'
 # No generator on PATH. A current snapshot still works, a stale one must fail.
 mv "$T/bin/asks-open" "$T/generator"
 ln -s "$(command -v python3)" "$T/bin/python3"
-OUT=$(PATH="$T/bin" run asks); RC=$?; chk "fresh snapshot" 0 'generated ask'
 touch -t 200001010000 "$LEDG/ASKS_OPEN.json"
+OUT=$(PATH="$T/bin" run asks); RC=$?; chk "fresh snapshot" 0 'generated ask'
+sed -i 's/new ask/edited ask/' "$LEDG/ASKS.md"
+touch -t 200001010000 "$LEDG/ASKS.md"
+touch "$LEDG/ASKS_OPEN.json"
 OUT=$(PATH="$T/bin" run asks 2>&1); RC=$?; chk "missing generator" 1 'UNAVAILABLE: .*asks-open'
 grep -Eq 'Traceback|generated ask|new ask' <<<"$OUT" && { echo "FAIL generator error"; fail=1; }
 printf '#!/bin/sh\nexit 0\n' >"$T/bin/asks-open"; chmod +x "$T/bin/asks-open"

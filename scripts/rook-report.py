@@ -9,7 +9,7 @@ CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g.
 ROOK_REPORT_CLUSTERS (extra name prefixes, "Cluster=prefix,Cluster=prefix"; default none). A failed read prints
 UNAVAILABLE for its section and the exit code is 1. Every item ends with its source file:line.
 """
-import json, os, re, subprocess, sys, time
+import hashlib, json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
 
 H = os.path.expanduser("~")
@@ -134,25 +134,42 @@ def ask_cells():
     """Use asks-open as the sole parser of ASKS.md."""
     path, source = f"{LED}/ASKS_OPEN.json", f"{LED}/ASKS.md"
 
-    def stale():
-        if not os.path.exists(path):
-            return True
-        return os.path.exists(source) and os.stat(path).st_mtime_ns < os.stat(source).st_mtime_ns
+    def snapshot():
+        try:
+            with open(path, encoding="utf-8") as f:
+                records = json.load(f)
+        except (FileNotFoundError, ValueError):
+            return None
+        if not isinstance(records, list):
+            return None
+        try:
+            with open(source, "rb") as f:
+                data = f.read()
+        except FileNotFoundError:
+            return records  # standalone JSON
+        # Match asks-loop, including empty snapshots, which have no hash.
+        ids = re.findall(r"(?m)^\|[^\S\n]*(\d+[a-z]?)[^\S\n]*\|", data.decode("utf-8"))
+        if ids != [r["cells"][0] for r in records]:
+            return None
+        if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
+            return None
+        return records
 
     try:
-        if stale():
+        records = snapshot()
+        if records is None:
             sh("asks-open", env=dict(os.environ, ASKS_DIR=LED))
             if "asks-open" in FAILED:
                 FAILED["ASKS.md"] = FAILED["asks-open"]
                 return []
-            if stale():
+            records = snapshot()
+            if records is None:
                 raise ValueError("asks-open did not refresh ASKS_OPEN.json")
         rows = []
-        with open(path, encoding="utf-8") as f:
-            for record in json.load(f):
-                cells = [cell if cell is not None else "" for cell in (record["cells"] or [])]
-                if cells and cells[0].isdecimal():
-                    rows.append((record["line"], cells))
+        for record in records:
+            cells = [cell if cell is not None else "" for cell in (record["cells"] or [])]
+            if cells and cells[0].isdecimal():
+                rows.append((record["line"], cells))
         return rows
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
