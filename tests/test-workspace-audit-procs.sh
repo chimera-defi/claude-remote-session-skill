@@ -67,4 +67,89 @@ PY
 chk "stable orphan survives resampling" 'pid=100 ' 1
 chk "vanished PID" 'pid=108 ' 0
 chk "recycled PID" 'pid=109 ' 0
+# Real sleepers and pidfds. Restrict enumeration to our children and simulate CPU,
+# elapsed time and the parent above them, independent of the test runner's cgroup.
+python3 - "$S" --procs --no-post <<'PY' || fail=1
+import contextlib, io, os, runpy, signal, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+
+root = Path("/proc")
+os.environ.update(CRSS_AUDIT_PROC=str(root), CRSS_AUDIT_SAMPLE_S="2", CRSS_AUDIT_REAP="0",
+                  CRSS_AUDIT_CHROME_MIN="20")
+children = {}
+def spawn(name, *flags):
+    env = dict(os.environ)
+    for key in ("DISPLAY", "WAYLAND_DISPLAY"): env.pop(key, None)
+    if name == "display": env["DISPLAY"] = ":1"
+    proc = subprocess.Popen(["bash", "-c", 'exec -a "$0" python3 -c \'print("ready", flush=True); import time; time.sleep(120)\' "$@"',
+                             "claude" if name == "session" else "chrome", *flags], stdout=subprocess.PIPE, env=env)
+    children[name] = proc
+    assert proc.stdout.readline() == b"ready\n"
+    return root / str(proc.pid)
+
+def audit(*options):
+    phase = 0
+    def advance(_):
+        nonlocal phase
+        phase += 1
+    def read(path, mode):
+        if path.name == "uptime": return io.BytesIO(f"{up + 1260} 0".encode())
+        if path.name == "cgroup":
+            return io.BytesIO(b"0::/render.service/child" if path.parent == service else b"0::/app.slice/test.scope")
+        if path.name == "comm" and path.parent == parent: return io.BytesIO(b"bash")
+        if path.name == "cmdline" and path.parent == parent: return io.BytesIO(b"bash\\0")
+        if path.name != "stat": return io.open(path, mode)
+        fields = path.read_bytes().split()
+        if path.parent == parent: fields[3] = b"1"
+        if path.parent == protected: fields[3] = session.name.encode()
+        if path.parent == inherited: fields[3] = browser.name.encode()
+        if path.parent == young: fields[21] = str(int((up + 1200)*clk)).encode()
+        fields[13] = str(clk * (min(phase, 1) if path.parent in (burst, browser) else phase)).encode()
+        return io.BytesIO(b" ".join(fields))
+    def cmdline(path):
+        data = original_bytes(path)
+        if path == changed / "cmdline" and phase == 2: return b"other\\0"
+        return data
+    output = io.StringIO()
+    with patch.object(Path, "iterdir", return_value=paths), patch("builtins.open", read), \
+         patch.object(Path, "read_bytes", cmdline), patch("time.sleep", advance), \
+         patch.object(sys, "argv", sys.argv[1:] + list(options)), contextlib.redirect_stdout(output):
+        try: runpy.run_path(sys.argv[0], run_name="__main__")
+        except SystemExit as exc: assert exc.code == 0
+    return output.getvalue()
+
+try:
+    gpu = ("--type=gpu-process", "--headless=new")
+    old = spawn("gpu", *gpu)
+    spawn("main", "--headless")
+    browser = spawn("browser", "--headless")
+    inherited = spawn("inherited", "--type=gpu-process")
+    young = spawn("young", *gpu)
+    service = spawn("service", *gpu)
+    protected = spawn("protected", *gpu)
+    session = spawn("session")
+    burst = spawn("burst", *gpu)
+    changed = spawn("changed", *gpu)
+    spawn("operator", "--user-data-dir=/profile", "--type=gpu-process")
+    spawn("display", "--user-data-dir=/profile", *gpu)
+    paths = [root / str(p.pid) for p in children.values()]
+    parent = root / str(os.getpid())
+    original_bytes = Path.read_bytes
+    clk = os.sysconf("SC_CLK_TCK")
+    up = int((old / "stat").read_bytes().split()[21]) / clk
+    out = audit()
+    assert f"chrome-gpu pid={old.name} age=21m cpu=100.0%" in out and "procs: 4 orphans" in out, out
+    assert all(p.poll() is None for p in children.values())
+    out = audit("--reap")
+    assert f"skipped changed process pid={changed.name}" in out, out
+    for name, proc in children.items():
+        if name in ("gpu", "main", "inherited"):
+            assert f"sent SIGTERM pid={proc.pid}" in out and proc.wait(timeout=3) == -signal.SIGTERM, out
+        else: assert proc.poll() is None and (name == "changed" or f"pid={proc.pid} " not in out), out
+finally:
+    for proc in children.values():
+        if proc.poll() is None: proc.terminate()
+        proc.wait()
+PY
 [ $fail = 0 ] && echo "ok workspace-audit-procs"; exit $fail

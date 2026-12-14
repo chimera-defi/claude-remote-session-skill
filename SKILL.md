@@ -92,6 +92,11 @@ If a live session owns the area (`crss ls`), `crss send` it the brief; otherwise
 you send ([troubleshooting](references/troubleshooting.md#compact-or-recycle)). Routing judgment: the
 `handoff` skill.
 
+**Browser routing.** Use built-in search or fetch for public text. For clicks, screenshots or
+console checks, use `browse` via Aside when connected, or its headless fallback for isolated work.
+When a task needs the operator’s signed-in Chrome, follow `operator-chrome` and use the
+`claude-in-chrome` tools to drive that browser. Close the tabs you opened.
+
 ## Old command names
 
 `new-session`, `session-send`, `session-handoff ready`, `session-doctor reap` and `session-preserve`
