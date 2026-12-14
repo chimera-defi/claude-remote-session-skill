@@ -97,15 +97,20 @@ def kind(argv):
     if b.startswith("python") and "-m" in argv and "http.server" in argv: return "http.server"
     if b == "http-server" or (b == "node" and any(os.path.basename(a) == "http-server" for a in argv[1:])): return "http-server"
 
-def proc_owner(p):
-    if "unit" in p:
-        return LANES[p["unit"]]
-    env = dict(kv.partition("=")[::2] for kv in rd(p["d"] / "environ").split("\0") if "=" in kv)
+def sid_owner(d):
+    env = dict(kv.partition("=")[::2] for kv in rd(d / "environ").split("\0") if "=" in kv)
     sid = env.get("CLAUDE_CODE_SESSION_ID")
     if sid:
         for session in live:
             if session.get("sid") == sid:
                 return session["name"]
+
+def proc_owner(p):
+    if "unit" in p:
+        return LANES[p["unit"]]
+    owner = sid_owner(p["d"])
+    if owner:
+        return owner
     try:
         cwd = os.readlink(p["d"] / "cwd")
     except OSError:
@@ -133,6 +138,8 @@ def proc_sample(d):
     except (IndexError, ValueError):
         return None
 
+OWNED = ("claude", "crss", "crss.sh", "codex", "agy", "devin", "tmux: server")
+
 def unowned_headless(d):
     seen, headless = set(), False
     while d.name != "1" and d not in seen:
@@ -144,7 +151,11 @@ def unowned_headless(d):
         if re.search(r"/(?!user@\d+\.service/)[^/\n]+\.service(?:/|$)", cg, re.M): return False
         args = rd(d / "cmdline").rstrip("\0").split("\0")
         if len(args) == 1: args = args[0].split()
-        if comm in ("claude", "crss", "crss.sh") or any(os.path.basename(a) in ("claude", "crss", "crss.sh") for a in args[:2]): return False
+        if (comm in OWNED
+                or (args and ("/.claude/remote/ccd-cli/" in args[0] or "/.claude/remote/srv/" in args[0]))
+                or any(os.path.basename(a) in OWNED for a in args[:2])
+                or sid_owner(d)):
+            return False
         # GPU children can omit the headless switch carried by the browser.
         if args and os.path.basename(args[0]) in CHROME:
             headless |= os.path.basename(args[0]) in SHELLS or bool(HEADLESS.intersection(args))
@@ -154,12 +165,15 @@ def unowned_headless(d):
 
 def terminate(p):
     d = p["d"]
-    if d.parent != Path("/proc"): return "skipped fixture"
+    if d.parent != Path("/proc"):
+        p["skip_post"] = True
+        return "skipped fixture"
     try:
         fd = os.pidfd_open(int(p["pid"]))
         try:
             if (not unowned_headless(d) or (proc_sample(d) or ())[:2] != (p["ppid"], p["start"])
                     or (d / "cmdline").read_bytes() != p["raw"]):
+                p["skip_post"] = True
                 return "skipped changed process"
             signal.pidfd_send_signal(fd, signal.SIGTERM)
             p["signalled"] = True
@@ -167,6 +181,7 @@ def terminate(p):
         finally:
             os.close(fd)
     except (OSError, AttributeError) as e:
+        p["skip_post"] = True
         return f"skipped ({e})"
 
 def proc_audit():
@@ -195,13 +210,13 @@ def proc_audit():
         p["age"] = up - p["start"] / CLK
         cg = rd(p["d"] / "cgroup").strip(); u = cg.rpartition("/")[2]; u = u if u in LANES else ""  # only mapped Codex/agy units; other services own their children
         gpu = a0 in CHROME and "--type=gpu-process" in p["argv"]
-        if gpu or k == "chrome":
+        if (gpu or k == "chrome") and p["age"] > chrome_age and unowned_headless(p["d"]):
             try:
                 env = (p["d"] / "environ").read_bytes().split(b"\0")
             except OSError:
-                continue
-            if any(v.startswith((b"DISPLAY=", b"WAYLAND_DISPLAY=")) for v in env): continue
-            p["eligible"] = p["age"] > chrome_age and unowned_headless(p["d"])
+                env = None
+            if env is not None and not any(v.startswith((b"DISPLAY=", b"WAYLAND_DISPLAY=")) for v in env):
+                p["eligible"] = True
         if k and (p["ppid"] == "1" or par == "systemd") and not cg.rpartition("/")[2].endswith(".service") and p["age"] > min_age:
             p["idle_check"] = True
         elif k and u and par == "systemd" and p["ppid"] != "1" and p["age"] > min_age and main_pid(u) not in ("", "0", p["pid"]):
@@ -247,7 +262,7 @@ def proc_audit():
 def post_procs(found, pytest, pmax):
     by = {}
     for p in found:
-        if not p.get("unit") and not p.get("signalled"): by.setdefault(p["owner"], []).append(p)
+        if not p.get("unit") and not p.get("signalled") and not p.get("skip_post"): by.setdefault(p["owner"], []).append(p)
     for o, ps in by.items():
         key = hashlib.sha1(" ".join(sorted(f"{p['pid']}:{p['start']}" for p in ps)).encode()).hexdigest()[:12]
         bus_post(f"procs-{o or 'none'}-{key}", o or os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO),
