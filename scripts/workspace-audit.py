@@ -15,7 +15,10 @@ DIRTY_MAX, OLD_DAYS, BIG = 10, 3, 50 * 2**20
 SCRATCH = ("tmp", "scratch", "bak", "old", "backup", "wip")
 
 def run(*a, cwd=None):
-    r = subprocess.run(a, cwd=cwd, capture_output=True, text=True)
+    try:
+        r = subprocess.run(a, cwd=cwd, capture_output=True, text=True)
+    except OSError:
+        return ""
     return r.stdout if r.returncode == 0 else ""
 
 live = json.loads(run("crss", "ls", "--json") or "[]")
@@ -169,7 +172,10 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
                 big += s.st_size > BIG
     wts = [l.split()[0] for l in run("git", "worktree", "list", cwd=repo).splitlines()[1:]]
     stray = [w for w in wts if not any(d == w or d.startswith(w + "/") for d in dirs.values())]
-    scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
+    try:
+        scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
+    except FileNotFoundError:  # Worktree reaped during the audit.
+        continue
     wtb = {m[2]: m[1] for m in map(lambda l: re.match(r"(\S+)\s+\S+\s+\[(.+)\]", l), run("git", "worktree", "list", cwd=repo).splitlines()) if m}
     common = run("git", "rev-parse", "--git-common-dir", cwd=repo).rstrip("\n")
     common_dir = (repo / common).resolve()
