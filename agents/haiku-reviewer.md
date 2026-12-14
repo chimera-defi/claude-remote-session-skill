@@ -2,6 +2,7 @@
 name: haiku-reviewer
 description: Cheap first-pass reviewer on Haiku, effort low; diff review against a spec and mechanical checks. Advisory, not a merge gate.
 model: haiku
+permissionMode: bypassPermissions
 effort: low
 omitClaudeMd: true
 ---
