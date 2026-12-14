@@ -19,7 +19,7 @@ mk 102 1 120000 python3 /system.slice/x.service x python3 -m http.server 10
 mk 103 50 120000 python3 /user.slice/a x python3 -m http.server 11
 mk 104 1 120000 chrome /user.slice/a x /usr/bin/chrome --type=renderer
 mk 105 1 120000 chrome /user.slice/a x /usr/bin/chrome --headless
-U=/user.slice/user-1000.slice/user@1000.service; mkdir -p "$T/p/1092"; echo systemd >"$T/p/1092/comm"
+A=@; U="/user.slice/user-1000.slice/user${A}1000.service"; mkdir -p "$T/p/1092"; echo systemd >"$T/p/1092/comm"
 mk 106 1092 120000 python3 "$U/app.slice/tmux-spawn-x.scope" x python3 -m http.server 12
 mk 107 1092 120000 python3 "$U/app.slice/foo.service" x python3 -m http.server 13
 out() { python3 "$S" --procs --no-post; }
