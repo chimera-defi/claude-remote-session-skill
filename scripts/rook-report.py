@@ -149,12 +149,25 @@ def ask_cells():
             with open(source, "rb") as f:
                 data = f.read()
         except FileNotFoundError:
-            return records  # standalone JSON
+            data = None
+        for record in records:
+            if not isinstance(record, dict) or type(record.get("line")) is not int or record["line"] < 1:
+                return None
+            cells = record.get("cells")
+            if not isinstance(cells, list) or not cells:
+                return None
+            if data is None:  # Legacy standalone JSON uses null for blank cells.
+                cells = record["cells"] = ["" if cell is None else cell for cell in cells]
+            if not all(isinstance(cell, str) for cell in cells):
+                return None
+        if data is None:
+            return records
         # Match asks-loop, including empty snapshots, which have no hash.
-        # Match asks-open's line boundaries and decoding, but hash the original bytes.
+        # asks-open preserves short rows and extra columns, so widths vary by line.
         text = StringIO(data.decode("utf-8", errors="replace"), newline=None)
-        ids = [m[1] for line in text if (m := re.match(r"^\|\s*(\d+[a-z]?)\s*\|", line))]
-        if ids != [r["cells"][0] for r in records]:
+        shape = [(m[1], line.strip().strip("|").count("|") + 1)
+                 for line in text if (m := re.match(r"^\|\s*(\d+[a-z]?)\s*\|", line))]
+        if shape != [(r["cells"][0], len(r["cells"])) for r in records]:
             return None
         if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
             return None
@@ -170,13 +183,8 @@ def ask_cells():
             records = snapshot()
             if records is None:
                 raise ValueError("asks-open did not refresh ASKS_OPEN.json")
-        rows = []
-        for record in records:
-            cells = [cell if cell is not None else "" for cell in (record["cells"] or [])]
-            if cells and cells[0].isdecimal():
-                rows.append((record["line"], cells))
-        return rows
-    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
+        return [(r["line"], r["cells"]) for r in records if r["cells"][0].isdecimal()]
+    except (OSError, ValueError) as e:
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
 

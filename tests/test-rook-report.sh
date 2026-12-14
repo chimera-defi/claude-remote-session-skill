@@ -85,6 +85,26 @@ touch -r "$LEDG/ASKS.md" "$LEDG/ASKS_OPEN.json"
 offline_snapshot "equal-time append" 4
 OUT=$(run asks); RC=$?; chk "equal-time append" 0 '#18 .*new ask .*ASKS.md:5'
 chk "blank cells render empty" 0 'owner  *owed-by  *new ask'
+# Corrupt the snapshot without touching the source. Require both a usable
+# report and a repaired snapshot, including when the IDs and hash still match.
+cp "$LEDG/ASKS_OPEN.json" "$T/good.json"
+for defect in missing-fields integer-cell short-row; do
+  python3 - "$T/good.json" "$defect" >"$LEDG/ASKS_OPEN.json" <<'X' || exit 1
+import json, sys
+with open(sys.argv[1]) as f:
+    rows = json.load(f)
+if sys.argv[2] == "missing-fields":
+    rows = [{}]
+elif sys.argv[2] == "integer-cell":
+    rows[-1]["cells"][2] = 42
+else:
+    rows[0]["cells"].pop()
+print(json.dumps(rows))
+X
+  offline_snapshot "$defect" 4
+  OUT=$(run asks); RC=$?; chk "$defect" 0 '#18 .*new ask .*ASKS.md:5'
+  cmp -s "$T/good.json" "$LEDG/ASKS_OPEN.json" || { echo "FAIL $defect not repaired"; fail=1; }
+done
 mv "$LEDG/ASKS.md" "$T/source.md"
 sed -i 's/"new ask", *"", *""/"new ask", null, null/' "$LEDG/ASKS_OPEN.json"
 OUT=$(run asks); RC=$?; chk "standalone null cells" 0 'owner  *owed-by  *new ask'
