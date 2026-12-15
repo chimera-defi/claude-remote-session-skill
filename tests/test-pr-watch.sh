@@ -192,6 +192,7 @@ cat >"$T/asks.md" <<'X2'
 |---|---|---|
 | A8 | ship PR 7 in r | closed |
 X2
+export PR_WATCH_ASKS="$T/asks.md"
 rm -f "$PR_WATCH_STATE" "$T/flags"
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"; PR_WATCH_FLAG_CMD="$T/bin/flag" python3 "$S" >/dev/null
 echo '[]' >"$T/search.json"; PR_WATCH_FLAG_CMD="$T/bin/flag" python3 "$S" >/dev/null

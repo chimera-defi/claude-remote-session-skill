@@ -70,14 +70,11 @@ def final_state(ref):
 
 def deploy_wf(repo, cache):
     if repo not in cache:
-        root = gh("api", f"repos/{repo}/actions/workflows") or {}
-        if not isinstance(root, dict):
-            raise ValueError("workflows response is not an object")
-        ws = root.get("workflows") or []
-        if not isinstance(ws, list):
-            raise ValueError("workflows is not a list")
-        cache[repo] = next((w.get("id") for w in ws if isinstance(w, dict)
-                            and re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
+        try:
+            ws = (gh("api", f"repos/{repo}/actions/workflows") or {}).get("workflows") or []
+            cache[repo] = next((w["id"] for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
+        except (RuntimeError, ValueError, subprocess.SubprocessError):
+            cache[repo] = None
     return cache[repo]
 
 def deploy_check(dep, flags):
@@ -102,7 +99,7 @@ def open_asks(ref):
     out = []
     for l in open(ASKS, errors="replace"):
         c = [x.strip() for x in l.strip().strip("|").split("|")] if l.startswith("|") else []
-        if c and pat.search(l) and not any(re.match(CLOSED, x, re.I) for x in c):
+        if c and pat.search(l) and not any(re.match(CLOSED, x) for x in c):
             out.append(f"ASKS {c[0]} still open after {ref} merged" if repo.rpartition("/")[2] in l else
                        f"possible: ASKS {c[0]} still open after {ref} merged (row names no repo)")
     return out[:3]
