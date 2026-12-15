@@ -171,6 +171,7 @@ def audit(*options, post=False, cool=frozenset(), crss_mode=""):
         return io.BytesIO(b" ".join(fields))
     def cmdline(path):
         if path.name == "cmdline" and path.parent in anc_meta: return anc_meta[path.parent][1]
+        if path.name == "environ" and path.parent == wiped: return b"\0chrome\0"  # Chrome wipes environ: no PATH, no DISPLAY
         data = original_bytes(path)
         if path in (changed / "cmdline", anc_changed / "cmdline") and phase == 2: return b"other\0"
         return data
@@ -210,6 +211,7 @@ try:
     spawn("operator", "--user-data-dir=/profile", "--type=gpu-process")
     spawn("display", "--user-data-dir=/profile", *gpu)
     display_idle = spawn("display_idle", "--headless")
+    wiped = spawn("wiped", "--headless")
     disp_browser = spawn("disp_browser", "--headless"); disp_child = spawn("disp_child", *gpu)
     detached_sid = spawn("detached_sid", *gpu, sid="SID1")
     ccd_anc = spawn("ccd_anc"); ccd_child = spawn("ccd_child", *gpu)
@@ -239,7 +241,7 @@ try:
     up = int((old / "stat").read_bytes().split()[21]) / clk
     out = audit()
     assert f"chrome-gpu pid={old.name} age=21m cpu=100.0%" in out, out
-    assert f"orphan chrome pid={display_idle.name} age=1h cpu=0.0%" in out, out
+    assert f"orphan chrome pid={display_idle.name} age=33m cpu=0.0%" in out, out
     assert f"pid={ccd_reparented.name} " not in out, out
     assert all(p.poll() is None for p in children.values())
 
@@ -263,10 +265,11 @@ try:
     assert f"sent SIGTERM pid={old.name} age=21m kind=chrome-gpu" in out, out
     assert f"target={browser.name} pid={inherited.name}" in out, out
     assert f"target={browser_deep.name} pid={gpu_deep.name}" in out, out
+    assert f"sent SIGTERM pid={wiped.name} age=21m kind=chrome" in out, out  # wiped environ: DISPLAY not evaluable, other guards decide
     # DISPLAY set or younger than CRSS_AUDIT_CHROME_MIN: reported, never reaped.
     assert f"pid={display_idle.name} age=33m kind=chrome" not in out, out
     assert f"pid={disp_child.name} age" not in out and f"target={disp_browser.name}" not in out, out  # DISPLAY on the target only: survives
-    killed = ("gpu", "main", "browser", "browser_deep", "cool", "burst")
+    killed = ("gpu", "main", "browser", "browser_deep", "cool", "burst", "wiped")
     for name, proc in children.items():
         if name in killed:
             assert proc.wait(timeout=3) == -signal.SIGTERM, (name, out)

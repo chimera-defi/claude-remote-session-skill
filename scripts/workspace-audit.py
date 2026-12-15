@@ -3,7 +3,7 @@
 `--procs` runs only the process check (orphan headless Chrome, render workers, http servers older than 30 min and idle; hot pytest
 fan-out), prints findings, writes no file; a plain run does both. For headless main/GPU processes older than CRSS_AUDIT_CHROME_MIN (20 minutes)
 `--procs --reap` (or CRSS_AUDIT_REAP=1 with --procs) sends SIGTERM to each eligible chrome/chrome-gpu finding by recorded PID (a gpu child targets its unowned headless Chrome ancestor). Env: CRSS_AUDIT_PROC (proc root, default /proc),
-CRSS_AUDIT_CGROUP (cgroup root, default /sys/fs/cgroup), CRSS_AUDIT_STATE_DIR,
+CRSS_AUDIT_CGROUP (cgroup root, default /sys/fs/cgroup),
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
 when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
 the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
@@ -12,7 +12,6 @@ from pathlib import Path
 H = Path.home()
 WS = Path(os.environ.get("CRSS_AUDIT_WORKSPACE", H / "workspace")); SESS = Path(os.environ.get("CRSS_AUDIT_SESSIONS", H / ".sessions"))
 OUT = Path(os.environ.get("CRSS_AUDIT_OUT", SESS / "launcher-ledger/WORKSPACE_AUDIT.md"))
-STATE_DIR = Path(os.environ.get("CRSS_AUDIT_STATE_DIR", OUT.parent))
 BUS_DIR, BUS_TO = os.environ.get("CRSS_AUDIT_BUS_DIR"), os.environ.get("CRSS_AUDIT_BUS_TO", "claude-launcher")  # bus post only if BUS_DIR is set
 DIRTY_MAX, OLD_DAYS, BIG = 10, 3, 50 * 2**20
 SCRATCH = ("tmp", "scratch", "bak", "old", "backup", "wip")
@@ -247,10 +246,10 @@ def chrome_ancestor(p, ps):
     return top
 
 def env_ok(p):
-    # Unknown => not eligible: unreadable, overwritten (no PATH, as real Chrome children) or DISPLAY set.
+    # Real Chrome wipes its environ, so a missing DISPLAY is "not evaluable": reject only a visible DISPLAY/WAYLAND_DISPLAY or an unreadable environ.
     try: env = (p["d"] / "environ").read_bytes().split(b"\0")
     except OSError: return False
-    return any(v.startswith(b"PATH=") for v in env) and not any(v.startswith((b"DISPLAY=", b"WAYLAND_DISPLAY=")) for v in env)
+    return not any(v.startswith((b"DISPLAY=", b"WAYLAND_DISPLAY=")) for v in env)
 
 def proc_unchanged(p):
     d = p["d"]
@@ -353,7 +352,7 @@ def proc_audit():
         found.append(p)
     lines = []
     for p in found:
-        age = f"{p['age']/60:.0f}m" if p.get("hot") else f"{p['age']/3600:.0f}h"
+        age = f"{p['age']/60:.0f}m" if p.get("hot") or p["age"] < 3600 else f"{p['age']/3600:.0f}h"
         lines.append(f"proc: orphan {p['kind']} pid={p['pid']} age={age} cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={' '.join(p['argv'])[:100]}")
     reap = "--procs" in sys.argv and ("--reap" in sys.argv or os.environ.get("CRSS_AUDIT_REAP") == "1")
     if reap and not live_ok:
