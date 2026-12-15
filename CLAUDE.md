@@ -4,7 +4,8 @@ This repo is the session tool `crss` (`scripts/crss.sh`; the old names `new-sess
 `session-send`, `session-handoff`, `session-doctor` and `session-preserve` are symlinks to
 `scripts/crss-compat.sh`). A deployed copy (for example in `~/.local/bin`) may be what every live
 session runs, so a bad change can break the whole fleet. Skill docs: `SKILL.md`, `handoff/`,
-`references/`, `agents/`.
+`references/`, `agents/`, `.claude/commands/create-session.md`; other tools: `scripts/rook-report.py`,
+`scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/reap-idle-report.sh`, `hooks/`.
 
 ## What "done" means for a change here
 
@@ -104,8 +105,10 @@ After merge, for each changed deployable:
 | `systemd/workspace-audit{,-procs}.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload`; enable a new timer with `systemctl --user enable --now` |
 | `scripts/pr-watch.py` | `~/.local/bin/crss-pr-watch` | `diff` first, then `install -m 755` |
 | `systemd/pr-watch.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
+| `scripts/rook-report.py` | `~/.local/bin/rook-report` | `diff` first, then `install -m 755` |
 | `agents/<name>.md` | `~/.claude/agents/<name>.md` | `diff` first, then `install -m 644` |
-| `SKILL.md`, `handoff/`, `references/`, `.claude/commands/create-session.md` | symlinked from the canonical checkout | canonical checkout must be on `origin/main` |
+| `.claude/commands/create-session.md` | `~/.claude/commands/create-session.md` | `mkdir -p ~/.claude/commands`, then `ln -sT "$PWD/.claude/commands/create-session.md" ~/.claude/commands/create-session.md` |
+| `SKILL.md`, `handoff/`, `references/` | symlinked from the canonical checkout | canonical checkout must be on `origin/main` |
 
 If a diff shows the deployed copy has changes the repo lacks, stop and land that patch in the repo
 first. The skill docs are live only once the canonical checkout reflects `origin/main`; if it has
