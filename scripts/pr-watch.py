@@ -70,11 +70,13 @@ def final_state(ref):
 
 def deploy_wf(repo, cache):
     if repo not in cache:
-        try:
-            ws = (gh("api", f"repos/{repo}/actions/workflows") or {}).get("workflows") or []
-            cache[repo] = next((w["id"] for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
-        except (RuntimeError, ValueError, subprocess.SubprocessError):
-            cache[repo] = None
+        root = gh("api", f"repos/{repo}/actions/workflows") or {}
+        if not isinstance(root, dict):
+            raise ValueError("workflows response is not an object")
+        ws = root.get("workflows") or []
+        if not isinstance(ws, list):
+            raise ValueError("workflows is not a list")
+        cache[repo] = next((w["id"] for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
     return cache[repo]
 
 def deploy_check(dep, flags):
@@ -142,6 +144,8 @@ def main():
         old = None
         if os.path.exists(STATE):
             with open(STATE) as f: old = json.load(f)
+            if not isinstance(old, dict):
+                raise ValueError("state is not an object")
         dep = (old or {}).pop("_deploy", {}) if old is not None else {}
         pending = (old or {}).pop("_pending", []) if old is not None else []
         msgs, keep, merged = changes(old, new) if old is not None else ([], {}, [])

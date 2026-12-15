@@ -195,5 +195,41 @@ json.dump(rows, open(sys.argv[1], "w"))
 PY
 OUT=$(PATH="$T/bin" run asks); RC=$?; grep -q 'UNAVAILABLE\|#18 ' <<<"$OUT" || { echo "FAIL tampered snapshot was read as intact"; fail=1; }
 fi
+# leap-day date in the previous year must not crash the asks report; impossible dates are skipped
+mkdir -p "$T/led-leap"; : >"$T/led-leap/DEADLINES.tsv"
+cat >"$T/led-leap/ASKS_OPEN.json" <<'X'
+[{"line":2,"cells":["1","02-29","leap day ask","wren-b-1","us","OPEN"]},{"line":3,"cells":["2","02-30","bad date ask","wren-b-1","us","OPEN"]}]
+X
+OUT=$(LEDG="$T/led-leap" ROOK_REPORT_NOW=2028-01-01T00:00Z run asks); RC=$?
+chk "leap date in a leap year falls back safely" 0 '#1 .*leap day ask'
+chk "impossible date is skipped, not fatal" 0 '#2 .*bad date ask'
+grep -q Traceback <<<"$OUT" && { echo "FAIL leap date traceback"; fail=1; }
+# malformed timers output is UNAVAILABLE (exit 1), never a silent "none" or a crash
+printf '#!/bin/sh\necho "not json"\n' >"$T/bin/systemctl"
+OUT=$(run timers); RC=$?; chk "timers malformed json" 1 'UNAVAILABLE: systemctl --user list-timers malformed output'
+printf '#!/bin/sh\necho '\''{"unit":"rook-a.timer","next":1}'\''\n' >"$T/bin/systemctl"
+OUT=$(run timers); RC=$?; chk "timers non-list object" 1 'UNAVAILABLE: systemctl --user list-timers malformed output'
+grep -q Traceback <<<"$OUT" && { echo "FAIL timers malformed traceback"; fail=1; }
+# malformed gh output is UNAVAILABLE (exit 1), never a traceback
+cat >"$T/bin/gh" <<'X'
+#!/bin/sh
+case "$1 $2" in
+  "search prs") echo '{"not":"a list"}' ;;
+  *) echo '{}' ;;
+esac
+X
+chmod +x "$T/bin/gh"
+OUT=$(run prs); RC=$?; chk "prs non-list search" 1 'UNAVAILABLE: gh search prs malformed output'
+grep -q Traceback <<<"$OUT" && { echo "FAIL prs non-list traceback"; fail=1; }
+cat >"$T/bin/gh" <<'X'
+#!/bin/sh
+case "$1 $2" in
+  "search prs") echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"t","updatedAt":"2026-12-30T00:00:00Z"}]' ;;
+  "pr view") echo 'not json' ;;
+  *) echo '{}' ;;
+esac
+X
+OUT=$(run prs); RC=$?; chk "prs malformed view" 1 'UNAVAILABLE: gh pr view malformed output'
+grep -q Traceback <<<"$OUT" && { echo "FAIL prs view traceback"; fail=1; }
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail

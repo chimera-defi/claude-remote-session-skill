@@ -12,7 +12,7 @@ cat >"$T/bin/gh" <<'X'
 case "$1 $2" in
   "search prs") cat "$FAKE/search.json" ;;
   "pr view") case "$*" in *"--json state"*) echo '{"state":"MERGED","mergeCommit":{"oid":"abc1234def"}}' ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
-  "api repos/o/r/actions/workflows") [ -f "$FAKE/wf" ] && echo '{"workflows":[{"id":5,"name":"Deploy site","path":".github/workflows/d.yml"}]}' || echo '{"workflows":[{"id":6,"name":"CI","path":"ci.yml"}]}' ;;
+  "api repos/o/r/actions/workflows") [ -f "$FAKE/wfdown" ] && { echo "gh: api boom" >&2; exit 6; }; [ -f "$FAKE/wf" ] && echo '{"workflows":[{"id":5,"name":"Deploy site","path":".github/workflows/d.yml"}]}' || echo '{"workflows":[{"id":6,"name":"CI","path":"ci.yml"}]}' ;;
   "run list") echo '[{"headSha":"fff0000"}]' ;;
   api*) case "$2" in */compare/*) cat "$FAKE/cmp" ;; esac ;;
 esac
@@ -169,4 +169,29 @@ import json,sys; d=json.load(open(sys.argv[1])); d["_pending"]=["old %d"%i for i
 PY
 PR_WATCH_DIGEST_CMD="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1
 python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["_pending"]; sys.exit(0 if len(p)==200 and p[0]=="+51 older dropped" else 1)' "$PR_WATCH_STATE" || { echo "FAIL dropped marker"; fail=1; }
+# deploy workflow lookup failure is a gh failure: exit 1, no send, state untouched; retried next run
+unset PR_WATCH_ASKS
+export PR_WATCH_DIGEST_CMD="$T/bin/digest" PR_WATCH_FLAG_CMD="$T/bin/flag"
+rm -f "$PR_WATCH_STATE" "$T/wfdown" "$T/flags" "$T/digest" "$T/dcalls"
+echo '{"status":"behind"}' >"$T/cmp"
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
+echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$T/view-7.json"
+python3 "$S" >/dev/null; chk "wf-fail: seed exit" $? 0
+echo '[]' >"$T/search.json"; touch "$T/wf" "$T/wfdown"; cp "$PR_WATCH_STATE" "$T/state.before"
+: >"$T/dcalls"; : >"$T/digest"
+python3 "$S" >/dev/null 2>"$T/err"; chk "wf-fail: exit" $? 1
+grep -q 'UNAVAILABLE.*api boom' "$T/err" || { echo "FAIL wf-fail err"; fail=1; }
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL wf-fail state changed"; fail=1; }
+[ -s "$T/dcalls" ] && { echo "FAIL wf-fail sent digest"; fail=1; }
+rm "$T/wfdown"
+python3 "$S" >/dev/null; chk "wf-fail: retry exit" $? 0
+grep -q 'o/r#7 merged' "$T/digest" || { echo "FAIL wf-fail merge not resent"; fail=1; }
+python3 "$S" >/dev/null; chk "wf-fail: retry deploy flag" "$(nflag)" 1
+# corrupt state (valid JSON, not an object) is UNAVAILABLE without a traceback and stays untouched
+rm -f "$T/wf"; printf '[]' >"$PR_WATCH_STATE"; cp "$PR_WATCH_STATE" "$T/state.before"
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
+python3 "$S" >/dev/null 2>"$T/err"; chk "bad-state: exit" $? 1
+grep -q 'UNAVAILABLE' "$T/err" || { echo "FAIL bad-state no UNAVAILABLE"; fail=1; }
+grep -q Traceback "$T/err" && { echo "FAIL bad-state traceback"; fail=1; }
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL bad-state changed"; fail=1; }
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail

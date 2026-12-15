@@ -98,9 +98,11 @@ def mmdd_to_ts(mm, dd):
     y = UTC.year
     try:
         t = datetime(y, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
+        if t <= NOW + 86400:
+            return t
+        return datetime(y - 1, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
     except ValueError:
         return None
-    return t if t <= NOW + 86400 else datetime(y - 1, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
 
 # ---------- data ----------
 def sessions():
@@ -234,9 +236,12 @@ def deadlines():
 def timers(names):
     try:
         tl = json.loads(sh("systemctl", "--user", "list-timers", "--all", "--output=json") or "[]")
-    except ValueError:
+        if not isinstance(tl, list):
+            raise ValueError("not a list")
+    except ValueError as e:
+        FAILED.setdefault("systemctl", f"UNAVAILABLE: systemctl --user list-timers malformed output: {e}")
         tl = []
-    units = [t["unit"] for t in tl if t.get("next")]
+    units = [t["unit"] for t in tl if isinstance(t, dict) and t.get("next")]
     cat = sh("systemctl", "--user", "cat", *[u for t in units for u in (t, t.replace(".timer", ".service"))]) if units else ""
     blocks, cur = {}, None
     for ln in cat.splitlines():
@@ -247,6 +252,8 @@ def timers(names):
             blocks[cur].append(ln)
     out = []
     for t in tl:
+        if not isinstance(t, dict):
+            continue
         u, nx = t["unit"], t.get("next")
         if not nx: continue
         tb, sb = "\n".join(blocks.get(u, [])), "\n".join(blocks.get(u.replace(".timer", ".service"), []))
@@ -282,8 +289,10 @@ def prs(cap=25, fetch=200):
              "--json", "repository,number,title,updatedAt")
     try:
         found = json.loads(raw or "[]")
-    except ValueError:
-        FAILED.setdefault("gh", "UNAVAILABLE: gh search prs malformed output"); return []
+        if not isinstance(found, list):
+            raise ValueError("not a list")
+    except ValueError as e:
+        FAILED.setdefault("gh", f"UNAVAILABLE: gh search prs malformed output: {e}"); return []
     out = []
     PRS_TOTAL[0] = f"{len(found)}+" if len(found) >= fetch else len(found)
     for p in found[:cap]:
@@ -291,9 +300,15 @@ def prs(cap=25, fetch=200):
         try:
             v = json.loads(sh("gh", "pr", "view", str(p["number"]), "-R", repo, "--json",
                               "statusCheckRollup,reviewDecision,mergeable") or "{}")
+            if not isinstance(v, dict):
+                raise ValueError("not an object")
+        except ValueError as e:
+            FAILED.setdefault("gh", f"UNAVAILABLE: gh pr view malformed output: {e}")
+            v = {}
+        try:
             up = datetime.strptime(p["updatedAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
-        except ValueError:
-            v, up = {}, None
+        except (KeyError, TypeError, ValueError):
+            up = None
         out.append(dict(ref=f"{repo}#{p['number']}", title=p["title"], checks=checks(v.get("statusCheckRollup")),
                         review=v.get("reviewDecision") or "none", age=None if up is None else NOW - up))
     return out
