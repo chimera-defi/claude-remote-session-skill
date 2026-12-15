@@ -88,14 +88,20 @@ local_cmd() { # FILE BYTES-BEFORE /WORD
   o=${t#*<local-command-stdout>}; o=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' <<<"${o%%</local-command-stdout>*}" | grep -m1 '[^[:space:]]' || true)
   [ -z "$o" ] || echo "  ${o:0:200}"
 }
-# session title: latest custom title, else latest AI title in the transcript tail, else the spawn title
+# title from a transcript file: latest custom title, else latest AI title, else the fallback
+title_file() { # FILE [FALLBACK]
+  local t='' ls=''
+  [ -f "$1" ] || { printf '%s\n' "${2:-}"; return 0; }
+  ls=$(tail -n 400 "$1" | { grep -E '^\{"type":"(custom|ai)-title"' || true; })
+  [ -z "$ls" ] || t=$(jq -rRn '[inputs | fromjson?] | (map(.customTitle // empty) | last) // (map(.aiTitle // empty) | last) // empty' <<<"$ls" 2>/dev/null || true)
+  t=${t:-${2:-}}; printf '%s\n' "${t//[$'\t\n']/ }"
+}
+# session title: from the transcript tail, else the spawn title
 title_of() { # NAME [session id]; with or without an env file
-  local SID='' TITLE='' f='' t=''
+  local SID='' TITLE='' f=''
   if [ -f "$(envf "$1")" ]; then load "$1"; else SID=${2-$(field "$1" sessionId)}; fi
   [ -z "$SID" ] || f=$(compgen -G "$HOME/.claude/projects/*/$SID.jsonl" | head -1 || true)
-  [ -z "$f" ] || t=$(tail -n 400 "$f" | { grep -E '^\{"type":"(custom|ai)-title"' || true; } |
-    jq -rRn '[inputs | fromjson?] | (map(.customTitle // empty) | last) // (map(.aiTitle // empty) | last) // empty' 2>/dev/null || true)
-  t=${t:-$TITLE}; echo "${t//[$'\t\n']/ }"
+  title_file "$f" "$TITLE"
 }
 by_of() { # recorded caller: a crss session's NAME, else a transcript title, else the raw value
   local f t; [ -n "$1" ] || return 0; f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
@@ -137,7 +143,7 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
       [ "$e" != sdk-cli ] || continue
       case $d in /tmp | /tmp/* | /var/tmp/* | /private/tmp/* | */scratchpad | */scratchpad/*) continue ;; esac
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$st" "$age" "${p:--}" "$e" "$d" "$(title_of - "$s")"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$st" "$age" "${p:--}" "$e" "$d" "$(title_file "$f")"
   done | sort -t$'\t' -k3,3n
 }
 caller() { # who runs this: a given name, the caller's conversation id, or the systemd unit
