@@ -142,8 +142,20 @@ def main():
         old = None
         if os.path.exists(STATE):
             with open(STATE) as f: old = json.load(f)
-        dep = (old or {}).pop("_deploy", {}) if old is not None else {}
-        pending = (old or {}).pop("_pending", []) if old is not None else []
+            if not isinstance(old, dict):
+                raise ValueError("state file is not a JSON object")
+            dep = old.pop("_deploy", {})
+            if not isinstance(dep, dict) or not all(isinstance(v, dict) for v in dep.values()):
+                raise ValueError("malformed _deploy in state")
+            pending = old.pop("_pending", [])
+            if not isinstance(pending, list) or not all(isinstance(x, str) for x in pending):
+                raise ValueError("malformed _pending in state")
+            for k, v in old.items():
+                if not (isinstance(v, dict) and isinstance(v.get("title"), str)
+                        and isinstance(v.get("checks"), str) and isinstance(v.get("review"), str)):
+                    raise ValueError(f"malformed state entry {k!r}")
+        else:
+            dep, pending = {}, []
         msgs, keep, merged = changes(old, new) if old is not None else ([], {}, [])
         new.update(keep)
         flags, cache = [], {}
@@ -177,8 +189,9 @@ def main():
     if rest: new["_pending"] = rest
     if digest_failed:
         print("pr-watch: digest failed; lines carried in state, sent first next run", file=sys.stderr)
-    os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    tmp = STATE + ".tmp"
+    parent = os.path.dirname(STATE)
+    if parent: os.makedirs(parent, exist_ok=True)
+    tmp = f"{STATE}.{os.getpid()}.tmp"
     with open(tmp, "w") as f: json.dump(new, f)
     os.replace(tmp, STATE)
     print(f"pr-watch: {sum(not k.startswith('_') for k in new)} open PRs, {len(msgs) + len(flags)} changes" + (" (first run, state written)" if old is None else ""))

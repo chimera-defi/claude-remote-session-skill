@@ -54,6 +54,20 @@ def main_pid(u):  # MainPID per unit, one systemctl call each; "" if unreadable
     if u not in mains: mains[u] = run("systemctl", "--user", "show", "-p", "MainPID", "--value", u).strip()
     return mains[u]
 
+def env_num(name, default, cast):
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        v = cast(raw)
+    except ValueError:
+        print(f"workspace-audit: bad {name}: {raw}", file=sys.stderr)
+        raise SystemExit(2)
+    if v < 0:
+        print(f"workspace-audit: bad {name}: {raw}", file=sys.stderr)
+        raise SystemExit(2)
+    return v
+
 CLK = os.sysconf("SC_CLK_TCK")
 SHELLS = ("headless_shell", "chrome-headless-shell")
 CHROME = ("chrome", "chromium", "chromium-browser", *SHELLS)
@@ -289,9 +303,9 @@ def terminate(p, signalled_pids=None):
 
 def proc_audit():
     root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
-    min_age, pmax = int(os.environ.get("CRSS_AUDIT_PROC_MIN_AGE", 1800)), int(os.environ.get("CRSS_AUDIT_PYTEST_MAX", 6))
-    chrome_age = 60 * float(os.environ.get("CRSS_AUDIT_CHROME_MIN", 20))
-    up = float(rd(root / "uptime").split()[0] or 0)
+    min_age, pmax = env_num("CRSS_AUDIT_PROC_MIN_AGE", 1800, int), env_num("CRSS_AUDIT_PYTEST_MAX", 6, int)
+    chrome_age = 60 * env_num("CRSS_AUDIT_CHROME_MIN", 20.0, float)
+    up = float((rd(root / "uptime").split() or ["0"])[0] or 0)
     ps = {}
     for d in root.iterdir():
         if not d.name.isdigit(): continue
@@ -325,7 +339,7 @@ def proc_audit():
         if p.get("idle_check") or p.get("eligible"):
             p["kind"] = "chrome-gpu" if gpu else k
             cand.append(p)
-    smp = float(os.environ.get("CRSS_AUDIT_SAMPLE_S", 2))
+    smp = env_num("CRSS_AUDIT_SAMPLE_S", 2.0, float)
     hot = [p for p in cand if p.get("eligible")]
     if hot and smp:
         # Exclude the /proc walk from the first CPU interval.
@@ -459,15 +473,22 @@ query {
 try:
     result = run("gh", "api", "graphql", "-f", f"query={query}", "--jq", ".data.viewer.pullRequests.nodes")
     prs = json.loads(result)
+    if not isinstance(prs, list):
+        prs = None
 except (OSError, ValueError):
     prs = None
 
 for pr in prs or []:
-    created = calendar.timegm(time.strptime(pr["createdAt"], "%Y-%m-%dT%H:%M:%SZ"))
-    if now - created > 86400 and PRRE.search(pr["headRefName"]):
-        nm = pr["repository"]["nameWithOwner"]
-        owner = (owners(WS / nm.split("/")[1]) or [PTO])[0]
-        add(owner, f'PR {pr["url"]} "{pr["title"][:50]}" open over 24h with a scratch marker; its owner decides')
+    if not isinstance(pr, dict):
+        continue
+    try:
+        created = calendar.timegm(time.strptime(pr["createdAt"], "%Y-%m-%dT%H:%M:%SZ"))
+        if now - created > 86400 and PRRE.search(pr["headRefName"]):
+            nm = pr["repository"]["nameWithOwner"]
+            owner = (owners(WS / nm.split("/")[1]) or [PTO])[0]
+            add(owner, f'PR {pr["url"]} "{pr["title"][:50]}" open over 24h with a scratch marker; its owner decides')
+    except (KeyError, TypeError, ValueError, IndexError):
+        continue
 
 stale = []
 for d in SESS.iterdir():
