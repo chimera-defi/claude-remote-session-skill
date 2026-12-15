@@ -372,8 +372,8 @@ def proc_audit():
     elif reap:
         signalled_pids = set()
         for p in found:
-            if p.get("kind") not in ("chrome", "chrome-gpu"):
-                continue
+            if p.get("kind") not in ("chrome", "chrome-gpu") or not p.get("eligible"):
+                continue  # idle_check-only chrome ignores CRSS_AUDIT_CHROME_MIN and the DISPLAY guard
             age = f"{p['age']/60:.0f}m" if p["age"] < 3600 else f"{p['age']/3600:.0f}h"
             lines.append(f"proc: {terminate(p, signalled_pids)} pid={p['pid']} age={age} kind={p['kind']}")
     lines.append(f"procs: {len(found)} orphans, pytest={pytest} (max {pmax})")

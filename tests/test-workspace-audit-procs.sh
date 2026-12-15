@@ -253,6 +253,11 @@ try:
 
     # --reap kills each flagged chrome/chrome-gpu by recorded PID, targets the
     # unowned headless Chrome ancestor for a gpu child, and skips changed PIDs.
+    # Younger than CRSS_AUDIT_CHROME_MIN (ages are 33m here): idle but not eligible, so nothing is signalled.
+    os.environ["CRSS_AUDIT_CHROME_MIN"] = "60"
+    out = audit("--reap")
+    assert "SIGTERM" not in out and all(p.poll() is None for p in children.values()), out
+    os.environ["CRSS_AUDIT_CHROME_MIN"] = "20"
     out = audit("--reap", post=True)
     assert f"skipped changed process pid={changed.name}" in out, out
     assert f"skipped changed process pid={reused.name}" in out, out
@@ -260,8 +265,9 @@ try:
     assert f"sent SIGTERM pid={old.name} age=21m kind=chrome-gpu" in out, out
     assert f"target={browser.name} pid={inherited.name}" in out, out
     assert f"target={browser_deep.name} pid={gpu_deep.name}" in out, out
-    assert f"pid={display_idle.name} age=33m kind=chrome" in out, out
-    killed = ("gpu", "main", "browser", "browser_deep", "cool", "burst", "display_idle")
+    # DISPLAY set or younger than CRSS_AUDIT_CHROME_MIN: reported, never reaped.
+    assert f"pid={display_idle.name} age=33m kind=chrome" not in out, out
+    killed = ("gpu", "main", "browser", "browser_deep", "cool", "burst")
     for name, proc in children.items():
         if name in killed:
             assert proc.wait(timeout=3) == -signal.SIGTERM, (name, out)
