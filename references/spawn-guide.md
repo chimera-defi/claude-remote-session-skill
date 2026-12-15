@@ -133,7 +133,7 @@ any decision, approval, merge or credential the lane needs, then read the rest.
 
 ## Naming
 
-NAME is lowercase letters, digits and dashes (`cmd_spawn` in `scripts/crss.sh` checks it). Nothing
+NAME is lowercase letters, digits and dashes, starting with a letter or digit (`cmd_spawn` in `scripts/crss.sh` checks it). Nothing
 adds a date suffix, so pick a name that is unique and short to type. The app lists the session by
 its title, not NAME ([names](../SKILL.md#commands)). `--worktree` branches are `session/NAME`, so a
 reused name is refused while the branch exists.
