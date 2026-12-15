@@ -501,6 +501,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   known "$n" || return 2
   shift
   while [ $# -gt 0 ]; do
+    case $1 in --file | --expect-identity) [ $# -ge 2 ] || die "send: $1 needs a value" ;; esac
     case $1 in
       --file) f=$2; shift 2 ;;
       --expect-identity) shift 2 ;; # legacy callers
