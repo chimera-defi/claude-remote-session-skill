@@ -143,7 +143,7 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
 caller() { # who runs this: a given name, the caller's conversation id, or the systemd unit
   local by=${CRSS_BY:-${CLAUDE_CODE_SESSION_ID:-}}
   [ -n "$by" ] || { by=$(tail -n1 "${CRSS_CGROUP:-/proc/self/cgroup}" 2>/dev/null || true); by=${by##*/}; [[ $by == *.service ]] || by=; }
-  printf '%s\n' "${by//[$'\t\n']/ }" # printf: echo would eat a value like -n
+  printf '%s\n' "${by//[[:space:]]/ }" # printf: echo would eat a value like -n
 }
 
 has_model() { local a; for a; do case $a in --model | --model=*) return 0 ;; esac; done; return 1; }
@@ -254,7 +254,7 @@ live_sid() { # SID
     [ -f "$f" ] || continue
     [ "$(jq -r '.sessionId // empty' "$f" 2>/dev/null || true)" = "$1" ] || continue
     p=$(jq -r '.pid // empty' "$f" 2>/dev/null || true)
-    [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null || continue
+    if ! [[ $p =~ ^[0-9]+$ ]] || ! kill -0 "$p" 2>/dev/null; then continue; fi
     # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
     ps=$(jq -r '.procStart // empty' "$f" 2>/dev/null || true)
     if [ -n "$ps" ]; then
@@ -303,8 +303,10 @@ cmd_loop() {
         a+=(--session-id "$SID")
         if [ -n "$BRIEF" ]; then a+=("$(cat "$BRIEF")"); fi
       fi
-      # shellcheck disable=SC2086 # CRSS_CLAUDE may carry words
-      rc=0; env "${ENVS[@]}" $CRSS_CLAUDE "${a[@]}" || rc=$?
+      # CRSS_CLAUDE may carry words
+      rc=0
+      # shellcheck disable=SC2086
+      env "${ENVS[@]}" $CRSS_CLAUDE "${a[@]}" || rc=$?
     fi
     # back off only on a failing start (crash loop); /exit and restart come back in seconds
     if [ "$rc" -ne 0 ] && [ $((SECONDS - t0)) -lt 30 ]; then sleep "${CRSS_BACKOFF:-300}"; else sleep "${CRSS_PAUSE:-5}"; fi
@@ -325,6 +327,8 @@ cmd_up() {
       echo "$n: not started, claude $(live_sid "$SID") already runs session $SID outside tmux ah_$n" >&2; continue
     fi
     cmd="env CRSS_STATE=$(printf %q "$CRSS_STATE") ${CRSS_CONFIG:+CRSS_CONFIG=$(printf %q "$CRSS_CONFIG")} $(printf %q "$SELF") _loop $n"
+    # shellcheck disable=SC2086
+    # CRSS_TMUX may carry words (default: env -u TMUX tmux)
     "${scope[@]}" $CRSS_TMUX new-session -d -s "ah_$n" -x 220 -y 50 -c "$DIR" "$cmd"
     echo "$n: started"
   done
@@ -459,11 +463,11 @@ cmd_compact_idle() { # [NAME...]
   [ -z "${CRSS_NO_PRECOMPACT:-}${CRSS_NO_PRECOMPACT_SWEEP:-}" ] || return 0
   for n in $(names "$@"); do
     [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || continue
-    tm has-session -t "=ah_$n" 2>/dev/null && [ "$(status_of "$n")" = idle ] || continue
+    if ! tm has-session -t "=ah_$n" 2>/dev/null || [ "$(status_of "$n")" != idle ]; then continue; fi
     IFS=$'\t' read -r t tok ttl < <(idle_ctx "$(jf "$(rec "$n")" sessionId)") || continue
     age=$(($(date +%s) - t))
-    [ "$age" -ge "${CRSS_PRECOMPACT_SWEEP_FROM:-3000}" ] && [ "$age" -lt "${CRSS_PRECOMPACT_SWEEP_TO:-3420}" ] || continue
-    [ "$tok" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] && [ "$ttl" != 5m ] || continue
+    if [ "$age" -lt "${CRSS_PRECOMPACT_SWEEP_FROM:-3000}" ] || [ "$age" -ge "${CRSS_PRECOMPACT_SWEEP_TO:-3420}" ]; then continue; fi
+    if [ "$tok" -lt "${CRSS_PRECOMPACT_TOKENS:-120000}" ] || [ "$ttl" = 5m ]; then continue; fi
     box_is "$n" "" || { echo "$n: not compacting: its input box is not empty"; continue; }
     echo "$n: idle $((age / 60))m with a ${tok}-token context: compacting before the cache expires"
     # Enter only if the box then holds just /compact: text typed (or sent) meanwhile must not be submitted with it

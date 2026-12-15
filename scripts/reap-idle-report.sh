@@ -44,7 +44,7 @@ now=$(date +%s)
 out="$T/out"
 : >"$out"
 while IFS=$'\t' read -r name dir sid; do
-  [ -n "$name" ] && [ "$name" != - ] || continue
+  if [ -z "$name" ] || [ "$name" = - ]; then continue; fi
   slug=${dir//\//-}; slug=${slug//./-}
   f="$PROJ/$slug/$sid.jsonl"
   [ -f "$f" ] || continue
