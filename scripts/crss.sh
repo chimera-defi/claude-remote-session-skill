@@ -502,8 +502,12 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   shift
   while [ $# -gt 0 ]; do
     case $1 in
-      --file) f=$2; shift 2 ;;
-      --expect-identity) shift 2 ;; # legacy callers
+      --file)
+        [ $# -ge 2 ] || { echo "crss: --file needs a value" >&2; return 2; }
+        f=$2; shift 2 ;;
+      --expect-identity) # legacy callers
+        [ $# -ge 2 ] || { echo "crss: --expect-identity needs a value" >&2; return 2; }
+        shift 2 ;;
       *) break ;;
     esac
   done

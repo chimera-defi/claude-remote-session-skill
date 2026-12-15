@@ -14,6 +14,10 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   local dry='' folder='' type=auto alias='' tier='' brief='' launcher='' dir name n0 k=1 taken m wt=() b=()
   while [ $# -gt 0 ]; do
     case $1 in
+      --alias | --tier | --task-type | --task-file | --launcher | --tier-reason)
+        [ $# -ge 2 ] || die "$1 needs a value" ;;
+    esac
+    case $1 in
       --dry-run) dry=1; shift ;;
       --alias) alias=$2; shift 2 ;;
       --tier | --task-type) tier=$2; shift 2 ;;
