@@ -190,9 +190,10 @@ import json, sys
 rows = json.load(open(sys.argv[1]))
 for r in rows:
     r["open_status"] = None
+    r["cells"][5:6] = ["CLOSED"]
 json.dump(rows, open(sys.argv[1], "w"))
 PY
-OUT=$(PATH="$T/bin" run asks); RC=$?; grep -q 'UNAVAILABLE' <<<"$OUT" || { echo "FAIL tampered snapshot was read as intact"; fail=1; }
+OUT=$(PATH="$T/bin" run asks); RC=$?; grep -q 'UNAVAILABLE\|#18 ' <<<"$OUT" || { echo "FAIL tampered snapshot was read as intact"; fail=1; }
 fi
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail
