@@ -2,8 +2,8 @@
 """By default, the workspace audit writes WORKSPACE_AUDIT.md, posts to the bus when over threshold. Deletes nothing.
 `--procs` runs only the process check (orphan headless Chrome, render workers, http servers older than 30 min and idle; hot pytest
 fan-out), prints findings, writes no file; a plain run does both. For headless main/GPU processes older than CRSS_AUDIT_CHROME_MIN (20 minutes)
-using >=50% of a core in both half-samples in two consecutive `--procs --reap` runs (or CRSS_AUDIT_REAP=1 with --procs), sends SIGTERM. Env: CRSS_AUDIT_PROC (proc root, default /proc),
-CRSS_AUDIT_CGROUP (cgroup root, default /sys/fs/cgroup), CRSS_AUDIT_STATE_DIR (reap state dir, default CRSS_AUDIT_OUT parent),
+`--procs --reap` (or CRSS_AUDIT_REAP=1 with --procs) sends SIGTERM to each eligible chrome/chrome-gpu finding by recorded PID (a gpu child targets its unowned headless Chrome ancestor). Env: CRSS_AUDIT_PROC (proc root, default /proc),
+CRSS_AUDIT_CGROUP (cgroup root, default /sys/fs/cgroup),
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
 when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
 the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
@@ -12,8 +12,6 @@ from pathlib import Path
 H = Path.home()
 WS = Path(os.environ.get("CRSS_AUDIT_WORKSPACE", H / "workspace")); SESS = Path(os.environ.get("CRSS_AUDIT_SESSIONS", H / ".sessions"))
 OUT = Path(os.environ.get("CRSS_AUDIT_OUT", SESS / "launcher-ledger/WORKSPACE_AUDIT.md"))
-STATE_DIR = Path(os.environ.get("CRSS_AUDIT_STATE_DIR", OUT.parent))
-HOT_STATE = STATE_DIR / "workspace-audit-hot.json"
 BUS_DIR, BUS_TO = os.environ.get("CRSS_AUDIT_BUS_DIR"), os.environ.get("CRSS_AUDIT_BUS_TO", "claude-launcher")  # bus post only if BUS_DIR is set
 DIRTY_MAX, OLD_DAYS, BIG = 10, 3, 50 * 2**20
 SCRATCH = ("tmp", "scratch", "bak", "old", "backup", "wip")
@@ -247,6 +245,12 @@ def chrome_ancestor(p, ps):
         cur = ps.get(cur["ppid"])
     return top
 
+def env_ok(p):
+    # Real Chrome wipes its environ, so a missing DISPLAY is "not evaluable": reject only a visible DISPLAY/WAYLAND_DISPLAY or an unreadable environ.
+    try: env = (p["d"] / "environ").read_bytes().split(b"\0")
+    except OSError: return False
+    return not any(v.startswith((b"DISPLAY=", b"WAYLAND_DISPLAY=")) for v in env)
+
 def proc_unchanged(p):
     d = p["d"]
     try:
@@ -283,19 +287,6 @@ def terminate(p, signalled_pids=None):
         p["skip_post"] = True
         return f"skipped ({e})"
 
-def load_hot():
-    try:
-        data = json.loads(HOT_STATE.read_text())
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-def save_hot(hot_map):
-    HOT_STATE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = HOT_STATE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(hot_map))
-    tmp.replace(HOT_STATE)
-
 def proc_audit():
     root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
     min_age, pmax = int(os.environ.get("CRSS_AUDIT_PROC_MIN_AGE", 1800)), int(os.environ.get("CRSS_AUDIT_PYTEST_MAX", 6))
@@ -323,13 +314,10 @@ def proc_audit():
         cg = rd(p["d"] / "cgroup").strip(); u = cg.rpartition("/")[2]; u = u if u in LANES else ""  # only mapped Codex/agy units; other services own their children
         gpu = a0 in CHROME and "--type=gpu-process" in p["argv"]
         if (gpu or k == "chrome") and p["age"] > chrome_age and unowned_headless(p["d"]):
-            try:
-                env = (p["d"] / "environ").read_bytes().split(b"\0")
-            except OSError:
-                env = None
-            if env is not None and not any(v.startswith((b"DISPLAY=", b"WAYLAND_DISPLAY=")) for v in env):
+            tgt = chrome_ancestor(p, ps)
+            if env_ok(p) and env_ok(tgt):
                 p["eligible"] = True
-                p["target"] = chrome_ancestor(p, ps)
+                p["target"] = tgt
         if k and (k != "chrome" or unowned_headless(p["d"])) and (p["ppid"] == "1" or par == "systemd") and not cg.rpartition("/")[2].endswith(".service") and p["age"] > min_age:
             p["idle_check"] = True
         elif k and u and par == "systemd" and p["ppid"] != "1" and p["age"] > min_age and main_pid(u) not in ("", "0", p["pid"]):
@@ -358,28 +346,24 @@ def proc_audit():
         mid = p.get("mid")
         if mid and p["baseline"] and min(mid[2] - p["ticks"], ticks - mid[2]) >= CLK * smp / 4:
             p["hot"] = True
-        elif p["cpu"] >= 1 or not p.get("idle_check"):
+        elif not p.get("eligible") and (p["cpu"] >= 1 or not p.get("idle_check")):
             continue
         p["owner"] = proc_owner(p)
         found.append(p)
     lines = []
     for p in found:
-        age = f"{p['age']/60:.0f}m" if p.get("hot") else f"{p['age']/3600:.0f}h"
+        age = f"{p['age']/60:.0f}m" if p.get("hot") or p["age"] < 3600 else f"{p['age']/3600:.0f}h"
         lines.append(f"proc: orphan {p['kind']} pid={p['pid']} age={age} cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={' '.join(p['argv'])[:100]}")
     reap = "--procs" in sys.argv and ("--reap" in sys.argv or os.environ.get("CRSS_AUDIT_REAP") == "1")
     if reap and not live_ok:
         lines.append("proc: skipped reap (crss ls failed or returned no sessions)")
     elif reap:
-        prev_hot, curr_hot, signalled_pids = load_hot(), {}, set()
+        signalled_pids = set()
         for p in found:
-            if not p.get("hot"):
-                continue
-            curr_hot[p["pid"]] = p["start"]
-            if prev_hot.get(p["pid"]) == p["start"]:
-                lines.append(f"proc: {terminate(p, signalled_pids)} pid={p['pid']}")
-            else:
-                lines.append(f"proc: hot once (reap requires 2 runs) pid={p['pid']}")
-        save_hot(curr_hot)
+            if p.get("kind") not in ("chrome", "chrome-gpu") or not p.get("eligible"):
+                continue  # idle_check-only chrome ignores CRSS_AUDIT_CHROME_MIN and the DISPLAY guard
+            age = f"{p['age']/60:.0f}m" if p["age"] < 3600 else f"{p['age']/3600:.0f}h"
+            lines.append(f"proc: {terminate(p, signalled_pids)} pid={p['pid']} age={age} kind={p['kind']}")
     lines.append(f"procs: {len(found)} orphans, pytest={pytest} (max {pmax})")
     return lines, found, pytest, pmax
 

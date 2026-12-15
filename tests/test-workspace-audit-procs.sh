@@ -81,7 +81,6 @@ chk "batch scope with no live holder" 'orphan chrome pid=132 ' 1
 chk "summary" 'procs: 12 orphans, pytest=0 (max 6)' 1
 chmod 600 "$T/p/116/environ"
 [ -e "$T/out.md" ] && { echo "FAIL --procs wrote OUT"; fail=1; }
-[ -e "$T/workspace-audit-hot.json" ] && { echo "FAIL --procs without --reap wrote hot state"; fail=1; }
 for i in 1 2 3 4 5 6; do mk 20$i 50 10 python3 /user.slice/a x python3 -m pytest tests; done
 o=$(out); chk "6 pytest ok" 'pytest=6 (max 6)' 1
 mk 207 50 10 pytest /user.slice/a x /usr/bin/pytest
@@ -122,13 +121,14 @@ bus_dir = os.environ.pop("CRSS_AUDIT_TEST_BUS")
 os.environ.update(CRSS_AUDIT_PROC=str(root), CRSS_AUDIT_SAMPLE_S="2", CRSS_AUDIT_REAP="0",
                   CRSS_AUDIT_CHROME_MIN="20")
 children = {}
-def spawn(name, *flags, sid=None):
+server = None
+def spawn(name, *flags, sid=None, argv0=None):
     env = dict(os.environ)
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CODE_SESSION_ID"): env.pop(key, None)
-    if name in ("display", "display_idle"): env["DISPLAY"] = ":1"
+    if name in ("display", "display_idle", "disp_browser"): env["DISPLAY"] = ":1"
     if sid: env["CLAUDE_CODE_SESSION_ID"] = sid
     proc = subprocess.Popen(["bash", "-c", 'exec -a "$0" python3 -c \'print("ready", flush=True); import time; time.sleep(120)\' "$@"',
-                             "claude" if name == "session" else "chrome", *flags], stdout=subprocess.PIPE, env=env)
+                             argv0 or ("claude" if name == "session" else "chrome"), *flags], stdout=subprocess.PIPE, env=env)
     children[name] = proc
     assert proc.stdout.readline() == b"ready\n"
     return root / str(proc.pid)
@@ -155,10 +155,10 @@ def audit(*options, post=False, cool=frozenset(), crss_mode=""):
             return io.BytesIO(anc_meta[path.parent][idx])
         if path.name != "stat": return io.open(path, mode)
         fields = path.read_bytes().split()
-        if path.parent in (parent, detached_sid, display_idle, ccd_reparented, *anc_meta): fields[3] = b"1"
+        if path.parent in (parent, detached_sid, display_idle, ccd_reparented, *anc_meta, server): fields[3] = b"1"
         if path.parent in child_parent: fields[3] = child_parent[path.parent].name.encode()
         if path.parent == young: fields[21] = str(int((up + 1200)*clk)).encode()
-        if path.parent == display_idle:
+        if path.parent in (display_idle, server):
             fields[21] = str(int((up - 740)*clk)).encode()
             fields[13] = b"0"
         elif path.parent in cool:
@@ -171,6 +171,7 @@ def audit(*options, post=False, cool=frozenset(), crss_mode=""):
         return io.BytesIO(b" ".join(fields))
     def cmdline(path):
         if path.name == "cmdline" and path.parent in anc_meta: return anc_meta[path.parent][1]
+        if path.name == "environ" and path.parent == wiped: return b"\0chrome\0"  # Chrome wipes environ: no PATH, no DISPLAY
         data = original_bytes(path)
         if path in (changed / "cmdline", anc_changed / "cmdline") and phase == 2: return b"other\0"
         return data
@@ -210,6 +211,8 @@ try:
     spawn("operator", "--user-data-dir=/profile", "--type=gpu-process")
     spawn("display", "--user-data-dir=/profile", *gpu)
     display_idle = spawn("display_idle", "--headless")
+    wiped = spawn("wiped", "--headless")
+    disp_browser = spawn("disp_browser", "--headless"); disp_child = spawn("disp_child", *gpu)
     detached_sid = spawn("detached_sid", *gpu, sid="SID1")
     ccd_anc = spawn("ccd_anc"); ccd_child = spawn("ccd_child", *gpu)
     ccd_reparented = spawn("ccd_reparented", *gpu)
@@ -227,60 +230,66 @@ try:
         tmux_anc: (b"tmux: server", b"tmux\0new-session\0"),
     }
     child_parent = {
-        protected: session, inherited: browser,
+        protected: session, inherited: browser, disp_child: disp_browser,
         zygote: browser_deep, gpu_deep: zygote, anc_changed_gpu: anc_changed,
         ccd_child: ccd_anc, srv_child: srv_anc, agy_child: agy_anc,
         codex_child: codex_anc, devin_child: devin_anc, tmux_child: tmux_anc,
     }
     parent = root / str(os.getpid())
-    hot_state = Path(os.environ["CRSS_AUDIT_OUT"]).parent / "workspace-audit-hot.json"
     original_bytes = Path.read_bytes
     clk = os.sysconf("SC_CLK_TCK")
     up = int((old / "stat").read_bytes().split()[21]) / clk
     out = audit()
-    assert f"chrome-gpu pid={old.name} age=21m cpu=100.0%" in out and "procs: 9 orphans" in out, out
-    assert f"orphan chrome pid={display_idle.name} age=1h cpu=0.0%" in out, out
+    assert f"chrome-gpu pid={old.name} age=21m cpu=100.0%" in out, out
+    assert f"orphan chrome pid={display_idle.name} age=33m cpu=0.0%" in out, out
     assert f"pid={ccd_reparented.name} " not in out, out
-    assert not hot_state.exists(), "non-reap wrote hot state"
     assert all(p.poll() is None for p in children.values())
 
-    # 1st --reap run records pid+starttime without terminating.
-    out = audit("--reap")
-    assert f"hot once (reap requires 2 runs) pid={old.name}" in out, out
-    assert hot_state.exists() and old.name in json.loads(hot_state.read_text()), hot_state.read_text()
-    assert all(p.poll() is None for p in children.values())
-
-    # Failed or empty crss ls skips reap and leaves state intact.
+    # Failed or empty crss ls skips reap and leaves every process alive.
     for bad_mode in ("empty", "fail"):
         out = audit("--reap", crss_mode=bad_mode)
         assert "skipped reap" in out, out
         assert all(p.poll() is None for p in children.values())
 
-    # 2nd consecutive --reap run signals main/reparented Chrome and topmost Chrome ancestor of gpu-process;
-    # cooling 'cool' drops it from state.
-    out = audit("--reap", post=True, cool={cool})
+    # --reap kills each flagged chrome/chrome-gpu by recorded PID, targets the
+    # unowned headless Chrome ancestor for a gpu child, and skips changed PIDs.
+    # Younger than CRSS_AUDIT_CHROME_MIN (ages are 33m here): idle but not eligible, so nothing is signalled.
+    os.environ["CRSS_AUDIT_CHROME_MIN"] = "60"
+    out = audit("--reap")
+    assert "SIGTERM" not in out and all(p.poll() is None for p in children.values()), out
+    os.environ["CRSS_AUDIT_CHROME_MIN"] = "20"
+    out = audit("--reap", post=True)
     assert f"skipped changed process pid={changed.name}" in out, out
     assert f"skipped changed process pid={reused.name}" in out, out
     assert f"skipped changed process pid={anc_changed_gpu.name}" in out, out
-    assert f"sent SIGTERM target={browser.name} pid={inherited.name}" in out, out
-    assert f"sent SIGTERM target={browser_deep.name} pid={gpu_deep.name}" in out, out
-    posts = (Path(bus_dir) / "posts").read_text()
-    assert f"kill {display_idle.name}" in posts, posts
-    for skip_pid in (changed.name, reused.name, anc_changed_gpu.name, old.name, inherited.name, gpu_deep.name):
-        assert skip_pid not in posts, posts
-    assert cool.name not in json.loads(hot_state.read_text())
+    assert f"sent SIGTERM pid={old.name} age=21m kind=chrome-gpu" in out, out
+    assert f"target={browser.name} pid={inherited.name}" in out, out
+    assert f"target={browser_deep.name} pid={gpu_deep.name}" in out, out
+    assert f"sent SIGTERM pid={wiped.name} age=21m kind=chrome" in out, out  # wiped environ: DISPLAY not evaluable, other guards decide
+    # DISPLAY set or younger than CRSS_AUDIT_CHROME_MIN: reported, never reaped.
+    assert f"pid={display_idle.name} age=33m kind=chrome" not in out, out
+    assert f"pid={disp_child.name} age" not in out and f"target={disp_browser.name}" not in out, out  # DISPLAY on the target only: survives
+    killed = ("gpu", "main", "browser", "browser_deep", "cool", "burst", "wiped")
     for name, proc in children.items():
-        if name in ("gpu", "main", "browser", "browser_deep"):
-            assert (name in ("browser", "browser_deep") or f"sent SIGTERM pid={proc.pid}" in out) and proc.wait(timeout=3) == -signal.SIGTERM, (name, out)
+        if name in killed:
+            assert proc.wait(timeout=3) == -signal.SIGTERM, (name, out)
         else:
-            assert proc.poll() is None and (name in ("changed", "reused", "anc_changed_gpu", "display_idle", "inherited", "gpu_deep") or f"pid={proc.pid} " not in out), (name, out)
+            assert proc.poll() is None, (name, out)
+    out = audit("--reap")
+    for name, proc in children.items():
+        if name not in killed:
+            assert proc.poll() is None, (name, out)
 
-    # Mismatched starttime in state does not trigger reap on next hot run; the consecutive run after does.
-    hot_state.write_text(json.dumps({cool.name: 1}))
-    out = audit("--reap")
-    assert f"hot once (reap requires 2 runs) pid={cool.name}" in out and children["cool"].poll() is None, out
-    out = audit("--reap")
-    assert f"sent SIGTERM pid={cool.name}" in out and children["cool"].wait(timeout=3) == -signal.SIGTERM, out
+    # CRSS_AUDIT_REAP=1 is the same opt-in; other kinds (servers) are never killed.
+    env_gpu = spawn("env_gpu", *gpu)
+    server = spawn("server", "-m", "http.server", argv0="python3")
+    out = audit()
+    assert f"orphan http.server pid={server.name}" in out, out
+    assert children["env_gpu"].poll() is None and children["server"].poll() is None, out
+    os.environ["CRSS_AUDIT_REAP"] = "1"
+    out = audit()
+    assert children["env_gpu"].wait(timeout=3) == -signal.SIGTERM, out
+    assert children["server"].poll() is None, out
 finally:
     for proc in children.values():
         if proc.poll() is None: proc.terminate()
