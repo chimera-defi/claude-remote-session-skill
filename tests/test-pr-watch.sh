@@ -169,4 +169,14 @@ import json,sys; d=json.load(open(sys.argv[1])); d["_pending"]=["old %d"%i for i
 PY
 PR_WATCH_DIGEST_CMD="$T/bin/notify-bad" python3 "$S" >/dev/null 2>&1
 python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["_pending"]; sys.exit(0 if len(p)==200 and p[0]=="+51 older dropped" else 1)' "$PR_WATCH_STATE" || { echo "FAIL dropped marker"; fail=1; }
+# asks-open closes rows case-insensitively; a lowercase closed row is not an open ask
+cat >"$T/asks.md" <<'X2'
+| id | what | status |
+|---|---|---|
+| A8 | ship PR 7 in r | closed |
+X2
+rm -f "$PR_WATCH_STATE" "$T/flags"
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"; PR_WATCH_FLAG_CMD="$T/bin/flag" python3 "$S" >/dev/null
+echo '[]' >"$T/search.json"; PR_WATCH_FLAG_CMD="$T/bin/flag" python3 "$S" >/dev/null
+chk "lowercase closed ask not flagged" "$(nflag)" 0
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail

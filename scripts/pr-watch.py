@@ -99,7 +99,7 @@ def open_asks(ref):
     out = []
     for l in open(ASKS, errors="replace"):
         c = [x.strip() for x in l.strip().strip("|").split("|")] if l.startswith("|") else []
-        if c and pat.search(l) and not any(re.match(CLOSED, x) for x in c):
+        if c and pat.search(l) and not any(re.match(CLOSED, x, re.I) for x in c):
             out.append(f"ASKS {c[0]} still open after {ref} merged" if repo.rpartition("/")[2] in l else
                        f"possible: ASKS {c[0]} still open after {ref} merged (row names no repo)")
     return out[:3]
