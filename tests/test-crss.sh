@@ -194,8 +194,12 @@ mkdir -p "$T/rem.git" && git -c init.defaultBranch=main init -q --bare "$T/rem.g
 git clone -q "$T/rem.git" "$T/repo" 2>/dev/null
 git -C "$T/repo" checkout -q -b main && git -C "$T/repo" commit -q --allow-empty -m init && git -C "$T/repo" push -q origin main
 wt() { echo "$HOME/.claude/worktrees/$1"; }
+printf 'victim\n' >"$T/victim"; ln -s "$T/victim" "$HOME/.claude.json.crss"; chmod 600 "$HOME/.claude.json"
 "$C" spawn r1 "$T/repo" --worktree >/dev/null; echo x >"$(wt r1)/untracked"
 check "spawn: trust written for the main repo root" wait_for 10 "jq -e '.projects[\"$T/repo\"].hasTrustDialogAccepted' '$HOME/.claude.json' >/dev/null"
+check "spawn: trust keeps .claude.json mode 600" [ "$(stat -c %a "$HOME/.claude.json")" = 600 ]
+check "spawn: trust does not follow a pre-made temp symlink" [ "$(cat "$T/victim")" = victim ]
+rm -f "$HOME/.claude.json.crss"
 "$C" reap r1 >/dev/null
 check "reap untracked: worktree kept, env gone" bash -c "[ -d '$(wt r1)' ] && [ ! -e '$CRSS_STATE/r1.env' ]"
 "$C" spawn r2 "$T/repo" --worktree >/dev/null; git -C "$(wt r2)" commit -q --allow-empty -m local
