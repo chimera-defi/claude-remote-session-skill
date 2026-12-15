@@ -46,7 +46,7 @@ F=0
 export HOME=$T/home CRSS_STATE=$T/state CRSS_TMUX="tmux -L $SOCK" CRSS_CLAUDE=$T/claude CRSS_CONFIG=$T/none
 export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_NO_SYSTEMD=1 FAKE_LOG=$T/log TERM=xterm
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-unset TMUX CLAUDE_CODE_SESSION_ID CRSS_BY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE; export CRSS_CGROUP=/dev/null; mkdir -p "$HOME/.claude" "$T/work" "$T/proj"; echo '{}' >"$HOME/.claude.json"
+unset CRSS_MODEL CLAUDE_SESSION_MODEL TMUX CLAUDE_CODE_SESSION_ID CRSS_BY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE; export CRSS_CGROUP=/dev/null; mkdir -p "$HOME/.claude" "$T/work" "$T/proj"; echo '{}' >"$HOME/.claude.json"
 ln -s "$T/proj" "$HOME/.claude/projects" # a symlink, as on a host that keeps transcripts elsewhere
 
 cat >"$T/claude" <<'PY'
@@ -330,6 +330,25 @@ check "ls --json NAME: an unknown name gives [] and exit 2" [ "$("$C" ls --json 
 printf '#!/bin/sh\ntouch "%s"\nexec "%s" "$@"\n' "$T/via-config" "$T/claude" >"$T/claude2"; chmod +x "$T/claude2"
 echo "CRSS_CLAUDE=$T/claude2" >"$T/cfg2"; CRSS_CONFIG=$T/cfg2 "$C" spawn c1 "$T/work" >/dev/null; idle c1
 check "up: the pane loop reads the caller's CRSS_CONFIG" [ -e "$T/via-config" ]
+# 5b. CRSS_MODEL: the host default when a spawn names no model, and never a second --model
+models() { jq -c '[range(length) as $i | if .[$i]=="--model" then .[$i+1] elif (.[$i]|startswith("--model=")) then .[$i] else empty end]' <<<"$(argv "$1")"; }
+model_is() { idle "$1"; [ "$(models "$1")" = "$2" ]; } # NAME JSON-LIST
+echo 'CRSS_MODEL=sonnet' >"$T/cfgm"
+CRSS_CONFIG=$T/cfgm "$C" spawn m1 "$T/work" >/dev/null; check "CRSS_MODEL (crss.env): used without --model" model_is m1 '["sonnet"]'
+CRSS_MODEL=sonnet "$C" spawn m2 "$T/work" --model opus >/dev/null; check "CRSS_MODEL: --model wins" model_is m2 '["opus"]'
+CRSS_MODEL=sonnet "$C" spawn m3 "$T/work" -- --model haiku >/dev/null; check "CRSS_MODEL: --model after -- wins" model_is m3 '["haiku"]'
+CRSS_MODEL=sonnet "$C" spawn m4 "$T/work" --model opus -- --model=haiku >/dev/null; check "--model twice: after -- wins, one flag" model_is m4 '["--model=haiku"]'
+echo 'CRSS_DEFAULT_ARGS="--model fable --verbose"; CRSS_MODEL=sonnet' >"$T/cfgd"
+CRSS_CONFIG=$T/cfgd "$C" spawn m5 "$T/work" >/dev/null; check "CRSS_DEFAULT_ARGS --model beats CRSS_MODEL" model_is m5 '["fable"]'
+CRSS_CONFIG=$T/cfgd "$C" spawn m6 "$T/work" --model opus >/dev/null; check "--model replaces the CRSS_DEFAULT_ARGS one" model_is m6 '["opus"]'
+check "--model replaces: other default args kept" argq m6 'index("--verbose")!=null'
+ns() { local o; o=$("$T/bin/new-session" proj workspace --alias "$1" "${@:2}"); o=${o%%$'\n'*}; echo "${o#SESSION=ah_}"; }
+n=$(ns ma); check "new-session untiered, no CRSS_MODEL: opus" model_is "$n" '["claude-opus-5-5"]'
+n=$(CRSS_CONFIG=$T/cfgm ns mb); check "new-session untiered: CRSS_MODEL from crss.env" model_is "$n" '["sonnet"]'
+check "new-session: no --effort for a non-opus default" argq "$n" 'index("--effort")==null'
+n=$(CRSS_MODEL=sonnet CLAUDE_SESSION_MODEL=haiku ns mc); check "new-session: CLAUDE_SESSION_MODEL overrides CRSS_MODEL" model_is "$n" '["haiku"]'
+n=$(CRSS_MODEL=opus ns md --tier heavy); check "new-session heavy: tier model kept" model_is "$n" '["sonnet"]'
+check "new-session heavy: advisor unchanged" argq "$n" 'index("--advisor") as $i | .[$i+1]=="claude-opus-5-5"'
 # 6. parked: a finished turn that left a background command running reads "shell" in Claude's record
 st1() { "$C" ls "$1" | awk '{print $2}'; }
 "$C" spawn p1 "$T/work" >/dev/null; idle p1; "$C" send p1 park >/dev/null

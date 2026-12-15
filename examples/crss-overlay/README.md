@@ -39,13 +39,15 @@ command you run (except `CRSS_CONFIG`, which must be in the environment). The re
 inside the tmux pane and gets only `CRSS_STATE` and `CRSS_CONFIG` from the command that started it,
 so set `CRSS_CLAUDE`, `CRSS_BACKOFF` and `CRSS_PAUSE` in `crss.env`: exported in your shell they don't
 reach it. The loop sources `crss.env` once, so a change there applies when the tmux session is
-recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the environment.
+recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the environment, except
+`CRSS_MODEL`, which it also takes from `crss.env`.
 
 | Variable | Read by | Effect (default) |
 |---|---|---|
 | `CRSS_CONFIG` | `crss` | the env file sourced first (`~/.config/crss/crss.env`) |
 | `CRSS_STATE` | `crss` | folder for per-session state files (`${XDG_STATE_HOME:-~/.local/state}/crss`) |
 | `CRSS_DEFAULT_ARGS` | `crss spawn` | launch arguments every new session starts with; copied into the session's state file at spawn |
+| `CRSS_MODEL` | `crss spawn`, `crss-compat` | host default model when none is named (no `--model` flag, after `--` or in `CRSS_DEFAULT_ARGS`); `new-session` uses it for untiered sessions (unset: `claude` picks; `new-session`: Opus) |
 | `CRSS_CLAUDE` | restart loop | the claude command (`claude`) |
 | `CRSS_TMUX` | `crss` | the tmux command (`env -u TMUX tmux`: always the default server) |
 | `CRSS_NO_SYSTEMD` | `crss` | set to skip `systemd-run` scoping of new tmux sessions |

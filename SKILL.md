@@ -68,7 +68,7 @@ pid first, and don't reopen an adopted conversation in the app. The rules are `o
   `~/.claude/worktrees/NAME` on branch `session/NAME` from `origin/main` (from `HEAD` when the repo
   has no `origin/main`); use it for any session that commits in a shared repo. `--brief` is the first prompt: a finish line, a stop rule and the
   anti-patterns that apply, not steps (`handoff/SKILL.md`). Launch arguments start from
-  `CRSS_DEFAULT_ARGS` in `~/.config/crss/crss.env`; `--model` and `--effort` are spawn flags, other
+  `CRSS_DEFAULT_ARGS` in `~/.config/crss/crss.env` (`CRSS_MODEL` there is the model when none is named); `--model` and `--effort` are spawn flags, other
   claude flags (`--advisor`, `--disallowedTools`) go after `--`, for example
   `--model sonnet --effort low -- --advisor claude-opus-5-5` (choosing a model:
   `references/spawn-guide.md`; env knobs: `examples/crss-overlay/README.md#env-knobs`).
