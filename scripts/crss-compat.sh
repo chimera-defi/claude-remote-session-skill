@@ -43,7 +43,9 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
     light | review | mechanical) m=(--model haiku) ;;
     standard | build) m=(--model sonnet) ;;
     heavy | research) m=(--model sonnet --advisor claude-opus-5-5) ;;
-    *) m=(--model claude-opus-5-5 --effort medium) ;;
+    *) # the host's CRSS_MODEL (crss.env, else the environment) when set
+      def=$(c=${CRSS_CONFIG:-$HOME/.config/crss/crss.env}; if [ -f "$c" ]; then . "$c" >/dev/null; fi; printf %s "${CRSS_MODEL:-}")
+      m=(--model "${def:-claude-opus-5-5}"); if [[ ${m[1]} == *opus* ]]; then m+=(--effort medium); fi ;;
   esac
   if [ -n "${CLAUDE_SESSION_MODEL:-}" ]; then
     m=(--model "$CLAUDE_SESSION_MODEL"); [[ $CLAUDE_SESSION_MODEL == *opus* ]] && m+=(--effort medium)

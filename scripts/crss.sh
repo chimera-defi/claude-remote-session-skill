@@ -25,7 +25,7 @@ crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNV
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME [--force]          drop the env file, kill tmux, remove a clean pushed worktree
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
-~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS. CRSS_NO_SYSTEMD=1 skips systemd-run.
+~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
 CRSS_NAMES=auto|plain (spawn; default auto): Claude titles the session itself, or ah-NAME. Rename: crss send NAME "/rename T"
 H
@@ -146,6 +146,8 @@ caller() { # who runs this: a given name, the caller's conversation id, or the s
   printf '%s\n' "${by//[$'\t\n']/ }" # printf: echo would eat a value like -n
 }
 
+has_model() { local a; for a; do case $a in --model | --model=*) return 0 ;; esac; done; return 1; }
+
 cmd_spawn() {
   local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' extra=() args=() sid nm=${CRSS_NAMES:-auto}
   [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
@@ -178,7 +180,15 @@ cmd_spawn() {
     dir=$HOME/.claude/worktrees/$n; wt=$dir
   fi
   read -ra args <<<"${CRSS_DEFAULT_ARGS:-}"
-  [ -n "$model" ] && args+=(--model "$model")
+  # one --model at most: after -- beats --model, beats CRSS_DEFAULT_ARGS, beats CRSS_MODEL
+  if has_model "${extra[@]}"; then model=extra; elif [ -z "$model" ] && ! has_model "${args[@]}"; then model=${CRSS_MODEL:-}; fi
+  if [ -n "$model" ]; then
+    local all=("${args[@]}") i; args=()
+    for ((i = 0; i < ${#all[@]}; i++)); do
+      case ${all[i]} in --model) i=$((i + 1)) ;; --model=*) ;; *) args+=("${all[i]}") ;; esac
+    done
+    if ! has_model "${extra[@]}"; then args+=(--model "$model"); fi
+  fi
   [ -n "$effort" ] && args+=(--effort "$effort")
   args+=("${extra[@]}")
   sid=$(python3 -c 'import uuid;print(uuid.uuid4())')
