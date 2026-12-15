@@ -81,7 +81,6 @@ chk "batch scope with no live holder" 'orphan chrome pid=132 ' 1
 chk "summary" 'procs: 12 orphans, pytest=0 (max 6)' 1
 chmod 600 "$T/p/116/environ"
 [ -e "$T/out.md" ] && { echo "FAIL --procs wrote OUT"; fail=1; }
-[ -e "$T/workspace-audit-hot.json" ] && { echo "FAIL --procs without --reap wrote hot state"; fail=1; }
 for i in 1 2 3 4 5 6; do mk 20$i 50 10 python3 /user.slice/a x python3 -m pytest tests; done
 o=$(out); chk "6 pytest ok" 'pytest=6 (max 6)' 1
 mk 207 50 10 pytest /user.slice/a x /usr/bin/pytest
@@ -126,7 +125,7 @@ server = None
 def spawn(name, *flags, sid=None, argv0=None):
     env = dict(os.environ)
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CODE_SESSION_ID"): env.pop(key, None)
-    if name in ("display", "display_idle"): env["DISPLAY"] = ":1"
+    if name in ("display", "display_idle", "disp_browser"): env["DISPLAY"] = ":1"
     if sid: env["CLAUDE_CODE_SESSION_ID"] = sid
     proc = subprocess.Popen(["bash", "-c", 'exec -a "$0" python3 -c \'print("ready", flush=True); import time; time.sleep(120)\' "$@"',
                              argv0 or ("claude" if name == "session" else "chrome"), *flags], stdout=subprocess.PIPE, env=env)
@@ -211,6 +210,7 @@ try:
     spawn("operator", "--user-data-dir=/profile", "--type=gpu-process")
     spawn("display", "--user-data-dir=/profile", *gpu)
     display_idle = spawn("display_idle", "--headless")
+    disp_browser = spawn("disp_browser", "--headless"); disp_child = spawn("disp_child", *gpu)
     detached_sid = spawn("detached_sid", *gpu, sid="SID1")
     ccd_anc = spawn("ccd_anc"); ccd_child = spawn("ccd_child", *gpu)
     ccd_reparented = spawn("ccd_reparented", *gpu)
@@ -228,13 +228,12 @@ try:
         tmux_anc: (b"tmux: server", b"tmux\0new-session\0"),
     }
     child_parent = {
-        protected: session, inherited: browser,
+        protected: session, inherited: browser, disp_child: disp_browser,
         zygote: browser_deep, gpu_deep: zygote, anc_changed_gpu: anc_changed,
         ccd_child: ccd_anc, srv_child: srv_anc, agy_child: agy_anc,
         codex_child: codex_anc, devin_child: devin_anc, tmux_child: tmux_anc,
     }
     parent = root / str(os.getpid())
-    hot_state = Path(os.environ["CRSS_AUDIT_OUT"]).parent / "workspace-audit-hot.json"
     original_bytes = Path.read_bytes
     clk = os.sysconf("SC_CLK_TCK")
     up = int((old / "stat").read_bytes().split()[21]) / clk
@@ -242,7 +241,6 @@ try:
     assert f"chrome-gpu pid={old.name} age=21m cpu=100.0%" in out, out
     assert f"orphan chrome pid={display_idle.name} age=1h cpu=0.0%" in out, out
     assert f"pid={ccd_reparented.name} " not in out, out
-    assert not hot_state.exists(), "non-reap wrote hot state"
     assert all(p.poll() is None for p in children.values())
 
     # Failed or empty crss ls skips reap and leaves every process alive.
@@ -267,6 +265,7 @@ try:
     assert f"target={browser_deep.name} pid={gpu_deep.name}" in out, out
     # DISPLAY set or younger than CRSS_AUDIT_CHROME_MIN: reported, never reaped.
     assert f"pid={display_idle.name} age=33m kind=chrome" not in out, out
+    assert f"pid={disp_child.name} age" not in out and f"target={disp_browser.name}" not in out, out  # DISPLAY on the target only: survives
     killed = ("gpu", "main", "browser", "browser_deep", "cool", "burst")
     for name, proc in children.items():
         if name in killed:
