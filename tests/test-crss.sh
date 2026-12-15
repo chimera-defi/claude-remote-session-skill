@@ -25,7 +25,7 @@ clean_stale_servers() {
     for dir in "$registry"/run.*; do
         [[ -d $dir && -O $dir && ! -L $dir && ! -L $dir/tm && ! -L $dir/run.foreign ]] || continue
         [[ -f $dir/.crss-owner && ! -L $dir/.crss-owner ]] || continue
-        read -r pid <"$dir/.crss-owner" && [[ $pid =~ ^[1-9][0-9]*$ ]] || continue
+        if ! read -r pid <"$dir/.crss-owner" || ! [[ $pid =~ ^[1-9][0-9]*$ ]]; then continue; fi
         kill -0 "$pid" 2>/dev/null && continue
         [[ -d /proc/$pid ]] && continue
         clean_run "$dir" "$pid"
@@ -453,7 +453,7 @@ export CRSS_PRECOMPACT_WAIT=10
 "$C" spawn pc1 "$T/work" >/dev/null; idle pc1; "$C" send pc1 first >/dev/null; idle pc1
 PF=$(compgen -G "$HOME/.claude/projects/*/$(sidf pc1).jsonl" | head -1)
 bigline() { echo '{"type":"assistant","message":{"stop_reason":"end_turn","usage":{"input_tokens":5,"cache_read_input_tokens":'"$1"',"cache_creation_input_tokens":0}}}' >>"$PF"; }
-ncompact() { cat "$FAKE_LOG.compact" 2>/dev/null | wc -l; }
+ncompact() { if [ -f "$FAKE_LOG.compact" ]; then wc -l <"$FAKE_LOG.compact"; else echo 0; fi; }
 bigline 200000; out=$("$C" send pc1 "fresh task" 2>&1); check "send: a big session idle under an hour is not compacted" [ "$(ncompact)" = 0 ]
 idle pc1; touch -d '-2 hours' "$PF"; bigline 1000; touch -d '-2 hours' "$PF"; out=$("$C" send pc1 "small task" 2>&1); check "send: a small stale session is not compacted" [ "$(ncompact)" = 0 ]
 idle pc1; bigline 200000; touch -d '-2 hours' "$PF"
@@ -461,7 +461,7 @@ out=$(CRSS_NO_PRECOMPACT=1 "$C" send pc1 "opted out" 2>&1); check "send: CRSS_NO
 idle pc1; touch -d '-2 hours' "$PF"
 out=$(CRSS_PRECOMPACT_SKIP="x pc1" "$C" send pc1 "listed" 2>&1); check "send: a name in CRSS_PRECOMPACT_SKIP skips the compact" [ "$(ncompact)" = 0 ]
 idle pc1; touch -d '-2 hours' "$PF"
-out=$("$C" send pc1 "real task" 2>&1); check "send: a big session idle over an hour is compacted, then the message goes in" bash -c '[ "$(cat "$1.compact" | wc -l)" = 1 ] && [ "$(tail -1 "$1")" = "\"real task\"" ]' _ "$FAKE_LOG"
+out=$("$C" send pc1 "real task" 2>&1); check "send: a big session idle over an hour is compacted, then the message goes in" bash -c '[ "$(wc -l <"$1.compact")" = 1 ] && [ "$(tail -1 "$1")" = "\"real task\"" ]' _ "$FAKE_LOG"
 idle pc1; touch -d '-2 hours' "$PF"; out=$("$C" send pc1 /rename Still-works 2>&1); check "send: a slash command is not preceded by a compact" [ "$(ncompact)" = 1 ]
 idle pc1; bigline 200000; echo '{"type":"system","subtype":"compact_boundary"}' >>"$PF"; touch -d '-2 hours' "$PF"; "$C" send pc1 "after compact" >/dev/null 2>&1
 check "send: usage from before the last compact does not count" [ "$(ncompact)" = 1 ]
