@@ -73,7 +73,7 @@ case $(basename "$0") in
     [ $# -gt 0 ] || die "usage: session-send SESSION (MSG | --file F)"
     n=$(base "$1"); shift; exec "$CRSS" send "$n" "$@" ;;
   session-handoff) # outside callers poll this: exit 0 = safe to paste, else "reason=..."
-    [ "${1:-}" = ready ] && [ -n "${2:-}" ] || die "only 'session-handoff ready SESSION' is kept; use crss send"
+    if [ "${1:-}" != ready ] || [ -z "${2:-}" ]; then die "only 'session-handoff ready SESSION' is kept; use crss send"; fi
     case $(ls_field "$(base "$2")" status) in
       idle | parked) echo "ready: $2 SAFE"; exit 0 ;; # parked: turn over, a background command still runs; a paste starts a turn
       '') die "no such session: $2" ;;

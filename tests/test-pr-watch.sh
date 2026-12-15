@@ -78,9 +78,9 @@ rm "$PR_WATCH_STATE"; echo "[]" >"$T/search.json"; python3 "$S" >/dev/null
 touch "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; rm -f "$T/flags"; n=$(dcalls)
 merge7; chk "behind: digest got new+merge" "$(dcalls)" $((n+2)); chk "behind: phone silent" "$(sent)" 0; grep -q "^o/r#7 merged" "$T/flags" && { echo "FAIL merge msg in flags"; fail=1; }
 grep -qF 'possible: ASKS A1 still open after o/r#7 merged (row names no repo)' "$T/flags" || { echo "FAIL possible flag"; fail=1; }
-grep -qF 'ASKS A2 still open after o/r#7 merged' "$T/flags" && ! grep -q 'possible: ASKS A2' "$T/flags" || { echo "FAIL plain flag"; fail=1; }
+if ! grep -qF 'ASKS A2 still open after o/r#7 merged' "$T/flags" || grep -q 'possible: ASKS A2' "$T/flags"; then echo "FAIL plain flag"; fail=1; fi
 grep -q 'A3' "$T/flags" && { echo "FAIL DONE row flagged"; fail=1; }
-chk "first run: asks only, no deploy flag" "$(nflag)" 2; grep -q '_deploy' "$PR_WATCH_STATE" && grep -q abc1234def "$PR_WATCH_STATE" || { echo "FAIL no pending entry"; fail=1; }
+chk "first run: asks only, no deploy flag" "$(nflag)" 2; if ! grep -q '_deploy' "$PR_WATCH_STATE" || ! grep -q abc1234def "$PR_WATCH_STATE"; then echo "FAIL no pending entry"; fail=1; fi
 python3 "$S" >/dev/null; chk "second run flags undeployed" "$(nflag)" 3
 grep -qF 'o/r#7 merged abc1234 but not deployed (last deploy fff0000): Add x' "$T/flags" || { echo "FAIL deploy flag text"; fail=1; }
 python3 "$S" >/dev/null; chk "then silent" "$(nflag)" 3
@@ -116,7 +116,7 @@ HOME="$T/home" python3 "$S" >/dev/null; chk "default: exit" $? 0
 chk "default: argv and sender" "$(cat "$T/busargs")" "post|claude-launcher|pr-watch"
 len=$(wc -c <"$T/bustext"); [ "$len" -le 3900 ] || { echo "FAIL digest $len chars"; fail=1; }
 grep -qE '^\+[0-9]+ more$' <<<"$(tail -n1 "$T/bustext")" || { echo "FAIL no +N more tail"; fail=1; }
-[ -z "$(grep -vE '^(\+[0-9]+ more|New PR o/r#[0-9]+: .*)$' "$T/bustext")" ] || { echo "FAIL cut mid-line"; fail=1; }
+if grep -vE '^(\+[0-9]+ more|New PR o/r#[0-9]+: .*)$' "$T/bustext" >/dev/null; then echo "FAIL cut mid-line"; fail=1; fi
 # flag fallback (no FLAG_CMD) is `notify --urgent TEXT`; the digest never uses it
 printf '#!/bin/sh\necho "$*" >>"$FAKE/argv"\n' >"$T/bin/notify-argv"; chmod +x "$T/bin/notify-argv"
 cat >"$T/asks.md" <<'X2'

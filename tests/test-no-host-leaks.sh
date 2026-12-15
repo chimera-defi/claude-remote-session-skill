@@ -29,7 +29,7 @@ I=i scan '(api[_-]?key|token|secret|password)["'"'"']?[[:space:]]*[:=][[:space:]
 scan '\b[Oo]perator:? 20[0-9]{2}-[0-9]{2}|[Oo]perator (ruling|directive)|OPERATOR RULING|\b(lifted|paused|banned) (by the operator )?20[0-9]{2}-[0-9]{2}' 'dated operator ruling (host policy belongs in the overlay)'
 # Fixtures stamp 0101-HHMM or use placeholders, so a month of 02-12 marks a real session name.
 scan '\b[A-Za-z]{2,12}[_-][a-z][a-z0-9-]*-(0[2-9]|1[0-2])[0-3][0-9]-[0-2][0-9][0-5][0-9]\b|-20[0-9]{2}(0[2-9]|1[0-2])[0-3][0-9]-[0-9]{4}\b' 'real-looking session name'
-host=$(hostname -s 2>/dev/null | tr 'A-Z' 'a-z')
+host=$(hostname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
 case $host in localhost|runner|ubuntu|debian|fedora|centos|alpine|docker|github|server|hostname|machine|buildkitd|builder|codespaces|linux|macbook) host= ;; esac
 if [ "${#host}" -ge 6 ] || { [ "${#host}" -ge 4 ] && [[ $host == *[0-9]* ]]; }; then I=i scan "\\b$host\\b" "this machine's hostname"; fi
 owner=$(git remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]+([A-Za-z0-9_.-]+)/.*#\1#p')
