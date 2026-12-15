@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# List idle crss sessions older than 2 h that no open ASKS.md or FLEET_TASKS.md row names.
+# Prints one `crss reap NAME` line per candidate; never reaps.
+# Env: LAUNCHER_LEDGER, CLAUDE_PROJECTS, REAP_IDLE_HOURS (default 2).
+set -uo pipefail
+LED=${LAUNCHER_LEDGER:-$HOME/.sessions/launcher-ledger}
+PROJ=${CLAUDE_PROJECTS:-$HOME/.claude/projects}
+HOURS=${REAP_IDLE_HOURS:-2}
+[[ $HOURS =~ ^[0-9]+$ ]] || { echo "reap-idle-report: bad REAP_IDLE_HOURS: $HOURS" >&2; exit 2; }
+T=$(mktemp -d) || exit 1
+trap 'rm -rf "$T"' EXIT
+open="$T/open-rows"
+: >"$open"
+
+# Open ASKS rows: numeric table rows not marked closed/archived/done/merged/etc.
+if [ -r "$LED/ASKS.md" ]; then
+  awk '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    /^\|/ {
+      raw = $0
+      line = raw; sub(/^\|[ \t]*/, "", line); sub(/[ \t]*\|[ \t]*$/, "", line)
+      n = split(line, c, "|")
+      if (trim(c[1]) !~ /^[0-9]+[a-z]?$/) next
+      st = ""; closed = 0
+      for (i = 4; i <= n; i++) {
+        x = trim(c[i]); u = toupper(x)
+        if (x ~ /^\[CLOSED/) closed = 1
+        if (st == "" && x !~ /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/ &&
+            u ~ /^[^A-Z0-9]*(OPEN|PARTIAL|PARTLY|DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED|SENT|DELIVERED|SPAWNED|REOPENED|RELAYED|REPORTED|RECORDED|SWEPT|NOT)([^A-Z0-9]|$)/) {
+          st = u
+          if (u ~ /^[^A-Z0-9]*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)([^A-Z0-9]|$)/) closed = 1
+        }
+      }
+      if (!closed) print raw
+    }
+  ' "$LED/ASKS.md" >>"$open"
+fi
+if [ -r "$LED/FLEET_TASKS.md" ]; then
+  grep -E '^[[:space:]]*-[[:space:]]*\[ \]' "$LED/FLEET_TASKS.md" >>"$open" || true
+fi
+
+json=$(crss ls --json) || exit 1
+now=$(date +%s)
+out="$T/out"
+: >"$out"
+while IFS=$'\t' read -r name dir sid; do
+  [ -n "$name" ] && [ "$name" != - ] || continue
+  slug=${dir//\//-}; slug=${slug//./-}
+  f="$PROJ/$slug/$sid.jsonl"
+  [ -f "$f" ] || continue
+  mt=$(stat -c %Y -- "$f" 2>/dev/null) || continue
+  [ $((now - mt)) -gt $((HOURS * 3600)) ] || continue
+  esc=$(printf '%s' "$name" | sed 's/[][\.^$*+?(){}|]/\\&/g')
+  if grep -Eq "(^|[^A-Za-z0-9_-])${esc}([^A-Za-z0-9_-]|\$)" "$open"; then continue; fi
+  printf 'crss reap %s\n' "$name" >>"$out"
+done < <(printf '%s' "$json" | jq -r '.[] | select(.status == "idle") | [.name, .dir, .sid] | @tsv')
+sort "$out"
