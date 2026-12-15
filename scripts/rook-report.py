@@ -98,9 +98,11 @@ def mmdd_to_ts(mm, dd):
     y = UTC.year
     try:
         t = datetime(y, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
+        if t <= NOW + 86400:
+            return t
+        return datetime(y - 1, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
     except ValueError:
         return None
-    return t if t <= NOW + 86400 else datetime(y - 1, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
 
 # ---------- data ----------
 def sessions():
@@ -116,7 +118,7 @@ def sessions():
     for s in data:
         n = s["name"]
         env = "\n".join(lines(f"{STATE}/{n}.env"))
-        m = re.search(r"--model\s+(\S+)", env)
+        m = re.search(r"--model(?:=|\s+)([^\s)]+)", env)
         model = (m.group(1) if m else "default").replace("claude-", "")
         slug = re.sub(r"[/.]", "-", s.get("dir", ""))
         try:
@@ -167,7 +169,7 @@ def ask_cells():
         # asks-open preserves short rows and extra columns, so widths vary by line.
         text = StringIO(data.decode("utf-8", errors="replace"), newline=None)
         shape = [(m[1], line.strip().strip("|").count("|") + 1)
-                 for line in text if (m := re.match(r"^\|\s*(\d+[a-z]?)\s*\|", line))]
+                 for line in text if (m := re.match(r"^\|\s*(\d+[\w-]*)\s*\|", line))]
         if shape != [(r["cells"][0], len(r["cells"])) for r in records]:
             return None
         if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
@@ -190,7 +192,7 @@ def ask_cells():
             records = snapshot()
             if records is None:
                 raise ValueError("asks-open did not refresh ASKS_OPEN.json")
-        return [(r["line"], r["cells"]) for r in records if r["cells"][0].isdecimal()]
+        return [(r["line"], r["cells"]) for r in records if re.fullmatch(r"\d+[\w-]*", r["cells"][0])]
     except (OSError, ValueError) as e:
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
