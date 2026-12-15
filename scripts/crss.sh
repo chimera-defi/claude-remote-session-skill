@@ -183,9 +183,9 @@ cmd_spawn() {
   # one --model at most: after -- beats --model, beats CRSS_DEFAULT_ARGS, beats CRSS_MODEL
   if has_model "${extra[@]}"; then model=extra; elif [ -z "$model" ] && ! has_model "${args[@]}"; then model=${CRSS_MODEL:-}; fi
   if [ -n "$model" ]; then
-    local all=("${args[@]}") i; args=()
-    for ((i = 0; i < ${#all[@]}; i++)); do
-      case ${all[i]} in --model) i=$((i + 1)) ;; --model=*) ;; *) args+=("${all[i]}") ;; esac
+    local prev=("${args[@]}") i; args=()
+    for ((i = 0; i < ${#prev[@]}; i++)); do
+      case ${prev[i]} in --model) i=$((i + 1)) ;; --model=*) ;; *) args+=("${prev[i]}") ;; esac
     done
     if ! has_model "${extra[@]}"; then args+=(--model "$model"); fi
   fi
