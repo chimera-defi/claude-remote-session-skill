@@ -19,6 +19,7 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
     esac
     case $1 in
       --dry-run) dry=1; shift ;;
+      --alias) alias=$2; shift 2 ;;
       --tier | --task-type) tier=$2; shift 2 ;;
       --task-file) brief=$2; shift 2 ;;
       --launcher) launcher=$2; shift 2 ;;
