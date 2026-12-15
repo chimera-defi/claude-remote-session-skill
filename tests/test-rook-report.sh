@@ -196,5 +196,14 @@ json.dump(rows, open(sys.argv[1], "w"))
 PY
 OUT=$(PATH="$T/bin" run asks); RC=$?; grep -q 'UNAVAILABLE\|#18 ' <<<"$OUT" || { echo "FAIL tampered snapshot was read as intact"; fail=1; }
 fi
+# a leap-day date falls back to the previous year without a traceback; bad dates are skipped
+mkdir -p "$T/leap"; : >"$T/leap/DEADLINES.tsv"
+cat >"$T/leap/ASKS_OPEN.json" <<'X'
+[{"line":2,"cells":["1","02-29","leap ask","wren-b-1","us","OPEN"]},{"line":3,"cells":["2","02-30","bad ask","wren-b-1","us","OPEN"]}]
+X
+OUT=$(LEDG="$T/leap" ROOK_REPORT_NOW=2028-01-01T00:00Z run asks); RC=$?
+chk "leap-day fallback works" 0 '#1 .*leap ask'
+chk "impossible date is not fatal" 0 '#2 .*bad ask'
+grep -q Traceback <<<"$OUT" && { echo "FAIL leap-day traceback"; fail=1; }
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail

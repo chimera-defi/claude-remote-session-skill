@@ -98,9 +98,11 @@ def mmdd_to_ts(mm, dd):
     y = UTC.year
     try:
         t = datetime(y, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
+        if t <= NOW + 86400:
+            return t
+        return datetime(y - 1, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
     except ValueError:
         return None
-    return t if t <= NOW + 86400 else datetime(y - 1, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
 
 # ---------- data ----------
 def sessions():
