@@ -31,14 +31,15 @@ CRSS_NAMES=auto|plain (spawn; default auto): Claude titles the session itself, o
 H
 }
 die() { echo "crss: $*" >&2; exit 1; }
+valid_name() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; }
 tm() { $CRSS_TMUX "$@"; }
 envf() { echo "$CRSS_STATE/$1.env"; }
-need() { [ -f "$(envf "$1")" ] || die "no such session: $1"; }
-known() { [ -f "$(envf "$1")" ] || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
+need() { valid_name "$1" || die "bad name: '$1'"; [ -f "$(envf "$1")" ] || die "no such session: $1"; }
+known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; [ -f "$(envf "$1")" ] || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
 load() { need "$1"; DIR='' WT='' SID='' BRIEF='' CODE_MODE='' NAMES='' TITLE='' BY=''; CMD=() ARGS=() ENVS=(); . "$(envf "$1")"; }
 names() {
-  if [ $# -gt 0 ]; then printf '%s\n' "$@"; return; fi
-  local f; for f in "$CRSS_STATE"/*.env; do [ -e "$f" ] && basename "$f" .env; done; return 0
+  if [ $# -gt 0 ]; then local n; for n; do valid_name "$n" || die "bad name: '$n'"; done; printf '%s\n' "$@"; return; fi
+  local f b; for f in "$CRSS_STATE"/*.env; do [ -e "$f" ] || continue; b=$(basename "$f" .env); valid_name "$b" && printf '%s\n' "$b"; done; return 0
 }
 
 # claude pid: the pane process or a descendant that has a session record
@@ -161,7 +162,7 @@ cmd_spawn() {
       --title) title=$2; shift 2 ;;
       --worktree) wt=1; shift ;;
       --code-mode) cm=1; shift ;;
-      --brief) brief=$2; [ -r "$brief" ] || die "cannot read $brief"; shift 2 ;;
+      --brief) brief=$2; { [ -r "$brief" ] && [ ! -d "$brief" ]; } || die "cannot read $brief"; shift 2 ;;
       --) shift; extra=("$@"); break ;;
       *) die "unknown option: $1" ;;
     esac
@@ -312,12 +313,13 @@ cmd_loop() {
 }
 
 cmd_up() {
-  local n cmd scope=()
+  local n ns cmd scope=()
   # own scope: stopping a unit must not kill the shared tmux server
   if [ -z "${CRSS_NO_SYSTEMD:-}" ] && command -v systemd-run >/dev/null && [ -S "/run/user/$(id -u)/bus" ]; then
     scope=(systemd-run --user --scope --quiet --collect --)
   fi
-  for n in $(names "$@"); do
+  ns=$(names "$@") || return 1
+  for n in $ns; do
     ( load "$n" ) || { echo "$n: bad env file, skipped" >&2; continue; }
     load "$n"
     if tm has-session -t "=ah_$n" 2>/dev/null; then sync_sid "$n"; continue; fi
@@ -395,7 +397,7 @@ cmd_ls() {
       [ "$d" = - ] || e+=", pid ${d/:/ }"; printf '%-16s %-5s %-10s %.8s %s %s [%s]\n' - "$b" "$c" "$a" "$f" "${g:--}" "$e"
     done <<<"$orows"
   fi
-  for a in "${filt[@]}"; do [ -f "$(envf "$a")" ] || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a" >&2; rc=2; }; done # a typo is not an empty fleet
+  for a in "${filt[@]}"; do { valid_name "$a" && [ -f "$(envf "$a")" ]; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a" >&2; rc=2; }; done # a typo is not an empty fleet
   return "$rc"
 }
 cmd_peek() { # exit 2 when there is no such session
@@ -455,9 +457,10 @@ box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down
       END { gsub(/[[:space:]]/, "", b); exit !(ok && b == ENVIRON["want"]) }'
 }
 cmd_compact_idle() { # [NAME...]
-  local n f t tok ttl age
+  local n ns f t tok ttl age
   [ -z "${CRSS_NO_PRECOMPACT:-}${CRSS_NO_PRECOMPACT_SWEEP:-}" ] || return 0
-  for n in $(names "$@"); do
+  ns=$(names "$@") || return 1
+  for n in $ns; do
     [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || continue
     tm has-session -t "=ah_$n" 2>/dev/null && [ "$(status_of "$n")" = idle ] || continue
     IFS=$'\t' read -r t tok ttl < <(idle_ctx "$(jf "$(rec "$n")" sessionId)") || continue
@@ -502,15 +505,21 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   shift
   while [ $# -gt 0 ]; do
     case $1 in
-      --file) f=$2; shift 2 ;;
-      --expect-identity) shift 2 ;; # legacy callers
+      --file)
+        [ $# -ge 2 ] || { echo "crss: --file needs a file" >&2; return 2; }
+        f=$2; shift 2 ;;
+      --expect-identity)
+        [ $# -ge 2 ] || { echo "crss: --expect-identity needs a value" >&2; return 2; }
+        shift 2 ;; # legacy callers
       *) break ;;
     esac
   done
-  [ -z "$f" ] || [ -r "$f" ] || { echo "crss: cannot read $f" >&2; return 2; }
+  [ -n "$f" ] || [ $# -gt 0 ] || { echo "crss: usage: crss send NAME (TEXT... | --file F)" >&2; return 2; }
+  [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "crss: cannot read $f" >&2; return 2; }
   tm has-session -t "=ah_$n" 2>/dev/null || { echo "crss: $n is down (crss up $n)" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
-  if [ -n "$f" ]; then cat "$f" >"$tmp"; else printf '%s' "$*" >"$tmp"; fi
+  if [ -n "$f" ]; then cat "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
+  [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
   # no record means claude is starting or backing off: the text would sit in the terminal for the next launch
   [ -n "$before" ] || { echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
