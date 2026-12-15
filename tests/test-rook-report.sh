@@ -27,6 +27,7 @@ generator=${ASKS_OPEN_BIN:-"$T/legacy"}
 ln -s "$(realpath "$generator")" "$T/bin/asks-open" || exit 1
 git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t.t commit -q --allow-empty -m one && echo x >"$T/repo/u.txt"
 echo 'ARGS=(--model claude-opus-5-5 )' >"$T/st/sterling-a-1.env"
+echo 'ARGS=(--model=claude-sonnet-5 )' >"$T/st/other-x-1.env"
 cat >"$T/led/ASKS.md" <<'X'
 | id | date | words | owner | owed | state | ev | next |
 | 1 | 12-20 | old ask | sterling-a-1 | us | OPEN | e | - |
@@ -66,7 +67,7 @@ X
 }
 offline_snapshot "missing snapshot" 3
 out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z ROOK_REPORT_CLUSTERS=Sterling=zz-priv- run all) || { echo "FAIL exit: $out"; exit 1; }
-for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +approved +3d' 'other-x-1 +no remote' 'total: 0 of 1 git' 'TIMERCOST' 'sterling-a-1 .*opus-5-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
+for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +approved +3d' 'other-x-1 +no remote' 'total: 0 of 1 git' 'TIMERCOST' 'sterling-a-1 .*opus-5-5' 'other-x-1 .*sonnet-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
   grep -Eq "$w" <<<"$out" || { echo "FAIL missing: $w"; fail=1; }
 done
 grep -q 'done ask' <<<"$out" && { echo "FAIL closed row listed"; fail=1; }
