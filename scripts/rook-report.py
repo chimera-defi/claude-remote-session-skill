@@ -19,7 +19,12 @@ STATE = os.environ.get("CRSS_STATE", f"{H}/.local/state/crss")
 PROJ = os.environ.get("CLAUDE_PROJECTS", f"{H}/.claude/projects")
 def _now():
     v = os.environ.get("ROOK_REPORT_NOW")
-    return datetime.strptime(v, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp() if v else time.time()
+    if not v: return time.time()
+    try:
+        return datetime.strptime(v, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        print(f"rook-report: bad ROOK_REPORT_NOW: {v} (want YYYY-MM-DDTHH:MMZ)", file=sys.stderr)
+        raise SystemExit(2)
 NOW = _now()
 FAILED = {}  # cmd -> "UNAVAILABLE: ..." text
 UTC = datetime.fromtimestamp(NOW, timezone.utc)
@@ -107,8 +112,8 @@ def sessions():
     try:
         raw = sh("crss", "ls", "--json")
         data = json.loads(raw) if "crss" not in FAILED else []
-        if not isinstance(data, list):
-            raise ValueError("not a list")
+        if not isinstance(data, list) or not all(isinstance(s, dict) and isinstance(s.get("name"), str) for s in data):
+            raise ValueError("malformed session rows")
     except (ValueError, TypeError) as e:
         FAILED.setdefault("crss", f"UNAVAILABLE: crss ls --json malformed output: {e}")
         data = []
@@ -118,13 +123,14 @@ def sessions():
         env = "\n".join(lines(f"{STATE}/{n}.env"))
         m = re.search(r"--model\s+(\S+)", env)
         model = (m.group(1) if m else "default").replace("claude-", "")
-        slug = re.sub(r"[/.]", "-", s.get("dir", ""))
+        d = s.get("dir") if isinstance(s.get("dir"), str) else ""
+        slug = re.sub(r"[/.]", "-", d)
         try:
             idle = NOW - os.path.getmtime(f"{PROJ}/{slug}/{s['sid']}.jsonl")
-        except (OSError, KeyError):
+        except (OSError, KeyError, TypeError):
             idle = None
-        out.append(dict(name=n, dir=s.get("dir", ""), status=s.get("status", "?"), model=model, idle=idle,
-                        by=s.get("by", ""), title=s.get("title", ""), cl=cluster(n)))
+        out.append(dict(name=n, dir=d, status=s.get("status") if isinstance(s.get("status"), str) else "?", model=model, idle=idle,
+                        by=s.get("by") if isinstance(s.get("by"), str) else "", title=s.get("title") if isinstance(s.get("title"), str) else "", cl=cluster(n)))
     return sorted(out, key=lambda x: (x["cl"], x["name"]))
 
 def working(s):
@@ -232,9 +238,14 @@ def deadlines():
     return out
 
 def timers(names):
+    raw = sh("systemctl", "--user", "list-timers", "--all", "--output=json")
     try:
-        tl = json.loads(sh("systemctl", "--user", "list-timers", "--all", "--output=json") or "[]")
+        tl = json.loads(raw or "[]")
+        if not isinstance(tl, list) or not all(isinstance(t, dict) and isinstance(t.get("unit"), str) for t in tl):
+            raise ValueError("malformed timers")
     except ValueError:
+        if raw and "systemctl" not in FAILED:
+            FAILED.setdefault("systemctl", "UNAVAILABLE: systemctl list-timers malformed output")
         tl = []
     units = [t["unit"] for t in tl if t.get("next")]
     cat = sh("systemctl", "--user", "cat", *[u for t in units for u in (t, t.replace(".timer", ".service"))]) if units else ""
@@ -248,7 +259,7 @@ def timers(names):
     out = []
     for t in tl:
         u, nx = t["unit"], t.get("next")
-        if not nx: continue
+        if not nx or not isinstance(nx, (int, float)): continue
         tb, sb = "\n".join(blocks.get(u, [])), "\n".join(blocks.get(u.replace(".timer", ".service"), []))
         dated = re.search(r"^OnCalendar=\d{4}-\d\d-\d\d\b", tb, re.M)
         sends = re.search(r'crss"?\s+"?send"?\s+"?([\w.-]+)', sb)
@@ -282,6 +293,11 @@ def prs(cap=25, fetch=200):
              "--json", "repository,number,title,updatedAt")
     try:
         found = json.loads(raw or "[]")
+        if not isinstance(found, list) or not all(
+                isinstance(p, dict) and isinstance(p.get("repository"), dict)
+                and isinstance(p.get("number"), int) and isinstance(p.get("title"), str)
+                for p in found):
+            raise ValueError("malformed rows")
     except ValueError:
         FAILED.setdefault("gh", "UNAVAILABLE: gh search prs malformed output"); return []
     out = []
@@ -291,8 +307,9 @@ def prs(cap=25, fetch=200):
         try:
             v = json.loads(sh("gh", "pr", "view", str(p["number"]), "-R", repo, "--json",
                               "statusCheckRollup,reviewDecision,mergeable") or "{}")
+            if not isinstance(v, dict): v = {}
             up = datetime.strptime(p["updatedAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
-        except ValueError:
+        except (ValueError, KeyError, TypeError):
             v, up = {}, None
         out.append(dict(ref=f"{repo}#{p['number']}", title=p["title"], checks=checks(v.get("statusCheckRollup")),
                         review=v.get("reviewDecision") or "none", age=None if up is None else NOW - up))
