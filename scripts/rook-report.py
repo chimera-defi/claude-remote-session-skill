@@ -190,7 +190,7 @@ def ask_cells():
             records = snapshot()
             if records is None:
                 raise ValueError("asks-open did not refresh ASKS_OPEN.json")
-        return [(r["line"], r["cells"]) for r in records if r["cells"][0].isdecimal()]
+        return [(r["line"], r["cells"]) for r in records if re.fullmatch(r"\d+[\w-]*", r["cells"][0])]
     except (OSError, ValueError) as e:
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []

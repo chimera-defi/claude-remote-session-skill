@@ -71,7 +71,7 @@ for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +
 done
 grep -q 'done ask' <<<"$out" && { echo "FAIL closed row listed"; fail=1; }
 grep -q 'done thing' <<<"$out" && { echo "FAIL checked todo listed"; fail=1; }
-if [ ! -f "$LEDG/ASKS_OPEN.json" ] || ! grep -q "1 OPEN of 2 rows" <<<"$out"; then
+if [ ! -f "$LEDG/ASKS_OPEN.json" ] || ! grep -q "2 OPEN of 3 rows" <<<"$out"; then
   echo "FAIL missing snapshot regeneration"; fail=1
 fi
 # failed reads: UNAVAILABLE, no empty "none", exit 1, other sections still print
@@ -112,7 +112,7 @@ mv "$LEDG/ASKS.md" "$T/source.md"
 sed -i 's/"new ask", *"", *""/"new ask", null, null/' "$LEDG/ASKS_OPEN.json"
 OUT=$(run asks); RC=$?; chk "standalone null cells" 0 'owner  *owed-by  *new ask'
 sed -i 's/"18"/null/' "$LEDG/ASKS_OPEN.json"
-OUT=$(run asks); RC=$?; chk "standalone null id ignored" 0 '1 OPEN of 2 rows'
+OUT=$(run asks); RC=$?; chk "standalone null id ignored" 0 '2 OPEN of 3 rows'
 mv "$T/source.md" "$LEDG/ASKS.md"
 offline_snapshot "incomplete snapshot" 4
 OUT=$(run asks); RC=$?; chk "incomplete snapshot" 0 '#18 .*new ask .*ASKS.md:5'
@@ -133,6 +133,7 @@ blob = json.dumps(json.load(open(d + "/ASKS_OPEN.json")), ensure_ascii=False, so
 open(d + "/ASKS_OPEN.sha256", "w").write("rows_sha256 " + hashlib.sha256(blob.encode()).hexdigest() + "\n")
 PY
 OUT=$(PATH="$T/bin" LEDG="$T/mixed" run asks); RC=$?; chk "mixed encoding" 0 '#19 .*mixed .*ASKS.md:2'
+chk "odd id row is reported" 0 '#202ax .*odd id'
 sed -i 's/new ask/edited ask/' "$LEDG/ASKS.md"
 touch -t 200001010000 "$LEDG/ASKS.md"
 touch "$LEDG/ASKS_OPEN.json"
