@@ -123,8 +123,8 @@ touch -t 200001010000 "$LEDG/ASKS_OPEN.json"
 OUT=$(PATH="$T/bin" run asks); RC=$?; chk "fresh snapshot" 0 '#18 .*new ask .*ASKS.md:5'
 # Invalid UTF-8 and a bare CR affect decoding, not the hash of the source bytes.
 mkdir "$T/mixed"; touch "$T/mixed/DEADLINES.tsv"
-printf '# comment \377\r| 19 | 12-21 | mixed | | | OPEN |\n' >"$T/mixed/ASKS.md"
-printf '[{"line":2,"cells":["19","12-21","mixed","","","OPEN"],"open_status":"OPEN","source_sha256":"%s"}]\n' \
+printf '# comment \377\r| 19 | 12-21 | mixed | | | OPEN |\n| 202ax | 12-21 | odd id | | | OPEN |\n' >"$T/mixed/ASKS.md"
+printf '[{"line":2,"cells":["19","12-21","mixed","","","OPEN"],"open_status":"OPEN","source_sha256":"%s"},{"line":3,"cells":["202ax","12-21","odd id","","","OPEN"],"open_status":"OPEN"}]\n' \
   "$(sha256sum "$T/mixed/ASKS.md" | cut -d' ' -f1)" >"$T/mixed/ASKS_OPEN.json"
 python3 - "$T/mixed" <<'PY'
 import hashlib, json, sys

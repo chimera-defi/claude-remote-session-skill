@@ -167,7 +167,7 @@ def ask_cells():
         # asks-open preserves short rows and extra columns, so widths vary by line.
         text = StringIO(data.decode("utf-8", errors="replace"), newline=None)
         shape = [(m[1], line.strip().strip("|").count("|") + 1)
-                 for line in text if (m := re.match(r"^\|\s*(\d+[a-z]?)\s*\|", line))]
+                 for line in text if (m := re.match(r"^\|\s*(\d+[\w-]*)\s*\|", line))]
         if shape != [(r["cells"][0], len(r["cells"])) for r in records]:
             return None
         if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
