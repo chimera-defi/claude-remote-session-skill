@@ -58,7 +58,10 @@ rows = [
     dict(line=5, cells=["18","12-21","new ask","","","OPEN"], open_status="OPEN"),
 ]
 rows[0]["source_sha256"] = hashlib.sha256((ledger / "ASKS.md").read_bytes()).hexdigest()
-(ledger / "ASKS_OPEN.json").write_text(json.dumps(rows[:int(sys.argv[2])]))
+rows = rows[:int(sys.argv[2])]
+(ledger / "ASKS_OPEN.json").write_text(json.dumps(rows))
+blob = json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+(ledger / "ASKS_OPEN.sha256").write_text("rows_sha256 " + hashlib.sha256(blob.encode()).hexdigest() + "\n")
 X
 }
 offline_snapshot "missing snapshot" 3
@@ -123,6 +126,12 @@ mkdir "$T/mixed"; touch "$T/mixed/DEADLINES.tsv"
 printf '# comment \377\r| 19 | 12-21 | mixed | | | OPEN |\n' >"$T/mixed/ASKS.md"
 printf '[{"line":2,"cells":["19","12-21","mixed","","","OPEN"],"open_status":"OPEN","source_sha256":"%s"}]\n' \
   "$(sha256sum "$T/mixed/ASKS.md" | cut -d' ' -f1)" >"$T/mixed/ASKS_OPEN.json"
+python3 - "$T/mixed" <<'PY'
+import hashlib, json, sys
+d = sys.argv[1]
+blob = json.dumps(json.load(open(d + "/ASKS_OPEN.json")), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+open(d + "/ASKS_OPEN.sha256", "w").write("rows_sha256 " + hashlib.sha256(blob.encode()).hexdigest() + "\n")
+PY
 OUT=$(PATH="$T/bin" LEDG="$T/mixed" run asks); RC=$?; chk "mixed encoding" 0 '#19 .*mixed .*ASKS.md:2'
 sed -i 's/new ask/edited ask/' "$LEDG/ASKS.md"
 touch -t 200001010000 "$LEDG/ASKS.md"
@@ -174,5 +183,16 @@ OUT=$(run branches); RC=$?; chk "no commits" 1 'UNAVAILABLE: git -C'
 # prs: a truncated list is never the total
 printf '#!/bin/sh\ncase "$1 $2" in "search prs") python3 -c '"'"'import json; print(json.dumps([{"repository":{"nameWithOwner":"o/r"},"number":i,"title":"t","updatedAt":"2026-12-30T00:00:00Z"} for i in range(40)]))'"'"';; *) echo "{}";; esac\n' >"$T/bin/gh"
 OUT=$(run prs); RC=$?; chk "prs shown of" 0 '25 shown of 40 open'
+# A row flipped in the JSON alone (source hash untouched) fails the rows sidecar, so the ask is not hidden.
+if [ -f "$LEDG/ASKS_OPEN.json" ]; then  # only with a real generator that published the snapshot
+python3 - "$LEDG/ASKS_OPEN.json" <<'PY'
+import json, sys
+rows = json.load(open(sys.argv[1]))
+for r in rows:
+    r["open_status"] = None
+json.dump(rows, open(sys.argv[1], "w"))
+PY
+OUT=$(PATH="$T/bin" run asks); RC=$?; grep -q 'UNAVAILABLE' <<<"$OUT" || { echo "FAIL tampered snapshot was read as intact"; fail=1; }
+fi
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail
