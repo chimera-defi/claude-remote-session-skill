@@ -40,6 +40,10 @@ if [ -r "$LED/FLEET_TASKS.md" ]; then
 fi
 
 json=$(crss ls --json) || exit 1
+if ! jq -e 'type == "array" and all(.[]; type == "object" and (.name | type) == "string")' >/dev/null 2>&1 <<<"$json"; then
+  echo "reap-idle-report: crss ls --json did not return a JSON array of sessions" >&2
+  exit 1
+fi
 now=$(date +%s)
 out="$T/out"
 : >"$out"
