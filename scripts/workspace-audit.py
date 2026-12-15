@@ -2,7 +2,7 @@
 """By default, the workspace audit writes WORKSPACE_AUDIT.md, posts to the bus when over threshold. Deletes nothing.
 `--procs` runs only the process check (orphan headless Chrome, render workers, http servers older than 30 min and idle; hot pytest
 fan-out), prints findings, writes no file; a plain run does both. For headless main/GPU processes older than CRSS_AUDIT_CHROME_MIN (20 minutes)
-using >=50% of a core in both half-samples in two consecutive `--procs --reap` runs (or CRSS_AUDIT_REAP=1 with --procs), sends SIGTERM. Env: CRSS_AUDIT_PROC (proc root, default /proc),
+`--procs --reap` (or CRSS_AUDIT_REAP=1 with --procs) sends SIGTERM to each flagged chrome/chrome-gpu finding by recorded PID (a gpu child targets its unowned headless Chrome ancestor). Env: CRSS_AUDIT_PROC (proc root, default /proc),
 CRSS_AUDIT_CGROUP (cgroup root, default /sys/fs/cgroup), CRSS_AUDIT_STATE_DIR (reap state dir, default CRSS_AUDIT_OUT parent),
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
 when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
@@ -358,7 +358,7 @@ def proc_audit():
         mid = p.get("mid")
         if mid and p["baseline"] and min(mid[2] - p["ticks"], ticks - mid[2]) >= CLK * smp / 4:
             p["hot"] = True
-        elif p["cpu"] >= 1 or not p.get("idle_check"):
+        elif not p.get("eligible") and (p["cpu"] >= 1 or not p.get("idle_check")):
             continue
         p["owner"] = proc_owner(p)
         found.append(p)
@@ -370,16 +370,12 @@ def proc_audit():
     if reap and not live_ok:
         lines.append("proc: skipped reap (crss ls failed or returned no sessions)")
     elif reap:
-        prev_hot, curr_hot, signalled_pids = load_hot(), {}, set()
+        signalled_pids = set()
         for p in found:
-            if not p.get("hot"):
+            if p.get("kind") not in ("chrome", "chrome-gpu"):
                 continue
-            curr_hot[p["pid"]] = p["start"]
-            if prev_hot.get(p["pid"]) == p["start"]:
-                lines.append(f"proc: {terminate(p, signalled_pids)} pid={p['pid']}")
-            else:
-                lines.append(f"proc: hot once (reap requires 2 runs) pid={p['pid']}")
-        save_hot(curr_hot)
+            age = f"{p['age']/60:.0f}m" if p["age"] < 3600 else f"{p['age']/3600:.0f}h"
+            lines.append(f"proc: {terminate(p, signalled_pids)} pid={p['pid']} age={age} kind={p['kind']}")
     lines.append(f"procs: {len(found)} orphans, pytest={pytest} (max {pmax})")
     return lines, found, pytest, pmax
 
