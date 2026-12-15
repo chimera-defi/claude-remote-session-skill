@@ -90,9 +90,9 @@ local_cmd() { # FILE BYTES-BEFORE /WORD
 }
 # title from a transcript file: latest custom title, else latest AI title, else the fallback
 title_file() { # FILE [FALLBACK]
-  local t='' ls=''
-  [ -f "$1" ] || { printf '%s\n' "${2:-}"; return 0; }
-  ls=$(tail -n 400 "$1" | { grep -E '^\{"type":"(custom|ai)-title"' || true; })
+  local t=${2:-} ls=''
+  [ -f "$1" ] || { printf '%s\n' "${t//[$'\t\n']/ }"; return 0; }
+  ls=$(tail -n 400 "$1" | { grep -E '^\{"type":"(custom|ai)-title"' || true; } || true)
   [ -z "$ls" ] || t=$(jq -rRn '[inputs | fromjson?] | (map(.customTitle // empty) | last) // (map(.aiTitle // empty) | last) // empty' <<<"$ls" 2>/dev/null || true)
   t=${t:-${2:-}}; printf '%s\n' "${t//[$'\t\n']/ }"
 }
