@@ -145,6 +145,7 @@ def ask_cells():
             return None
         if not isinstance(records, list):
             return None
+        raw = json.dumps(records, ensure_ascii=False, sort_keys=True, separators=(",", ":"))  # asks-open's rows digest
         try:
             with open(source, "rb") as f:
                 data = f.read()
@@ -170,6 +171,12 @@ def ask_cells():
         if shape != [(r["cells"][0], len(r["cells"])) for r in records]:
             return None
         if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
+            return None
+        try:  # rows sidecar: a row edited in the JSON alone (say flipped to CLOSED) is stale, not intact
+            side = open(path[:-5] + ".sha256", encoding="utf-8").read().split()
+        except OSError:
+            side = []
+        if side != ["rows_sha256", hashlib.sha256(raw.encode()).hexdigest()]:
             return None
         return records
 
