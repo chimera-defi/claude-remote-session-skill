@@ -234,7 +234,10 @@ def deadlines():
 def timers(names):
     try:
         tl = json.loads(sh("systemctl", "--user", "list-timers", "--all", "--output=json") or "[]")
-    except ValueError:
+        if not isinstance(tl, list):
+            raise ValueError("not a list")
+    except (ValueError, TypeError):
+        FAILED.setdefault("systemctl", "UNAVAILABLE: systemctl --user list-timers malformed output")
         tl = []
     units = [t["unit"] for t in tl if t.get("next")]
     cat = sh("systemctl", "--user", "cat", *[u for t in units for u in (t, t.replace(".timer", ".service"))]) if units else ""
@@ -291,9 +294,12 @@ def prs(cap=25, fetch=200):
         try:
             v = json.loads(sh("gh", "pr", "view", str(p["number"]), "-R", repo, "--json",
                               "statusCheckRollup,reviewDecision,mergeable") or "{}")
-            up = datetime.strptime(p["updatedAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
         except ValueError:
-            v, up = {}, None
+            v = {}
+        try:
+            up = datetime.strptime(p["updatedAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        except (KeyError, TypeError, ValueError):
+            up = None
         out.append(dict(ref=f"{repo}#{p['number']}", title=p["title"], checks=checks(v.get("statusCheckRollup")),
                         review=v.get("reviewDecision") or "none", age=None if up is None else NOW - up))
     return out

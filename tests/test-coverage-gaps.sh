@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# crss guard branches: send option values and a dialog refusal, reap busy refusal and --force.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
+T=$(mktemp -d); trap 'kill "$PANE" 2>/dev/null; rm -rf "$T"' EXIT
+fail=0
+mkdir -p "$T/home/.claude/sessions" "$T/state"
+cat >"$T/tm" <<'SH'
+#!/bin/sh
+case "$1" in
+  has-session) exit 0 ;;
+  display-message) printf '%s\n' "$FAKE_PANE_PID" ;;
+  kill-session | paste-buffer | load-buffer | send-keys) echo "$1" >>"$FAKE_TM_LOG" ;;
+  *) exit 0 ;;
+esac
+SH
+chmod +x "$T/tm"
+export HOME=$T/home CRSS_STATE=$T/state CRSS_TMUX=$T/tm CRSS_CONFIG=$T/none CRSS_NO_SYSTEMD=1 FAKE_TM_LOG=$T/tm.log
+sleep 60 & PANE=$!
+export FAKE_PANE_PID=$PANE
+SID=00000000-0000-4000-8000-000000000001
+rec() { printf '{"pid":%s,"sessionId":"%s","status":"%s"}\n' "$PANE" "$SID" "$1" >"$HOME/.claude/sessions/$PANE.json"; }
+make_env() { printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T" "$SID" >"$CRSS_STATE/s.env"; }
+ok() { [ "$1" = "$2" ] || { echo "FAIL $3: got '$1', want '$2'"; fail=1; }; }
+has() { grep -qF -- "$2" <<<"$1" || { echo "FAIL $3: missing '$2' in '$1'"; fail=1; }; }
+
+make_env
+out=$("$C" send s --file 2>&1); rc=$?
+ok "$rc" 1 "send --file without a value exits 1"
+has "$out" "send: --file needs a value" "send --file names the missing value"
+case $out in *unbound*) echo "FAIL send --file leaked an unbound variable: '$out'"; fail=1 ;; esac
+out=$("$C" send s --expect-identity 2>&1); rc=$?
+ok "$rc" 1 "send --expect-identity without a value exits 1"
+has "$out" "send: --expect-identity needs a value" "send --expect-identity names the missing value"
+
+make_env; rec waiting; : >"$FAKE_TM_LOG"
+out=$("$C" send s hi 2>&1); rc=$?
+ok "$rc" 2 "send to a dialog exits 2"
+has "$out" "waiting on a dialog" "send to a dialog explains why"
+grep -qE 'paste-buffer|load-buffer|send-keys' "$FAKE_TM_LOG" && { echo "FAIL send to a dialog touched the pane"; fail=1; }
+
+make_env; rec busy; : >"$FAKE_TM_LOG"
+out=$("$C" reap s 2>&1); rc=$?
+ok "$rc" 1 "reap busy exits 1"
+has "$out" "s is busy (use --force)" "reap busy explains why"
+[ -e "$CRSS_STATE/s.env" ] || { echo "FAIL reap busy removed the env file"; fail=1; }
+grep -q '^kill-session$' "$FAKE_TM_LOG" && { echo "FAIL reap busy killed the session"; fail=1; }
+out=$("$C" reap s --force 2>&1); rc=$?
+ok "$rc" 0 "reap busy --force exits 0"
+has "$out" "s: reaped" "reap --force reports the reap"
+[ ! -e "$CRSS_STATE/s.env" ] || { echo "FAIL reap --force kept the env file"; fail=1; }
+grep -q '^kill-session$' "$FAKE_TM_LOG" || { echo "FAIL reap --force did not kill the session"; fail=1; }
+
+[ "$fail" = 0 ] && { echo "test-coverage-gaps: PASS"; exit 0; }
+echo "test-coverage-gaps: FAIL"; exit 1
