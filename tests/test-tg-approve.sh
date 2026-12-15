@@ -15,7 +15,11 @@ tg.TIMEOUT = 2
 event = dict(hook_event_name="PermissionRequest", session_id="demo", cwd="/work",
              permission_mode="default", tool_name="Bash", tool_input={"command":"make test"})
 for raw in ("{", "{}", json.dumps(dict(event, permission_mode="bypassPermissions",
-                                       tool_input={"command":"cd work && rm file"}))):
+                                       tool_input={"command":"cd work && rm file"})),
+            json.dumps(dict(event, permission_mode="bypassPermissions",
+                            tool_input={"command":"r''m -rf ."})),
+            json.dumps(dict(event, permission_mode="bypassPermissions",
+                            tool_input={"command":"r\\m -rf ."}))):
     out = subprocess.run([sys.executable, "-IB", path], input=raw, text=True,
                          check=True, capture_output=True, timeout=3)
     assert not out.stderr and json.loads(out.stdout) == {"hookSpecificOutput":{

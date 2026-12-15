@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Security cases for scripts/crss.sh: rejected session names, reap size guard.
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
+T=$(mktemp -d) || exit 1
+trap 'rm -rf "$T"' EXIT
+F=0
+check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
+export HOME=$T/home CRSS_STATE=$T/state CRSS_TMUX=true CRSS_CONFIG=$T/none CRSS_NO_SYSTEMD=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+mkdir -p "$HOME" "$CRSS_STATE" "$T/work" "$T/bin"
+
+# A name with ../ must not source or delete files outside $CRSS_STATE.
+cat >"$T/outside.env" <<EOF
+DIR=$T/work
+SID=00000000-0000-4000-8000-000000000000
+ARGS=()
+ENVS=()
+touch '$T/pwned'
+EOF
+printf 'brief\n' >"$T/outside.brief"
+"$C" reap ../outside >/dev/null 2>&1; rc=$?
+check "reap: path traversal name refused" [ "$rc" != 0 ]
+check "reap: path traversal does not source the env file" [ ! -e "$T/pwned" ]
+check "reap: path traversal does not delete files outside state" bash -c "[ -f '$T/outside.env' ] && [ -f '$T/outside.brief' ]"
+"$C" reap nosuch >/dev/null 2>&1; check "reap: ordinary unknown name still refused" [ $? != 0 ]
+
+# Ignored filenames starting with - must not be read as stat options and bypass the 2 GB guard.
+mkdir -p "$T/rem.git" && git -c init.defaultBranch=main init -q --bare "$T/rem.git"
+git clone -q "$T/rem.git" "$T/repo" 2>/dev/null
+git -C "$T/repo" checkout -q -b main && git -C "$T/repo" commit -q --allow-empty -m init
+git -C "$T/repo" push -q origin main
+git -C "$T/repo" worktree add -q "$T/wt" -b session/s1
+printf '%s\n' '--version' 'big' >>"$T/repo/.git/info/exclude"
+touch "$T/wt/--version"
+truncate -s 3G "$T/wt/big"
+check "fixture: pushed worktree with ignored files ready" bash -c "[ -d '$T/wt' ] && [ -z \"\$(git -C '$T/wt' status --porcelain)\" ] && [ -z \"\$(git -C '$T/wt' log HEAD --not --remotes --oneline)\" ]"
+cat >"$T/state/s1.env" <<EOF
+DIR=$T/repo
+WT=$T/wt
+SID=00000000-0000-4000-8000-000000000000
+ARGS=()
+ENVS=()
+EOF
+printf '#!/bin/sh\ntouch "%s"\nexit 1\n' "$T/tarcalled" >"$T/bin/tar"
+chmod +x "$T/bin/tar"
+PATH=$T/bin:$PATH "$C" reap s1 >/dev/null 2>&1
+check "reap: dash-named ignored files cannot bypass the 2 GB check" [ ! -e "$T/tarcalled" ]
+check "reap: over-limit worktree kept" [ -d "$T/wt" ]
+exit $F

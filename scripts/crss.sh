@@ -32,13 +32,14 @@ H
 }
 die() { echo "crss: $*" >&2; exit 1; }
 tm() { $CRSS_TMUX "$@"; }
+valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
-need() { [ -f "$(envf "$1")" ] || die "no such session: $1"; }
-known() { [ -f "$(envf "$1")" ] || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
+need() { valid_name "$1" || die "no such session: $1"; [ -f "$(envf "$1")" ] || die "no such session: $1"; }
+known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; [ -f "$(envf "$1")" ] || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
 load() { need "$1"; DIR='' WT='' SID='' BRIEF='' CODE_MODE='' NAMES='' TITLE='' BY=''; CMD=() ARGS=() ENVS=(); . "$(envf "$1")"; }
 names() {
   if [ $# -gt 0 ]; then printf '%s\n' "$@"; return; fi
-  local f; for f in "$CRSS_STATE"/*.env; do [ -e "$f" ] && basename "$f" .env; done; return 0
+  local f n; for f in "$CRSS_STATE"/*.env; do [ -e "$f" ] || continue; n=$(basename "$f" .env); valid_name "$n" && printf '%s\n' "$n"; done; return 0
 }
 
 # claude pid: the pane process or a descendant that has a session record
@@ -220,7 +221,7 @@ start_session() {
 # claude processes rewrite ~/.claude.json, so write right before each launch and re-read until it holds.
 trust() {
   python3 - "$HOME/.claude.json" "$1" <<'P'
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, tempfile, time
 p, d = sys.argv[1:]
 keys = {d}
 g = subprocess.run(["git", "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -238,9 +239,19 @@ for _ in range(6):
         sys.exit(0)
     for k in todo:
         j["projects"].setdefault(k, {})["hasTrustDialogAccepted"] = True
-    with open(p + ".crss", "w") as f:
-        json.dump(j, f, indent=2)
-    os.replace(p + ".crss", p)
+    try:
+        mode = os.stat(p).st_mode & 0o777
+    except OSError:
+        mode = 0o600
+    fd, tmp = tempfile.mkstemp(prefix=".claude.json.crss.", dir=os.path.dirname(p) or ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(j, f, indent=2)
+        os.chmod(tmp, mode)
+        os.replace(tmp, p)
+    except BaseException:
+        os.unlink(tmp)
+        raise
     time.sleep(0.5)
 sys.exit(1)
 P
@@ -592,7 +603,7 @@ cmd_reap() {
   # git worktree remove deletes ignored files (an artifacts/ folder was lost this way): archive them first
   ig=$(mktemp); git -C "$WT" ls-files -z -o -i --exclude-standard >"$ig"
   if [ -s "$ig" ]; then
-    sz=$(cd "$WT" && xargs -0 -a "$ig" stat -c %s | awk '{s+=$1} END {print s+0}')
+    sz=$(cd "$WT" && xargs -0 -a "$ig" stat -c %s -- | awk '{s+=$1} END {print s+0}')
     a=$HOME/backups/reaped-worktree-ignored/$n-$(date -u +%Y%m%dT%H%M%SZ).tgz
     if [ "$sz" -gt 2147483648 ] || ! { mkdir -p "${a%/*}" && tar -C "$WT" --null -T "$ig" -czf "$a"; }; then
       rm -f "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0

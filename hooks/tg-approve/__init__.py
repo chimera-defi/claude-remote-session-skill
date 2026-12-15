@@ -33,7 +33,8 @@ def prompt(event):
         cmd = args["command"]
         if not isinstance(cmd, str) or not cmd.strip():
             raise ValueError
-        if event["permission_mode"] == "bypassPermissions" and re.search(r"(?<![\w.-])rm(?![\w.-])", cmd):
+        if event["permission_mode"] == "bypassPermissions" and re.search(
+                r"(?<![\w.-])rm(?![\w.-])", cmd.translate({ord(c): None for c in "'\"\\`"})):
             raise ValueError  # preserve rm-prompt-deny even if hooks race
     return json.dumps({"tool": tool, "session": sid, "cwd": event["cwd"], "input": args}, indent=2)
 
