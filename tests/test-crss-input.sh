@@ -12,11 +12,12 @@ printf 'DIR=/tmp\nSID=x\nARGS=()\n' >"$T/state/n.env"
 printf 'touch "$HOME/pwned"\n' >"$T/victim.env"
 : >"$T/empty"
 
-out=$("$C" peek ../victim 2>&1); check "peek: a path name is refused and not sourced" bash -c '[ "$1" = 2 ] && [ ! -e "$2/pwned" ] && [[ $3 == *"no such session"* ]]' _ "$?" "$T/home" "$out"
-out=$("$C" reap ../victim 2>&1); check "reap: a path name is refused and its file kept" bash -c '[ "$1" = 1 ] && [ -f "$2/victim.env" ] && [ ! -e "$3/pwned" ]' _ "$?" "$T" "$T/home"
+out=$(timeout 10 "$C" peek ../victim 2>&1); check "peek: a path name is refused and not sourced" bash -c '[ "$1" = 2 ] && [ ! -e "$2/pwned" ] && [[ $3 == *"no such session"* ]]' _ "$?" "$T/home" "$out"
+out=$(timeout 10 "$C" reap ../victim 2>&1); check "reap: a path name is refused and its file kept" bash -c '[ "$1" = 1 ] && [ -f "$2/victim.env" ] && [ ! -e "$3/pwned" ]' _ "$?" "$T" "$T/home"
 for sub in ls wait send restart up compact-idle; do
-  out=$("$C" "$sub" ../victim 2>&1); rc=$?
-  check "$sub: a path name is refused without sourcing" bash -c '[ "$1" != 0 ] && [ ! -e "$2/pwned" ]' _ "$rc" "$T/home"
+  out=$(timeout 10 "$C" "$sub" ../victim 2>&1); rc=$?
+  case $sub in ls | wait | send) want=2 ;; *) want=1 ;; esac
+  check "$sub: a path name is refused without sourcing" bash -c '[ "$1" = "$2" ] && [ ! -e "$3/pwned" ]' _ "$rc" "$want" "$T/home"
 done
 
 out=$("$C" send n --file 2>&1); check "send: --file without a value is a refusal" [ "$?/$out" = "2/crss: --file needs a file" ]
@@ -29,4 +30,5 @@ out=$("$C" spawn n "$T" --brief "$T" 2>&1); check "spawn: a directory as --brief
 
 ln -s "$ROOT/scripts/crss-compat.sh" "$T/bin/new-session"
 out=$(CRSS_BIN="$C" "$T/bin/new-session" work --alias 2>&1); check "new-session: a flag without its value is refused" [ "$?/$out" = "2/new-session: --alias needs a value" ]
+out=$(CRSS_BIN="$C" "$T/bin/new-session" work --alias Foo --dry-run 2>&1); check "new-session: --alias with a value is still accepted" bash -c '[[ $1 == SESSION=ah_foo-* ]]' _ "$out"
 exit $F
