@@ -70,11 +70,16 @@ def final_state(ref):
 
 def deploy_wf(repo, cache):
     if repo not in cache:
-        try:
-            ws = (gh("api", f"repos/{repo}/actions/workflows") or {}).get("workflows") or []
-            cache[repo] = next((w["id"] for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
-        except (RuntimeError, ValueError, subprocess.SubprocessError):
-            cache[repo] = None
+        root = gh("api", f"repos/{repo}/actions/workflows") or {}
+        if not isinstance(root, dict):
+            raise ValueError("workflows response is not an object")
+        ws = root.get("workflows") or []
+        if not isinstance(ws, list):
+            raise ValueError("workflows is not a list")
+        for w in ws:
+            if not isinstance(w, dict) or "id" not in w:
+                raise ValueError("workflow entry is not an object")
+        cache[repo] = next((w["id"] for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
     return cache[repo]
 
 def deploy_check(dep, flags):
@@ -143,19 +148,24 @@ def main():
         if os.path.exists(STATE):
             with open(STATE) as f: old = json.load(f)
             if not isinstance(old, dict):
-                raise ValueError("state file is not a JSON object")
-            dep = old.pop("_deploy", {})
-            if not isinstance(dep, dict) or not all(isinstance(v, dict) for v in dep.values()):
-                raise ValueError("malformed _deploy in state")
-            pending = old.pop("_pending", [])
-            if not isinstance(pending, list) or not all(isinstance(x, str) for x in pending):
-                raise ValueError("malformed _pending in state")
-            for k, v in old.items():
-                if not (isinstance(v, dict) and isinstance(v.get("title"), str)
-                        and isinstance(v.get("checks"), str) and isinstance(v.get("review"), str)):
-                    raise ValueError(f"malformed state entry {k!r}")
-        else:
-            dep, pending = {}, []
+                raise ValueError("state is not an object")
+            if not isinstance(old.get("_deploy", {}), dict) or not isinstance(old.get("_pending", []), list):
+                raise ValueError("state _deploy or _pending has the wrong type")
+            for ref, ent in old.items():
+                if ref.startswith("_"):
+                    continue
+                if not isinstance(ent, dict) or not all(isinstance(ent.get(k), str) for k in ("title", "checks", "review")):
+                    raise ValueError(f"state entry {ref} is malformed")
+            for ref, e in old.get("_deploy", {}).items():
+                if not (isinstance(e, dict) and isinstance(e.get("sha"), str) and isinstance(e.get("title"), str)
+                        and isinstance(e.get("wf"), (int, str)) and not isinstance(e.get("wf"), bool)
+                        and isinstance(e.get("seen"), int) and not isinstance(e.get("seen"), bool)
+                        and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool)):
+                    raise ValueError(f"state _deploy entry {ref} is malformed")
+            if any(not isinstance(x, str) for x in old.get("_pending", [])):
+                raise ValueError("state _pending entry is malformed")
+        dep = (old or {}).pop("_deploy", {}) if old is not None else {}
+        pending = (old or {}).pop("_pending", []) if old is not None else []
         msgs, keep, merged = changes(old, new) if old is not None else ([], {}, [])
         new.update(keep)
         flags, cache = [], {}
