@@ -24,6 +24,69 @@ def check_peer(writer):
         raise PermissionError
 
 
+ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
+               "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+HEX = "0123456789abcdefABCDEF"
+
+
+def ansi_decode(s):
+    out, i = [], 0
+    while i < len(s):
+        if s[i] != "\\":
+            out.append(s[i]); i += 1; continue
+        i += 1
+        if i >= len(s):
+            break
+        c = s[i]; i += 1
+        if c in ANSI_SIMPLE:
+            out.append(ANSI_SIMPLE[c])
+        elif c == "c" and i < len(s):
+            out.append(chr(ord(s[i].upper()) ^ 0x40)); i += 1
+        elif c in "xX":
+            j = i
+            while j < len(s) and j < i + 2 and s[j] in HEX:
+                j += 1
+            if j > i:
+                out.append(chr(int(s[i:j], 16))); i = j
+            else:
+                out.append("\\" + c)
+        elif c in "01234567":
+            j = i
+            while j < len(s) and j < i + 2 and s[j] in "01234567":
+                j += 1
+            out.append(chr(int(c + s[i:j], 8))); i = j
+        elif c in "uU":
+            n = 4 if c == "u" else 8
+            j = i
+            while j < len(s) and j < i + n and s[j] in HEX:
+                j += 1
+            if j > i:
+                out.append(chr(int(s[i:j], 16))); i = j
+            else:
+                out.append("\\" + c)
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def normalize_command(cmd):
+    cmd = re.sub(r"\\\r?\n", "", cmd)
+    out, i = [], 0
+    while i < len(cmd):
+        if cmd.startswith("$'", i):
+            j, buf = i + 2, []
+            while j < len(cmd):
+                if cmd[j] == "\\" and j + 1 < len(cmd):
+                    buf.append(cmd[j:j + 2]); j += 2; continue
+                if cmd[j] == "'":
+                    break
+                buf.append(cmd[j]); j += 1
+            if j < len(cmd) and cmd[j] == "'":
+                out.append(ansi_decode("".join(buf))); i = j + 1; continue
+        out.append(cmd[i]); i += 1
+    return "".join(out).translate({ord(c): None for c in "'\"\\`"})
+
+
 def prompt(event):
     tool, args, sid = event["tool_name"], event["tool_input"], event["session_id"]
     if (event["hook_event_name"] != "PermissionRequest" or not isinstance(args, dict)
@@ -34,7 +97,7 @@ def prompt(event):
         if not isinstance(cmd, str) or not cmd.strip():
             raise ValueError
         if event["permission_mode"] == "bypassPermissions" and re.search(
-                r"(?<![\w.-])rm(?![\w.-])", cmd.translate({ord(c): None for c in "'\"\\`"})):
+                r"(?<![\w.-])rm(?![\w.-])", normalize_command(cmd)):
             raise ValueError  # preserve rm-prompt-deny even if hooks race
     return json.dumps({"tool": tool, "session": sid, "cwd": event["cwd"], "input": args}, indent=2)
 
