@@ -70,3 +70,7 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CLAUDE_SESSION_MODEL` | `crss-compat` | if set, `new-session` launches with this model instead of the one its tier picks |
 | `CRSS_BIN` | `crss-compat` | path of the `crss` script it calls (the `crss` next to it) |
 | `CRSS_WORKSPACE` | `crss-compat` | base folder `new-session` resolves a folder name under (`~/workspace`) |
+
+## Swarm routing (`$CRSS_HOME/routing.json`)
+
+One file decides where queued work runs: `lanes` (tool, model, gateway, `privacy` public|safe|any, session `cap`, `time_limit_s`, `cost` note), `kinds` (build, review, scan, browser, plan, each an ordered lane list with fallback), `repos` (workspace root plus public, safe and private repo lists, shared folders and the extra private folders), `quota.go_stop_percent` (where paid work yields) and `schedule` (sessions in flight, step, spacing, run limits). Start from [`routing.example.json`](routing.example.json): rename the lanes to the providers you have, set `cap` to 0 to switch one off, and keep private repos out of any lane whose privacy is `public`. A lane with `privacy: public` only runs in repos listed under `public` or `safe`, because its provider may keep requests. The loader fails loudly on a missing or malformed file; there are no code defaults. Docs that show the routing are generated from this file, not edited by hand.

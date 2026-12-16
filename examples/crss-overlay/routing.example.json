@@ -1,0 +1,150 @@
+{
+ "lanes": {
+  "deepseek": {
+   "tool": "opencode",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "gateway": "go",
+   "privacy": "any",
+   "cap": 12,
+   "time_limit_s": 1800,
+   "cost": "paid gateway plan; meter sets pace"
+  },
+  "free": {
+   "tool": "opencode",
+   "model": "opencode/deepseek-v4.1-flash-free",
+   "gateway": "zen",
+   "privacy": "any",
+   "cap": 0,
+   "time_limit_s": 3600,
+   "cost": "zen free, zero retention"
+  },
+  "hy4free": {
+   "tool": "opencode",
+   "model": "opencode/hy4-flash-free",
+   "gateway": "zen",
+   "privacy": "any",
+   "cap": 0,
+   "time_limit_s": 3600,
+   "cost": "zen free, zero retention"
+  },
+  "mimofree": {
+   "tool": "opencode",
+   "model": "opencode/mimo-v2.6-flash-free",
+   "gateway": "zen",
+   "privacy": "public",
+   "cap": 0,
+   "time_limit_s": 1800,
+   "cost": "zen free; provider keeps requests"
+  },
+  "savant": {
+   "tool": "opencode",
+   "model": "opencode/subq-savant-1.4-free",
+   "gateway": "zen",
+   "privacy": "public",
+   "cap": 2,
+   "time_limit_s": 3600,
+   "cost": "zen free; provider keeps requests"
+  },
+  "savantgo": {
+   "tool": "opencode",
+   "model": "opencode-go/subq-savant-1.4-free",
+   "gateway": "gofree",
+   "privacy": "public",
+   "cap": 2,
+   "time_limit_s": 3600,
+   "cost": "Go gateway free model; own pause key"
+  },
+  "devin": {
+   "tool": "devin",
+   "model": "swe-2-1",
+   "gateway": "devin",
+   "privacy": "any",
+   "cap": 4,
+   "time_limit_s": 1800,
+   "cost": "agent plan; swe-2-1 free"
+  },
+  "grok": {
+   "tool": "grok",
+   "model": null,
+   "gateway": "grok",
+   "privacy": "any",
+   "cap": 1,
+   "time_limit_s": 1800,
+   "cost": "Grok plan"
+  },
+  "subq": {
+   "tool": "subq",
+   "model": null,
+   "gateway": "subq",
+   "privacy": "public",
+   "cap": 2,
+   "time_limit_s": 600,
+   "cost": "direct API 0.10 in / 0.50 out per M tokens, 2 USD cap"
+  }
+ },
+ "kinds": {
+  "build": [
+   "deepseek",
+   "devin",
+   "savant",
+   "savantgo",
+   "grok"
+  ],
+  "review": [
+   "deepseek",
+   "devin",
+   "savantgo",
+   "savant",
+   "subq"
+  ],
+  "scan": [
+   "deepseek",
+   "free",
+   "hy4free"
+  ],
+  "browser": [
+   "devin"
+  ],
+  "plan": [
+   "deepseek",
+   "devin"
+  ]
+ },
+ "repos": {
+  "workspace": "~/workspace/",
+  "public": [
+   "example-public-site",
+   "example-docs"
+  ],
+  "safe": [
+   "example-internal-tool"
+  ],
+  "private": [
+   "example-private-app"
+  ],
+  "shared_dirs": [
+   "~",
+   "~/workspace"
+  ],
+  "extra_private": [
+   "~/work/example-private-app"
+  ]
+ },
+ "quota": {
+  "go_stop_percent": {
+   "rolling": 100,
+   "weekly": 100,
+   "monthly": 100
+  }
+ },
+ "schedule": {
+  "total": 22,
+  "step_s": 120,
+  "spacing_s": 10,
+  "limit_s": 1800,
+  "hard_limit_s": 7200,
+  "progress_window_s": 600,
+  "poll_s": 30,
+  "subq_max_bytes": 8000
+ }
+}
