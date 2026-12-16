@@ -100,12 +100,15 @@ def trunc(s, n=70):
     return s if len(s) <= n else s[: n - 1] + "~"
 
 def mmdd_to_ts(mm, dd):
-    y = UTC.year
-    try:
-        t = datetime(y, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
-    except ValueError:
-        return None
-    return t if t <= NOW + 86400 else datetime(y - 1, int(mm), int(dd), tzinfo=timezone.utc).timestamp()
+    m, d = int(mm), int(dd)
+    for year in range(UTC.year, UTC.year - 9, -1):  # a leap day can be up to 8 years back
+        try:
+            t = datetime(year, m, d, tzinfo=timezone.utc).timestamp()
+        except ValueError:  # e.g. 02-29 in a non-leap year, or 02-30
+            continue
+        if t <= NOW + 86400:
+            return t
+    return None
 
 # ---------- data ----------
 def sessions():
@@ -173,7 +176,7 @@ def ask_cells():
         # asks-open preserves short rows and extra columns, so widths vary by line.
         text = StringIO(data.decode("utf-8", errors="replace"), newline=None)
         shape = [(m[1], line.strip().strip("|").count("|") + 1)
-                 for line in text if (m := re.match(r"^\|\s*(\d+[a-z]?)\s*\|", line))]
+                 for line in text if (m := re.match(r"^\|\s*(\d+[\w-]*)\s*\|", line))]
         if shape != [(r["cells"][0], len(r["cells"])) for r in records]:
             return None
         if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
@@ -196,7 +199,7 @@ def ask_cells():
             records = snapshot()
             if records is None:
                 raise ValueError("asks-open did not refresh ASKS_OPEN.json")
-        return [(r["line"], r["cells"]) for r in records if r["cells"][0].isdecimal()]
+        return [(r["line"], r["cells"]) for r in records if re.fullmatch(r"\d+[\w-]*", r["cells"][0])]
     except (OSError, ValueError) as e:
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
