@@ -53,8 +53,8 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CRSS_TMUX` | `crss` | the tmux command (`env -u TMUX tmux`: always the default server) |
 | `CRSS_NO_SYSTEMD` | `crss` | set to skip `systemd-run` scoping of new tmux sessions |
 | `CRSS_NAMES` | `crss spawn`, `crss adopt` | `auto` (default): Claude titles the session; `plain`: it is named `ah-NAME`. Any other value is an error; `--title` forces `auto`. `auto` is written to the state file as `NAMES=auto`; a state file without it (older sessions) keeps `ah-NAME` |
-| `CRSS_BY` | `crss spawn` | overrides the recorded spawner (else `CLAUDE_CODE_SESSION_ID`, else the systemd unit), shown as `by` in `crss ls --json` |
-| `CRSS_CGROUP` | `crss spawn` | cgroup file to read the caller's unit from (`/proc/self/cgroup`) |
+| `CRSS_BY` | `crss spawn`, `crss adopt` | overrides the recorded spawner (else `CLAUDE_CODE_SESSION_ID`, else the systemd unit), shown as `by` in `crss ls --json` |
+| `CRSS_CGROUP` | `crss spawn`, `crss adopt` | cgroup file to read the caller's unit from (`/proc/self/cgroup`) |
 | `CRSS_POLL` | `crss wait` | seconds between status polls (2) |
 | `CRSS_BUSY_POLL` | `crss restart --wait-idle` | seconds between polls of a busy session (15) |
 | `CRSS_BACKOFF` | restart loop | seconds to wait after a launch that failed within 30 s (300) |
@@ -65,8 +65,8 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CRSS_PRECOMPACT_IDLE` | `crss send` | seconds idle before a send compacts first (3600) |
 | `CRSS_PRECOMPACT_TOKENS` | `crss` | context tokens above which a session is big enough to compact (120000) |
 | `CRSS_PRECOMPACT_WAIT` | `crss send` | seconds to wait for that compact before refusing the send (900) |
-| `CRSS_PRECOMPACT_SWEEP_FROM` | `crss up` | seconds idle when the sweep starts considering a session (3000) |
-| `CRSS_PRECOMPACT_SWEEP_TO` | `crss up` | seconds idle after which the sweep stops (3420) |
+| `CRSS_PRECOMPACT_SWEEP_FROM` | `crss up`, `crss compact-idle` | seconds idle when the sweep starts considering a session (3000) |
+| `CRSS_PRECOMPACT_SWEEP_TO` | `crss up`, `crss compact-idle` | seconds idle after which the sweep stops (3420) |
 | `CLAUDE_SESSION_MODEL` | `crss-compat` | if set, `new-session` launches with this model instead of the one its tier picks |
 | `CRSS_BIN` | `crss-compat` | path of the `crss` script it calls (the `crss` next to it) |
 | `CRSS_WORKSPACE` | `crss-compat` | base folder `new-session` resolves a folder name under (`~/workspace`) |
