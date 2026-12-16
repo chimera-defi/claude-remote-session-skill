@@ -20,8 +20,8 @@ for sub in ls wait send restart up compact-idle; do
   check "$sub: a path name is refused without sourcing" bash -c '[ "$1" = "$2" ] && [ ! -e "$3/pwned" ]' _ "$rc" "$want" "$T/home"
 done
 
-out=$("$C" send n --file 2>&1); check "send: --file without a value is a refusal" [ "$?/$out" = "2/crss: --file needs a file" ]
-out=$("$C" send n --expect-identity 2>&1); check "send: --expect-identity without a value is a refusal" [ "$?/$out" = "2/crss: --expect-identity needs a value" ]
+out=$("$C" send n --file 2>&1); check "send: --file without a value is a refusal" [ "$?/$out" = "2/crss: send: --file needs a value" ]
+out=$("$C" send n --expect-identity 2>&1); check "send: --expect-identity without a value is a refusal" [ "$?/$out" = "2/crss: send: --expect-identity needs a value" ]
 out=$("$C" send n --file "$T" 2>&1); check "send: a directory as --file is a refusal" [ "$?/$out" = "2/crss: cannot read $T" ]
 out=$("$C" send n 2>&1); check "send: no text is a usage refusal" [ "$?/$out" = "2/crss: usage: crss send NAME (TEXT... | --file F)" ]
 out=$("$C" send n --file "$T/empty" 2>&1); check "send: an empty file is refused, not pasted as Enter" [ "$?/$out" = "2/crss: empty message; nothing sent" ]

@@ -117,6 +117,7 @@ When a task needs the operator’s signed-in Chrome, follow `operator-chrome` an
 From the checkout root, add `~/.local/bin` to your PATH and install the files.
 
 ```bash
+export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc so new shells find crss
 mkdir -p ~/.local/bin ~/.config/systemd/user
 install -m 755 scripts/crss.sh ~/.local/bin/crss
 install -m 644 systemd/crss-up.service systemd/crss-up.timer ~/.config/systemd/user/
