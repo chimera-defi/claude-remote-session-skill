@@ -550,7 +550,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then # transcript size before the paste, for local_cmd
     cw=${BASH_REMATCH[1]}; tf=$(compgen -G "$HOME/.claude/projects/*/$sid0.jsonl" | head -1 || true); [ -z "$tf" ] || sz=$(wc -c <"$tf")
   fi
-  paste_to "$n" "$tmp"
+  paste_to "$n" "$tmp" || { echo "crss: $n: could not paste the message; nothing sent" >&2; return 2; }
   case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
   # /rename T and /clear run inside the TUI and never make the session busy: confirm them by the
   # title (trimmed, as Claude stores it) or by the new session id

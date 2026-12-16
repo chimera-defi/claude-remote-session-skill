@@ -10,7 +10,8 @@ cat >"$T/tm" <<'SH'
 case "$1" in
   has-session) exit 0 ;;
   display-message) printf '%s\n' "$FAKE_PANE_PID" ;;
-  kill-session | paste-buffer | load-buffer | send-keys) echo "$1" >>"$FAKE_TM_LOG" ;;
+  kill-session | load-buffer | send-keys) echo "$1" >>"$FAKE_TM_LOG" ;;
+  paste-buffer) [ -z "${FAKE_TM_FAIL_PASTE:-}" ] || exit 1; echo "$1" >>"$FAKE_TM_LOG" ;;
   *) exit 0 ;;
 esac
 SH
@@ -39,6 +40,11 @@ ok "$rc" 2 "send to a dialog exits 2"
 has "$out" "waiting on a dialog" "send to a dialog explains why"
 grep -qE 'paste-buffer|load-buffer|send-keys' "$FAKE_TM_LOG" && { echo "FAIL send to a dialog touched the pane"; fail=1; }
 
+make_env; rec busy; : >"$FAKE_TM_LOG"
+out=$(FAKE_TM_FAIL_PASTE=1 "$C" send s hi 2>&1); rc=$?
+ok "$rc" 2 "send paste failure exits 2"
+has "$out" "could not paste" "send paste failure is refused"
+case $out in *queued*) echo "FAIL send paste failure reported queued: '$out'"; fail=1 ;; esac
 make_env; rec busy; : >"$FAKE_TM_LOG"
 out=$("$C" reap s 2>&1); rc=$?
 ok "$rc" 1 "reap busy exits 1"
