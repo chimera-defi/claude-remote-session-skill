@@ -145,6 +145,12 @@
   "hard_limit_s": 7200,
   "progress_window_s": 600,
   "poll_s": 30,
-  "subq_max_bytes": 8000
+  "subq_max_bytes": 8000,
+  "load_stop": 24,
+  "load_resume": 18
+ },
+ "sandbox": {
+  "host_repo": "your-org/your-public-repo",
+  "run_timeout_s": 1500
  }
 }
