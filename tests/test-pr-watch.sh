@@ -12,7 +12,7 @@ cat >"$T/bin/gh" <<'X'
 case "$1 $2" in
   "search prs") cat "$FAKE/search.json" ;;
   "pr view") case "$*" in *"--json state"*) echo '{"state":"MERGED","mergeCommit":{"oid":"abc1234def"}}' ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
-  "api repos/o/r/actions/workflows") [ -f "$FAKE/wfdown" ] && { echo "gh: api boom" >&2; exit 6; }; [ -f "$FAKE/wf" ] && echo '{"workflows":[{"id":5,"name":"Deploy site","path":".github/workflows/d.yml"}]}' || echo '{"workflows":[{"id":6,"name":"CI","path":"ci.yml"}]}' ;;
+  "api repos/o/r/actions/workflows") [ -f "$FAKE/wfdown" ] && { echo "gh: api boom" >&2; exit 6; }; [ -f "$FAKE/wfbad" ] && { echo '{"workflows":[{"name":"Deploy site"}]}'; exit 0; }; [ -f "$FAKE/wf" ] && echo '{"workflows":[{"id":5,"name":"Deploy site","path":".github/workflows/d.yml"}]}' || echo '{"workflows":[{"id":6,"name":"CI","path":"ci.yml"}]}' ;;
   "run list") echo '[{"headSha":"fff0000"}]' ;;
   api*) case "$2" in */compare/*) cat "$FAKE/cmp" ;; esac ;;
 esac
@@ -187,6 +187,15 @@ rm "$T/wfdown"
 python3 "$S" >/dev/null; chk "wf-fail: retry exit" $? 0
 grep -q 'o/r#7 merged' "$T/digest" || { echo "FAIL wf-fail merge not resent"; fail=1; }
 python3 "$S" >/dev/null; chk "wf-fail: retry deploy flag" "$(nflag)" 1
+# malformed workflows response is UNAVAILABLE too, state untouched
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
+rm -f "$PR_WATCH_STATE"; python3 "$S" >/dev/null; chk "wf-bad: seed exit" $? 0
+echo '[]' >"$T/search.json"; touch "$T/wfbad"; cp "$PR_WATCH_STATE" "$T/state.before"
+python3 "$S" >/dev/null 2>"$T/err"; chk "wf-bad: exit" $? 1
+grep -q 'UNAVAILABLE.*not an object' "$T/err" || { echo "FAIL wf-bad err"; fail=1; }
+grep -q Traceback "$T/err" && { echo "FAIL wf-bad traceback"; fail=1; }
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL wf-bad state changed"; fail=1; }
+rm -f "$T/wfbad"
 # corrupt state (valid JSON, not an object) is UNAVAILABLE without a traceback and stays untouched
 rm -f "$T/wf"; printf '[]' >"$PR_WATCH_STATE"; cp "$PR_WATCH_STATE" "$T/state.before"
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
@@ -194,4 +203,14 @@ python3 "$S" >/dev/null 2>"$T/err"; chk "bad-state: exit" $? 1
 grep -q 'UNAVAILABLE' "$T/err" || { echo "FAIL bad-state no UNAVAILABLE"; fail=1; }
 grep -q Traceback "$T/err" && { echo "FAIL bad-state traceback"; fail=1; }
 cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL bad-state changed"; fail=1; }
+printf '{"_pending":{}}' >"$PR_WATCH_STATE"; cp "$PR_WATCH_STATE" "$T/state.before"
+python3 "$S" >/dev/null 2>"$T/err"; chk "bad-state shape: exit" $? 1
+grep -q 'UNAVAILABLE' "$T/err" || { echo "FAIL bad-state shape no UNAVAILABLE"; fail=1; }
+grep -q Traceback "$T/err" && { echo "FAIL bad-state shape traceback"; fail=1; }
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL bad-state shape changed"; fail=1; }
+printf '{"_deploy":{"o/r#7":{"sha":"a","title":"t","seen":"x","wf":5,"t":0}}}' >"$PR_WATCH_STATE"; cp "$PR_WATCH_STATE" "$T/state.before"
+python3 "$S" >/dev/null 2>"$T/err"; chk "bad-state deploy shape: exit" $? 1
+grep -q 'UNAVAILABLE' "$T/err" || { echo "FAIL bad-state deploy shape no UNAVAILABLE"; fail=1; }
+grep -q Traceback "$T/err" && { echo "FAIL bad-state deploy shape traceback"; fail=1; }
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL bad-state deploy shape changed"; fail=1; }
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail

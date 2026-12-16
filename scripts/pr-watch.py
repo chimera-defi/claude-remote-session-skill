@@ -76,6 +76,9 @@ def deploy_wf(repo, cache):
         ws = root.get("workflows") or []
         if not isinstance(ws, list):
             raise ValueError("workflows is not a list")
+        for w in ws:
+            if not isinstance(w, dict) or "id" not in w:
+                raise ValueError("workflow entry is not an object")
         cache[repo] = next((w["id"] for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
     return cache[repo]
 
@@ -146,6 +149,21 @@ def main():
             with open(STATE) as f: old = json.load(f)
             if not isinstance(old, dict):
                 raise ValueError("state is not an object")
+            if not isinstance(old.get("_deploy", {}), dict) or not isinstance(old.get("_pending", []), list):
+                raise ValueError("state _deploy or _pending has the wrong type")
+            for ref, ent in old.items():
+                if ref.startswith("_"):
+                    continue
+                if not isinstance(ent, dict) or not all(isinstance(ent.get(k), str) for k in ("title", "checks", "review")):
+                    raise ValueError(f"state entry {ref} is malformed")
+            for ref, e in old.get("_deploy", {}).items():
+                if not (isinstance(e, dict) and isinstance(e.get("sha"), str) and isinstance(e.get("title"), str)
+                        and isinstance(e.get("wf"), (int, str)) and not isinstance(e.get("wf"), bool)
+                        and isinstance(e.get("seen"), int) and not isinstance(e.get("seen"), bool)
+                        and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool)):
+                    raise ValueError(f"state _deploy entry {ref} is malformed")
+            if any(not isinstance(x, str) for x in old.get("_pending", [])):
+                raise ValueError("state _pending entry is malformed")
         dep = (old or {}).pop("_deploy", {}) if old is not None else {}
         pending = (old or {}).pop("_pending", []) if old is not None else []
         msgs, keep, merged = changes(old, new) if old is not None else ([], {}, [])

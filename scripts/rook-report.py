@@ -238,6 +238,12 @@ def timers(names):
         tl = json.loads(sh("systemctl", "--user", "list-timers", "--all", "--output=json") or "[]")
         if not isinstance(tl, list):
             raise ValueError("not a list")
+        for t in tl:
+            if not isinstance(t, dict) or not isinstance(t.get("unit"), str):
+                raise ValueError("malformed timer entry")
+            nx = t.get("next")
+            if nx is not None and (isinstance(nx, bool) or not isinstance(nx, (int, float))):
+                raise ValueError("malformed timer next")
     except ValueError as e:
         FAILED.setdefault("systemctl", f"UNAVAILABLE: systemctl --user list-timers malformed output: {e}")
         tl = []
@@ -291,6 +297,9 @@ def prs(cap=25, fetch=200):
         found = json.loads(raw or "[]")
         if not isinstance(found, list):
             raise ValueError("not a list")
+        for p in found:
+            if not isinstance(p, dict) or not isinstance(p.get("repository"), dict) or "number" not in p or not isinstance(p.get("title"), str):
+                raise ValueError("malformed PR row")
     except ValueError as e:
         FAILED.setdefault("gh", f"UNAVAILABLE: gh search prs malformed output: {e}"); return []
     out = []
@@ -302,6 +311,16 @@ def prs(cap=25, fetch=200):
                               "statusCheckRollup,reviewDecision,mergeable") or "{}")
             if not isinstance(v, dict):
                 raise ValueError("not an object")
+            rollup = v.get("statusCheckRollup")
+            if rollup is not None:
+                if not isinstance(rollup, list) or any(not isinstance(c, dict) for c in rollup):
+                    raise ValueError("bad statusCheckRollup")
+                if any(c.get(k) is not None and not isinstance(c.get(k), str)
+                       for c in rollup for k in ("conclusion", "state", "status")):
+                    raise ValueError("bad statusCheckRollup")
+            rev = v.get("reviewDecision")
+            if rev is not None and not isinstance(rev, str):
+                raise ValueError("bad reviewDecision")
         except ValueError as e:
             FAILED.setdefault("gh", f"UNAVAILABLE: gh pr view malformed output: {e}")
             v = {}
