@@ -14,12 +14,22 @@ tg.ADDRESS += f"-test-{os.getpid()}"
 tg.TIMEOUT = 2
 event = dict(hook_event_name="PermissionRequest", session_id="demo", cwd="/work",
              permission_mode="default", tool_name="Bash", tool_input={"command":"make test"})
-for raw in ("{", "{}", json.dumps(dict(event, permission_mode="bypassPermissions",
-                                       tool_input={"command":"cd work && rm file"})),
-            json.dumps(dict(event, permission_mode="bypassPermissions",
-                            tool_input={"command":"r''m -rf ."})),
-            json.dumps(dict(event, permission_mode="bypassPermissions",
-                            tool_input={"command":"r\\m -rf ."}))):
+def denied(ev):
+    try:
+        tg.prompt(ev)
+    except ValueError:
+        return True
+    return False
+bypass = dict(event, permission_mode="bypassPermissions")
+for cmd in ("cd work && rm file", "r''m -rf .", "r\\m -rf .", "r\\\nm -rf .",
+            "r$''m -rf .", "$'rm' -rf .", 'r"m" -rf .', "\\rm -rf .",
+            "$'\\x72\\x6d' -rf .", "r$'\\x6d' -rf .", "$'\\162\\155' -rf .",
+            "$'\\u0072\\u006d' -rf ."):
+    assert denied(dict(bypass, tool_input={"command":cmd})), cmd
+assert not denied(dict(bypass, tool_input={"command":"echo make test"}))
+assert not denied(dict(event, tool_input={"command":"rm file"}))
+for raw in ("{", "{}", json.dumps(dict(bypass, tool_input={"command":"rm file"})),
+            json.dumps(dict(bypass, tool_input={"command":"r''m -rf ."}))):
     out = subprocess.run([sys.executable, "-IB", path], input=raw, text=True,
                          check=True, capture_output=True, timeout=3)
     assert not out.stderr and json.loads(out.stdout) == {"hookSpecificOutput":{
