@@ -1,2 +1,6 @@
 # Publish-registry metadata; per-host, not source content.
 _meta.json
+
+# Python bytecode
+__pycache__/
+*.pyc
