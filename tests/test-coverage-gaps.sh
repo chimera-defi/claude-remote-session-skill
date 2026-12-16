@@ -45,6 +45,14 @@ out=$(FAKE_TM_FAIL_PASTE=1 "$C" send s hi 2>&1); rc=$?
 ok "$rc" 2 "send paste failure exits 2"
 has "$out" "could not paste" "send paste failure is refused"
 case $out in *queued*) echo "FAIL send paste failure reported queued: '$out'"; fail=1 ;; esac
+make_env; rec idle; mkdir -p "$HOME/.claude/projects/p"
+printf '{"type":"assistant","message":{"stop_reason":"end_turn","usage":{"input_tokens":5,"cache_read_input_tokens":200000,"cache_creation_input_tokens":0}}}\n' >"$HOME/.claude/projects/p/$SID.jsonl"
+touch -d '-2 hours' "$HOME/.claude/projects/p/$SID.jsonl"; : >"$FAKE_TM_LOG"
+out=$(FAKE_TM_FAIL_PASTE=1 CRSS_PRECOMPACT_WAIT=5 "$C" send s hi 2>&1); rc=$?
+ok "$rc" 2 "precompact paste failure exits 2"
+has "$out" "could not paste /compact" "precompact paste failure is refused, not reported as unfinished"
+case $out in *"did not finish"*) echo "FAIL precompact paste failure waited: '$out'"; fail=1 ;; esac
+rm -rf "$HOME/.claude/projects/p"
 make_env; rec busy; : >"$FAKE_TM_LOG"
 out=$("$C" reap s 2>&1); rc=$?
 ok "$rc" 1 "reap busy exits 1"

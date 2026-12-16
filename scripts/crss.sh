@@ -511,7 +511,9 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
   [ $(($(date +%s) - t)) -ge "${CRSS_PRECOMPACT_IDLE:-3600}" ] && [ "${tok:-0}" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] || return 0
   echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
-  sz=$(wc -c <"$f"); printf /compact >"$2.c"; paste_to "$n" "$2.c"; rm -f "$2.c"
+  sz=$(wc -c <"$f"); printf /compact >"$2.c"
+  paste_to "$n" "$2.c" || { rm -f "$2.c"; echo "crss: $n: could not paste /compact; message not sent" >&2; return 2; }
+  rm -f "$2.c"
   for _ in $(seq "${CRSS_PRECOMPACT_WAIT:-900}"); do
     t=$(tail -c +$((sz + 1)) "$f" | grep -c '"subtype":"compact_boundary"' || true)
     if [ "${t:-0}" -gt 0 ] && [ "$(status_of "$n")" = idle ]; then return 0; fi
