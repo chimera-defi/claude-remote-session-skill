@@ -253,6 +253,10 @@ check "--title: first launch names the session" argq n4 'index("--remote-control
 "$C" send n4 hi >/dev/null; idle n4; "$C" restart n4 >/dev/null
 check "--title: resume uses the bare flag" argq n4 'index("--remote-control") as $i | .[$i+1]=="--resume" and index("-n")==null'
 check "ls title: falls back to the spawn title" [ "$(tj n4)" = "Fix the thing" ]
+printf 'DIR=%q\nSID=%s\nTITLE=%q\n' "$T/work" "$(cat /proc/sys/kernel/random/uuid)" $'Bad\nTitle\tTab' >"$CRSS_STATE/tb.env"
+check "ls title: a missing transcript sanitizes the fallback" bash -c '[ "$('"$C"' ls tb --json | jq length)" = 1 ] && [ "$('"$C"' ls tb --json | jq -r ".[0].title")" = "Bad Title Tab" ]'
+check "ls: a fallback title stays on one plain row" [ "$(wc -l < <("$C" ls tb))" = 1 ]
+rm -f "$CRSS_STATE/tb.env"
 "$C" spawn cm1 "$T/work" --code-mode --title "Worker bee" >/dev/null; idle cm1
 cmv() { grep -F "$(sidf "$1")" "$FAKE_LOG.cm" | tail -1 | cut -c1-1; } # NAME: CODE_MODE value the last launch saw
 check "code-mode: no --remote-control, -n title, session id kept" argq cm1 'index("--remote-control")==null and (index("-n") as $i | .[$i+1]=="Worker bee") and index("--session-id")!=null'
