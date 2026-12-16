@@ -26,6 +26,7 @@ crss peek NAME [LINES]           # "NAME STATUS TITLE" line + last LINES (30) no
 crss wait NAME... [--timeout S]  # until each is idle or parked, on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other (a NAME that is no session is refused at once)
 crss restart NAME... | --all [--wait-idle]
 crss up [NAME...]                # start what should be running and isn't
+crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it)
 crss reap NAME [--force]
 ```
 
@@ -64,7 +65,7 @@ is away. `adopt` refuses a `live` one (and one written to in the last 2 minutes)
 pid first, and don't reopen an adopted conversation in the app. The rules are `others()` and
 `cmd_adopt` in `scripts/crss.sh`, pinned by section 8 of `tests/test-crss.sh`.
 
-- **spawn:** NAME is lowercase letters, digits and dashes. `--worktree` makes
+- **spawn:** NAME is lowercase letters, digits and dashes, starting with a letter or digit. `--worktree` makes
   `~/.claude/worktrees/NAME` on branch `session/NAME` from `origin/main` (from `HEAD` when the repo
   has no `origin/main`); use it for any session that commits in a shared repo. `--brief` is the first prompt: a finish line, a stop rule and the
   anti-patterns that apply, not steps (`handoff/SKILL.md`). Launch arguments start from
@@ -153,4 +154,4 @@ directly (the socket is `messagingSocketPath` in `~/.claude/sessions/<pid>.json`
 
 ## Launcher report
 
-`python3 scripts/rook-report.py [fleet|clusters|timers|timercost|money|prs|branches|asks|blockers|forgotten|all]` prints one report for the launcher: sessions by cluster (state, model, idle, title, spawner), roll-up with open ASKS per cluster, the next dated timers and whether they wake a session, 48 h timer wake cost, cash/order to-dos, open PRs with check state (`gh`), sessions with unpushed or dirty git work, open ASKS and overdue deadlines, unchecked operator to-dos, and forgotten items. Read-only; it reads `crss ls --json`, the ledger folder (`LAUNCHER_LEDGER`, default `~/.sessions/launcher-ledger`), `CRSS_STATE` and `systemctl --user`. Every item ends with its source file:line. Test: `tests/test-rook-report.sh`.
+`python3 scripts/rook-report.py [fleet|clusters|timers|timercost|money|prs|branches|asks|blockers|forgotten|all]` prints one report for the launcher: sessions by cluster (state, model, idle, title, spawner), roll-up with open ASKS per cluster, the next dated timers and whether they wake a session, 48 h timer wake cost, cash/order to-dos, open PRs with check state (`gh`), sessions with unpushed or dirty git work, open ASKS and overdue deadlines, unchecked operator to-dos, and forgotten items. It changes nothing in the fleet or the repo (it runs `asks-open` to refresh a stale `ASKS_OPEN.json`); it reads `crss ls --json`, the ledger folder (`LAUNCHER_LEDGER`, default `~/.sessions/launcher-ledger`), `CRSS_STATE` and `systemctl --user`. Every ledger item ends with its source file:line. Test: `tests/test-rook-report.sh`.
