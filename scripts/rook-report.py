@@ -121,7 +121,7 @@ def sessions():
     for s in data:
         n = s["name"]
         env = "\n".join(lines(f"{STATE}/{n}.env"))
-        m = re.search(r"--model\s+(\S+)", env)
+        m = re.search(r"--model(?:=|\s+)([^\s)]+)", env)
         model = (m.group(1) if m else "default").replace("claude-", "")
         d = s.get("dir") if isinstance(s.get("dir"), str) else ""
         slug = re.sub(r"[/.]", "-", d)

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Input validation for crss and its compat names: no tmux server; a stub CRSS_TMUX.
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/state" "$T/home" "$T/bin"
+export HOME=$T/home CRSS_STATE=$T/state CRSS_CONFIG=$T/none CRSS_TMUX=true
+F=0
+check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
+
+printf 'DIR=/tmp\nSID=x\nARGS=()\n' >"$T/state/n.env"
+printf 'touch "$HOME/pwned"\n' >"$T/victim.env"
+: >"$T/empty"
+
+out=$(timeout 10 "$C" peek ../victim 2>&1); check "peek: a path name is refused and not sourced" bash -c '[ "$1" = 2 ] && [ ! -e "$2/pwned" ] && [[ $3 == *"no such session"* ]]' _ "$?" "$T/home" "$out"
+out=$(timeout 10 "$C" reap ../victim 2>&1); check "reap: a path name is refused and its file kept" bash -c '[ "$1" = 1 ] && [ -f "$2/victim.env" ] && [ ! -e "$3/pwned" ]' _ "$?" "$T" "$T/home"
+for sub in ls wait send restart up compact-idle; do
+  out=$(timeout 10 "$C" "$sub" ../victim 2>&1); rc=$?
+  case $sub in ls | wait | send) want=2 ;; *) want=1 ;; esac
+  check "$sub: a path name is refused without sourcing" bash -c '[ "$1" = "$2" ] && [ ! -e "$3/pwned" ]' _ "$rc" "$want" "$T/home"
+done
+
+out=$("$C" send n --file 2>&1); check "send: --file without a value is a refusal" [ "$?/$out" = "2/crss: --file needs a file" ]
+out=$("$C" send n --expect-identity 2>&1); check "send: --expect-identity without a value is a refusal" [ "$?/$out" = "2/crss: --expect-identity needs a value" ]
+out=$("$C" send n --file "$T" 2>&1); check "send: a directory as --file is a refusal" [ "$?/$out" = "2/crss: cannot read $T" ]
+out=$("$C" send n 2>&1); check "send: no text is a usage refusal" [ "$?/$out" = "2/crss: usage: crss send NAME (TEXT... | --file F)" ]
+out=$("$C" send n --file "$T/empty" 2>&1); check "send: an empty file is refused, not pasted as Enter" [ "$?/$out" = "2/crss: empty message; nothing sent" ]
+out=$("$C" send n "" 2>&1); check "send: an empty string is refused" [ "$?/$out" = "2/crss: empty message; nothing sent" ]
+out=$("$C" spawn n "$T" --brief "$T" 2>&1); check "spawn: a directory as --brief is refused" [ "$?/$out" = "1/crss: cannot read $T" ]
+
+ln -s "$ROOT/scripts/crss-compat.sh" "$T/bin/new-session"
+out=$(CRSS_BIN="$C" "$T/bin/new-session" work --alias 2>&1); check "new-session: a flag without its value is refused" [ "$?/$out" = "2/new-session: --alias needs a value" ]
+out=$(CRSS_BIN="$C" "$T/bin/new-session" work --alias Foo --dry-run 2>&1); check "new-session: --alias with a value is still accepted" bash -c '[[ $1 == SESSION=ah_foo-* ]]' _ "$out"
+exit $F
