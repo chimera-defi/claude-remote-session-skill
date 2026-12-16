@@ -78,7 +78,7 @@ status_of() { # NAME [record json]
 # /clear and in-TUI /resume change the session id; follow the live record
 sync_sid() { # NAME [live session id, when the caller already has it]
   local s; load "$1"; s=${2-$(field "$1" sessionId)}
-  if [ -n "$s" ] && [ "$s" != "$SID" ]; then sed -i "s|^SID=.*|SID=$s|" "$(envf "$1")"; SID=$s; fi
+  if [[ $s =~ $UUID ]] && [ "$s" != "$SID" ]; then sed -i "s|^SID=.*|SID=$s|" "$(envf "$1")"; SID=$s; fi
 }
 # a local slash command (/mcp ...) starts no turn: confirm it from the transcript lines added after the
 # paste (their <command-name> tag); print the first line of its <local-command-stdout>, if any
