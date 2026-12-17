@@ -8,7 +8,7 @@
    "cap": 12,
    "time_limit_s": 1800,
    "cost": "paid gateway plan; meter sets pace",
-   "trailer": "DeepSeek V4.1 Flash <noreply@deepseek.com>"
+   "trailer": "DeepSeek V4.1 Flash <noreply@example.com>"
   },
   "free": {
    "tool": "opencode",
@@ -18,7 +18,7 @@
    "cap": 0,
    "time_limit_s": 3600,
    "cost": "zen free, zero retention",
-   "trailer": "DeepSeek V4.1 Flash Free <noreply@deepseek.com>"
+   "trailer": "DeepSeek V4.1 Flash Free <noreply@example.com>"
   },
   "hy4free": {
    "tool": "opencode",
@@ -28,7 +28,7 @@
    "cap": 0,
    "time_limit_s": 3600,
    "cost": "zen free, zero retention",
-   "trailer": "Hy4 Flash Free <noreply@opencode.ai>"
+   "trailer": "Hy4 Flash Free <noreply@example.com>"
   },
   "mimofree": {
    "tool": "opencode",
@@ -38,7 +38,7 @@
    "cap": 0,
    "time_limit_s": 1800,
    "cost": "zen free; provider keeps requests",
-   "trailer": "MiMo V2.6 Flash Free <noreply@xiaomi.com>"
+   "trailer": "MiMo V2.6 Flash Free <noreply@example.com>"
   },
   "savant": {
    "tool": "opencode",
@@ -48,7 +48,7 @@
    "cap": 2,
    "time_limit_s": 3600,
    "cost": "zen free; provider keeps requests",
-   "trailer": "SubQ Savant 1.4 <noreply@subq.ai>"
+   "trailer": "SubQ Savant 1.4 <noreply@example.com>"
   },
   "savantgo": {
    "tool": "opencode",
@@ -58,7 +58,7 @@
    "cap": 2,
    "time_limit_s": 3600,
    "cost": "Go gateway free model; own pause key",
-   "trailer": "SubQ Savant 1.4 <noreply@subq.ai>"
+   "trailer": "SubQ Savant 1.4 <noreply@example.com>"
   },
   "devin": {
    "tool": "devin",
@@ -70,12 +70,12 @@
    "cost": "agent plan; swe-2-1 free",
    "light_model": "swe-2-1",
    "trailer_by_model": {
-    "swe-2-1": "Devin SWE 2.1 <noreply@cognition.ai>",
-    "swe-2-1-low": "Devin SWE 2.1 Low <noreply@cognition.ai>",
-    "swe-2-1-medium": "Devin SWE 2.1 Medium <noreply@cognition.ai>",
-    "swe-2-1-high": "Devin SWE 2.1 High <noreply@cognition.ai>",
-    "swe-2-1-xhigh": "Devin SWE 2.1 XHigh <noreply@cognition.ai>",
-    "swe-2-1-max": "Devin SWE 2.1 Max <noreply@cognition.ai>"
+    "swe-2-1": "Devin SWE 2.1 <noreply@example.com>",
+    "swe-2-1-low": "Devin SWE 2.1 Low <noreply@example.com>",
+    "swe-2-1-medium": "Devin SWE 2.1 Medium <noreply@example.com>",
+    "swe-2-1-high": "Devin SWE 2.1 High <noreply@example.com>",
+    "swe-2-1-xhigh": "Devin SWE 2.1 XHigh <noreply@example.com>",
+    "swe-2-1-max": "Devin SWE 2.1 Max <noreply@example.com>"
    }
   },
   "grok": {
@@ -86,7 +86,7 @@
    "cap": 1,
    "time_limit_s": 1800,
    "cost": "Grok plan",
-   "trailer": "Grok <noreply@x.ai>"
+   "trailer": "Grok <noreply@example.com>"
   },
   "subq": {
    "tool": "subq",
@@ -96,7 +96,7 @@
    "cap": 2,
    "time_limit_s": 600,
    "cost": "direct API 0.10 in / 0.50 out per M tokens, 2 USD cap",
-   "trailer": "SubQ <noreply@subq.ai>"
+   "trailer": "SubQ <noreply@example.com>"
   }
  },
  "kinds": {
