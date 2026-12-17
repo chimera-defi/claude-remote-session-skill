@@ -7,18 +7,19 @@ LED=${LAUNCHER_LEDGER:-$HOME/.sessions/launcher-ledger}
 PROJ=${CLAUDE_PROJECTS:-$HOME/.claude/projects}
 HOURS=${REAP_IDLE_HOURS:-2}
 [[ $HOURS =~ ^[0-9]+$ ]] || { echo "reap-idle-report: bad REAP_IDLE_HOURS: $HOURS" >&2; exit 2; }
+HOURS=$((10#$HOURS)) # decimal: a leading zero (08) is not octal
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "$T"' EXIT
 open="$T/open-rows"
 : >"$open"
 
-# Open ASKS rows: numeric table rows not marked closed/archived/done/merged/etc.
+# Open ASKS rows: numeric table rows (leading pipe optional) not marked closed/archived/done/merged/etc.
 if [ -r "$LED/ASKS.md" ]; then
   awk '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    /^\|/ {
+    /^[ \t]*\|/ || /^[ \t]*[0-9]+[a-z]?[ \t]*\|/ {
       raw = $0
-      line = raw; sub(/^\|[ \t]*/, "", line); sub(/[ \t]*\|[ \t]*$/, "", line)
+      line = raw; sub(/^[ \t]*\|?[ \t]*/, "", line); sub(/[ \t]*\|[ \t]*$/, "", line)
       n = split(line, c, "|")
       if (tolower(trim(c[1])) == "id") {
         state_col = 0
@@ -49,10 +50,16 @@ if [ -r "$LED/FLEET_TASKS.md" ]; then
 fi
 
 json=$(crss ls --json) || exit 1
-if ! jq -e 'type == "array" and all(.[]; type == "object" and (.name | type) == "string")' >/dev/null 2>&1 <<<"$json"; then
+if ! jq -e 'type == "array" and all(.[]; type == "object"
+    and (.name | type) == "string"
+    and (.status == null or (.status | type) == "string")
+    and (.dir == null or (.dir | type) == "string")
+    and (.sid == null or (.sid | type) == "string"))' >/dev/null 2>&1 <<<"$json"; then
   echo "reap-idle-report: crss ls --json did not return a JSON array of sessions" >&2
   exit 1
 fi
+rows=$(printf '%s' "$json" | jq -r '.[] | select(.status == "idle") | [.name, .dir, .sid] | @tsv') || {
+  echo "reap-idle-report: crss ls --json rows could not be read" >&2; exit 1; }
 now=$(date +%s)
 out="$T/out"
 : >"$out"
@@ -67,5 +74,5 @@ while IFS=$'\t' read -r name dir sid; do
   esc=$(printf '%s' "$name" | sed 's/[][\.^$*+?(){}|]/\\&/g')
   if grep -Eq "(^|[^A-Za-z0-9_-])${esc}([^A-Za-z0-9_-]|\$)" "$open"; then continue; fi
   printf 'crss reap %s\n' "$name" >>"$out"
-done < <(printf '%s' "$json" | jq -r '.[] | select(.status == "idle") | [.name, .dir, .sid] | @tsv')
+done <<<"$rows"
 sort "$out"
