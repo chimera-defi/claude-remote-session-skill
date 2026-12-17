@@ -33,7 +33,6 @@ cd claude-remote-session-skill
 export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc so new shells find crss
 mkdir -p ~/.claude/skills
 ln -sT "$PWD" ~/.claude/skills/gstack-session-spawn
-export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc so new shells find crss
 ```
 
 If the link already exists, check its target before continuing. From the checkout, follow
