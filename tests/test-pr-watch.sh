@@ -73,6 +73,7 @@ cat >"$T/asks.md" <<'X'
 | A1 | ship PR 7 | open |
 | A2 | PR #7 in r | OPEN |
 | A3 | PR 7 | DONE |
+| A4 | ship PR 7 | closed |
 X
 rm "$PR_WATCH_STATE"; echo "[]" >"$T/search.json"; python3 "$S" >/dev/null
 touch "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; rm -f "$T/flags"; n=$(dcalls)
@@ -81,6 +82,7 @@ grep -qF 'possible: ASKS A1 still open after o/r#7 merged (row names no repo)' "
 if ! grep -qF 'ASKS A2 still open after o/r#7 merged' "$T/flags"; then echo "FAIL plain flag"; fail=1
 elif grep -q 'possible: ASKS A2' "$T/flags"; then echo "FAIL plain flag"; fail=1; fi
 grep -q 'A3' "$T/flags" && { echo "FAIL DONE row flagged"; fail=1; }
+grep -q 'A4' "$T/flags" && { echo "FAIL closed row flagged"; fail=1; }
 chk "first run: asks only, no deploy flag" "$(nflag)" 2; if ! grep -q '_deploy' "$PR_WATCH_STATE" || ! grep -q abc1234def "$PR_WATCH_STATE"; then echo "FAIL no pending entry"; fail=1; fi
 python3 "$S" >/dev/null; chk "second run flags undeployed" "$(nflag)" 3
 grep -qF 'o/r#7 merged abc1234 but not deployed (last deploy fff0000): Add x' "$T/flags" || { echo "FAIL deploy flag text"; fail=1; }
