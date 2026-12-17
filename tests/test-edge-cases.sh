@@ -19,6 +19,16 @@ for opt in --alias --tier --task-type --task-file --launcher --tier-reason; do
   chkrc "new-session $opt missing value" "$rc" 2
   check "new-session $opt missing value message" grep -q -- "$opt needs a value" <<<"$out"
 done
+mkdir -p "$T/chome/workspace/proj"
+printf 'victim\n' >"$T/cvictim"
+mkdir -p "$T/chome/.sessions"
+ln -s "$T/cvictim" "$T/chome/.sessions/session-starts.log"
+printf '#!/bin/sh\ncase "$1" in ls) echo "[]" ;; spawn) exit 0 ;; esac\n' >"$T/bin/fake-crss"
+chmod +x "$T/bin/fake-crss"
+HOME="$T/chome" CRSS_BIN="$T/bin/fake-crss" "$T/bin/new-session" proj workspace --alias ctest >/dev/null 2>&1
+check "new-session: starts log symlink not followed" [ "$(cat "$T/cvictim")" = victim ]
+check "new-session: starts log is a regular file" bash -c "[ -f '$T/chome/.sessions/session-starts.log' ] && [ ! -L '$T/chome/.sessions/session-starts.log' ]"
+check "new-session: starts log records session" grep -q 'session=ah_ctest-' "$T/chome/.sessions/session-starts.log"
 
 # crss send: missing --file / --expect-identity operand is refused (2), never an unbound variable.
 mkdir -p "$T/st"; : >"$T/st/x.env"

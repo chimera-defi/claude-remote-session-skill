@@ -52,6 +52,8 @@ git init -q -b main "$other"
 git -C "$other" commit -q --allow-empty -m other
 GIT_COMMITTER_DATE=$OLD git -C "$other" branch tmp-old
 GIT_COMMITTER_DATE=$OLD git -C "$other" branch 'tmp-odd;name'
+# A crafted branch beginning with a git option must stay a revision, not write a file.
+GIT_COMMITTER_DATE=$OLD git -C "$T/ws/r" update-ref "refs/heads/--output=$T/ws/tmp-wa-pwn" tmp-old
 cat >"$T/gh.json" <<'EOF'
 [
   {
@@ -114,6 +116,8 @@ grep -Fq "git -C '$other' branch -d 'tmp-odd;name'" <<<"$o" || {
   fail=1
 }
 chk "old DNM branch" 'unrelated: PR .*pull/7 "Check the audit" open over 24h with a scratch marker; its owner decides' 1
+chk "option-looking branch suggestion is terminated" 'branch -d -- --output=[^ ]*tmp-wa-pwn' 1
+[ ! -e "$T/ws/tmp-wa-pwn" ] || { echo "FAIL branch name wrote a file through git rev-list"; fail=1; }
 chk "scratch marker in title only" 'pull/8' 0
 chk "no PR close advice" 'gh pr close' 0
 chk "successful gh has no skip notice" 'PR check skipped' 0
