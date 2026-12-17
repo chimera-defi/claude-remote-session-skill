@@ -58,12 +58,25 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 && wt=(--worktree)
   # a launcher that is a session gets reports back; any other says how in the brief
   if [ -n "$brief" ] && [ -n "$launcher" ] && [[ $taken == *$'\n'$(base "$launcher")$'\n'* ]]; then
-    t=$(mktemp); trap 'rm -f "$t"' EXIT; { printf 'Launcher: %s. Send questions and your final report with: session-send %s --file F\n\n' "$launcher" "$launcher"; cat "$brief"; } >"$t"; brief=$t
+    t=$(mktemp); trap 'rm -f "$t"' EXIT; { printf 'Launcher: %s. Send questions and your final report with: session-send %s --file F\n\n' "$launcher" "$launcher"; cat -- "$brief"; } >"$t"; brief=$t
   fi
   if [ -n "$brief" ]; then b=(--brief "$brief"); fi
   "$CRSS" spawn "$name" "$dir" "${wt[@]}" "${b[@]}" -- "${m[@]}" >/dev/null # spawn keeps its own copy of the brief
   dir=$(ls_field "$name" dir)
-  mkdir -p "$HOME/.sessions"; echo "[$(date -u +%FT%TZ)] session=ah_$name rundir=$dir" >>"$HOME/.sessions/session-starts.log"
+  mkdir -p "$HOME/.sessions"
+  python3 - "$HOME/.sessions/session-starts.log" "[$(date -u +%FT%TZ)] session=ah_$name rundir=$dir" <<'PY'
+import errno, os, sys
+path, line = sys.argv[1], sys.argv[2] + "\n"
+flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+try:
+    fd = os.open(path, flags, 0o600)
+except OSError as e:
+    if e.errno != errno.ELOOP: raise
+    os.unlink(path)
+    fd = os.open(path, flags, 0o600)
+with os.fdopen(fd, "a") as f:
+    f.write(line)
+PY
   echo "SESSION=ah_$name"; echo "RUNDIR=$dir"
 }
 

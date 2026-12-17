@@ -31,16 +31,16 @@ CRSS_NAMES=auto|plain (spawn; default auto): Claude titles the session itself, o
 H
 }
 die() { echo "crss: $*" >&2; exit 1; }
-valid_name() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; }
 tm() { $CRSS_TMUX "$@"; }
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
-need() { valid_name "$1" || die "bad name: '$1'"; [ -f "$(envf "$1")" ] || die "no such session: $1"; }
-known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; [ -f "$(envf "$1")" ] || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
+env_ok() { [ -f "$(envf "$1")" ] && [ ! -L "$(envf "$1")" ]; } # regular state files only: never source or edit through a symlink
+need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1"; }
+known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
 load() { need "$1"; DIR='' WT='' SID='' BRIEF='' CODE_MODE='' NAMES='' TITLE='' BY=''; CMD=() ARGS=() ENVS=(); . "$(envf "$1")"; }
 names() {
   if [ $# -gt 0 ]; then local n; for n; do valid_name "$n" || die "bad name: '$n'"; done; printf '%s\n' "$@"; return; fi
-  local f b; for f in "$CRSS_STATE"/*.env; do [ -e "$f" ] || continue; b=$(basename "$f" .env); valid_name "$b" && printf '%s\n' "$b"; done; return 0
+  local f b; for f in "$CRSS_STATE"/*.env; do env_ok "$(basename "$f" .env)" || continue; b=$(basename "$f" .env); valid_name "$b" && printf '%s\n' "$b"; done; return 0
 }
 
 # claude pid: the pane process or a descendant that has a session record
@@ -93,10 +93,10 @@ local_cmd() { # FILE BYTES-BEFORE /WORD
 # title from a transcript file: latest custom title, else latest AI title, else the fallback
 title_file() { # FILE [FALLBACK]
   local t=${2:-} ls=''
-  [ -f "$1" ] || { printf '%s\n' "${t//[$'\t\n']/ }"; return 0; }
+  [ -f "$1" ] || { t=${t//[$'\t\n']/ }; printf '%s\n' "${t//[[:cntrl:]]/ }"; return 0; }
   ls=$(tail -n 400 "$1" | { grep -E '^\{"type":"(custom|ai)-title"' || true; } || true)
   [ -z "$ls" ] || t=$(jq -rRn '[inputs | fromjson?] | (map(.customTitle // empty) | last) // (map(.aiTitle // empty) | last) // empty' <<<"$ls" 2>/dev/null || true)
-  t=${t:-${2:-}}; printf '%s\n' "${t//[$'\t\n']/ }"
+  t=${t:-${2:-}}; t=${t//[$'\t\n']/ }; printf '%s\n' "${t//[[:cntrl:]]/ }"
 }
 # session title: from the transcript tail, else the spawn title
 title_of() { # NAME [session id]; with or without an env file
@@ -109,7 +109,7 @@ by_of() { # recorded caller: a crss session's NAME, else a transcript title, els
   local f t; [ -n "$1" ] || return 0; f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
   if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
 }
-flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; printf '%s' "${s//$'\r'/ }"; }
+flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; s=${s//$'\r'/ }; printf '%s' "${s//[[:cntrl:]]/ }"; }
 paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
   tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
   sleep 0.3
@@ -157,7 +157,7 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
       {f: null, n: 0, row: null, ctitle: null, atitle: null, out: null};
       if ($line | startswith("\u001e")) then
         .out = (if .f != null and .row != null then
-          [.f, .row[0], .row[1], .row[2], .row[3], ((.ctitle // .atitle // "") | gsub("[\t\n\r]"; " "))] | join("\t")
+          [.f, .row[0], .row[1], .row[2], .row[3], ((.ctitle // .atitle // "") | gsub("[[:cntrl:]]"; " "))] | join("\t")
         else null end)
         | .f = ($line[1:]) | .n = 0 | .row = null | .ctitle = null | .atitle = null
       else
@@ -176,8 +176,8 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
                   .row = [
                     (if $o.type == "assistant" and $o.message.stop_reason == "end_turn" then "ended" else "cut" end),
                     (($o.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0),
-                    ($o.entrypoint // "" | if . == "" then "-" else . end | gsub("[\t\n\r]"; " ")),
-                    ($o.cwd // "" | if . == "" then "-" else . end | gsub("[\t\n\r]"; " "))
+                    ($o.entrypoint // "" | if . == "" then "-" else . end | gsub("[[:cntrl:]]"; " ")),
+                    ($o.cwd // "" | if . == "" then "-" else . end | gsub("[[:cntrl:]]"; " "))
                   ]
                 else . end
               else . end
@@ -222,11 +222,11 @@ cmd_spawn() {
       *) die "unknown option: $1" ;;
     esac
   done
-  [ -e "$(envf "$n")" ] && die "$n already exists"
+  { [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ]; } && die "$n already exists"
   case $nm in auto | plain) ;; *) die "CRSS_NAMES must be auto or plain, not '$nm'" ;; esac
   [[ $title != -* ]] || die "--title cannot start with '-'" # claude would read it as an option
   if [ -n "$title" ]; then nm=auto; fi
-  dir=$(cd "$dir" && pwd -P)
+  dir=$(cd -- "$dir" && pwd -P)
   if [ -n "$wt" ]; then
     local base=HEAD
     git -C "$dir" rev-parse -q --verify origin/main >/dev/null && base=origin/main
@@ -252,15 +252,18 @@ cmd_spawn() {
 }
 
 start_session() {
-  local n=$1 dir=$2 sid=$3 nm=$4 wt=${6:-} cm=${7:-} title=${8:-} brief=${9:-} by
+  local n=$1 dir=$2 sid=$3 nm=$4 wt=${6:-} cm=${7:-} title=${8:-} brief=${9:-} by btmp='' envtmp=''
   local -n argv=$5
   by=$(caller)
   mkdir -p "$CRSS_STATE"
   if [ -n "$brief" ]; then
-    ( umask 077; cp -- "$brief" "$CRSS_STATE/$n.brief" )
-    chmod 600 "$CRSS_STATE/$n.brief"
+    btmp=$(mktemp "$CRSS_STATE/.$n.brief.XXXXXX")
+    ( umask 077; cp -- "$brief" "$btmp" ) || { rm -f -- "$btmp"; die "cannot copy brief: $brief"; }
+    chmod 600 -- "$btmp"
+    mv -fT -- "$btmp" "$CRSS_STATE/$n.brief"
     brief=$CRSS_STATE/$n.brief
   fi
+  envtmp=$(mktemp "$CRSS_STATE/.$n.env.XXXXXX")
   (
     umask 077
     {
@@ -275,9 +278,10 @@ start_session() {
       [ -n "$title" ] && echo "TITLE=$(printf %q "$title")"
       [ -n "$brief" ] && echo "BRIEF=$(printf %q "$brief")"
       :
-    } >"$(envf "$n")"
-  )
-  chmod 600 "$(envf "$n")"
+    } >"$envtmp"
+  ) || { rm -f -- "$envtmp"; die "cannot write state for $n"; }
+  chmod 600 -- "$envtmp"
+  mv -fT -- "$envtmp" "$(envf "$n")"
   cmd_up "$n"
 }
 
@@ -436,7 +440,7 @@ cmd_adopt() { # SID NAME [DIR]
   local s=${1:-} n=${2:-} dir=${3:-} fs=() x args=()
   [[ $s =~ ^[0-9a-f-]{8,36}$ ]] || die "adopt: SID is a session id or its first 8 or more characters"
   [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
-  if [ -e "$(envf "$n")" ] || tm has-session -t "=ah_$n" 2>/dev/null; then die "$n already exists"; fi
+  if [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ] || tm has-session -t "=ah_$n" 2>/dev/null; then die "$n already exists"; fi
   mapfile -t fs < <(compgen -G "$HOME/.claude/projects/*/$s*.jsonl" || true)
   [ ${#fs[@]} -eq 1 ] || die "adopt: ${#fs[@]} transcripts match $s"
   s=$(basename "${fs[0]}" .jsonl)
@@ -449,7 +453,7 @@ cmd_adopt() { # SID NAME [DIR]
   [ $(($(date +%s) - $(date -r "${fs[0]}" +%s))) -ge 120 ] || die "adopt: $s was written to under 2 minutes ago; something may still be running it"
   [ -n "$dir" ] || dir=$(tail -n 400 "${fs[0]}" | jq -rRn '[inputs | fromjson? | .cwd? // empty] | last // empty' 2>/dev/null || true)
   [ -d "$dir" ] || die "adopt: no such dir: '$dir' (give DIR)"
-  dir=$(cd "$dir" && pwd -P)
+  dir=$(cd -- "$dir" && pwd -P)
   read -ra args <<<"${CRSS_DEFAULT_ARGS:-}"
   start_session "$n" "$dir" "$s" "${CRSS_NAMES:-auto}" args
   echo "$n: adopted $s in $dir (tmux ah_$n, resumed by session id); crss send $n TEXT reaches it"
@@ -582,7 +586,7 @@ cmd_compact_idle() { # [NAME...]
 # Off with CRSS_NO_PRECOMPACT=1 or NAME in CRSS_PRECOMPACT_SKIP; CRSS_PRECOMPACT_IDLE (3600 s), _TOKENS (120000), _WAIT (900 s).
 # Fail closed: a compact that does not finish refuses the send (exit 2).
 precompact() { # NAME FILE-TO-SEND SESSION-ID
-  local n=$1 f t tok sz=0
+  local n=$1 f t tok sz=0 c
   [ -z "${CRSS_NO_PRECOMPACT:-}" ] || return 0
   [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || return 0
   [[ $(<"$2") != /* ]] || return 0 # a slash command is not a task: /compact, /clear, /rename run as they are
@@ -590,10 +594,10 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
   [ $(($(date +%s) - t)) -ge "${CRSS_PRECOMPACT_IDLE:-3600}" ] && [ "${tok:-0}" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] || return 0
   echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
-  sz=$(wc -c <"$f"); printf /compact >"$2.c"
-  box_is "$n" "" || { rm -f "$2.c"; echo "crss: $n: input box is not empty; could not paste /compact; message not sent" >&2; return 2; }
-  paste_to "$n" "$2.c" box_is /compact || { rm -f "$2.c"; echo "crss: $n: could not paste /compact; message not sent" >&2; return 2; }
-  rm -f "$2.c"
+  sz=$(wc -c <"$f"); c=$(mktemp) || return 2; printf /compact >"$c"
+  box_is "$n" "" || { rm -f -- "$c"; echo "crss: $n: input box is not empty; could not paste /compact; message not sent" >&2; return 2; }
+  paste_to "$n" "$c" box_is /compact || { rm -f -- "$c"; echo "crss: $n: could not paste /compact; message not sent" >&2; return 2; }
+  rm -f -- "$c"
   for _ in $(seq "${CRSS_PRECOMPACT_WAIT:-900}"); do
     t=$(tail -c +$((sz + 1)) "$f" | grep -c '"subtype":"compact_boundary"' || true)
     if [ "${t:-0}" -gt 0 ] && [ "$(status_of "$n")" = idle ]; then return 0; fi
@@ -621,7 +625,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "crss: cannot read $f" >&2; return 2; }
   tm has-session -t "=ah_$n" 2>/dev/null || { echo "crss: $n is down (crss up $n)" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
-  if [ -n "$f" ]; then cat "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
+  if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
   # no record means claude is starting or backing off: the text would sit in the terminal for the next launch
@@ -692,10 +696,10 @@ cmd_restart() {
 }
 
 cmd_reap() {
-  local n=${1:-} force=${2:-} gd ig a sz
+  local n=${1:-} force=${2:-} gd ig a sz tmp=''
   load "$n"
   if working "$n" && [ "$force" != --force ]; then die "$n is busy (use --force)"; fi
-  rm -f "$(envf "$n")" "$CRSS_STATE/$n.brief"
+  rm -f -- "$(envf "$n")" "$CRSS_STATE/$n.brief"
   tm kill-session -t "=ah_$n" 2>/dev/null || true
   echo "$n: reaped"
   [ -n "$WT" ] && [ -d "$WT" ] || return 0
@@ -706,14 +710,21 @@ cmd_reap() {
   if [ -s "$ig" ]; then
     sz=$(cd "$WT" && xargs -0 -a "$ig" stat -c %s -- | awk '{s+=$1} END {print s+0}')
     a=$HOME/backups/reaped-worktree-ignored/$n-$(date -u +%Y%m%dT%H%M%SZ).tgz
-    if [ "$sz" -gt 2147483648 ] || ! { mkdir -p "${a%/*}" && ( umask 077; tar -C "$WT" --null -T "$ig" -czf "$a" ) && chmod 600 "$a"; }; then
-      rm -f "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0
+    if [ "$sz" -gt 2147483648 ]; then
+      rm -f -- "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0
     fi
-    echo "archived ignored files to $a"
+    mkdir -p -- "${a%/*}" || { rm -f -- "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0; }
+    tmp=$(mktemp "${a%/*}/.$n.XXXXXX.tgz") || tmp=''
+    if [ -n "$tmp" ] && ( umask 077; tar -C "$WT" --null -T "$ig" -czf "$tmp" ) && chmod 600 -- "$tmp" && mv -fT -- "$tmp" "$a"; then
+      echo "archived ignored files to $a"
+    else
+      [ -z "$tmp" ] || rm -f -- "$tmp"
+      rm -f -- "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0
+    fi
   fi
-  rm -f "$ig"
+  rm -f -- "$ig"
   gd=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
-  git -C "$gd" worktree remove "$WT" && echo "removed $WT (branch kept)"
+  git -C "$gd" worktree remove -- "$WT" && echo "removed $WT (branch kept)"
 }
 
 c=${1:-help}; [ $# -gt 0 ] && shift
