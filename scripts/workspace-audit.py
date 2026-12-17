@@ -511,7 +511,9 @@ md += ["", "## Processes", ""] + lines
 md += ["", "## Lane leftovers", ""] + [f"- {o}: {x}" for o, ls in LI.items() for x in ls] + ([] if LI else ["none"])
 if prs is None:
     md.append("PR check skipped: gh unavailable or search failed.")
-OUT.write_text("\n".join(md) + "\n")
+with open(OUT, "w") as f:
+    os.fchmod(f.fileno(), 0o600)
+    f.write("\n".join(md) + "\n")
 print("\n".join(md))
 post = BUS_DIR and "--no-post" not in sys.argv
 if post and over:

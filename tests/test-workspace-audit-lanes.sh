@@ -95,6 +95,7 @@ then
   exit 1
 fi
 [ -d "$T/reaped" ] || { echo "FAIL repo never vanished"; exit 1; }
+[ "$(stat -c %a "$T/out.md")" = 600 ] || { echo "FAIL daily report not private"; fail=1; }
 o=$(sed -n '/## Lane leftovers/,$p' "$T/daily")
 chk "lane section orphan" 'lane-box: orphan http.server pid=300 .*kill 300' 1
 chk "old tmp branch" "tmp-old in r .*2 commits on no remote: .*branch -d tmp-old" 1; chk "feature branch" 'feature-x' 0; chk "fresh tmp branch" 'scratch-new' 0
