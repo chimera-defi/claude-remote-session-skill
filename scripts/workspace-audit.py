@@ -457,8 +457,9 @@ for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
         age = now - branch_created(repo, b, ct)
         if age > 86400:
             owner = branch_owner(primary, b, wtb.get(b))
-            count = run("git", "rev-list", "--count", b, "--not", "--remotes", cwd=repo).strip() or "?"
-            command = f"git -C {shlex.quote(str(repo))} branch -d {shlex.quote(b)}"
+            count = run("git", "rev-list", "--count", f"refs/heads/{b}", "--not", "--remotes", cwd=repo).strip() or "?"
+            end = " -- " if b.startswith("-") else " "
+            command = f"git -C {shlex.quote(str(repo))} branch -d{end}{shlex.quote(b)}"
             add(owner, f"branch {b} in {repo.name} {age / 3600:.0f}h old, "
                        f"{count} commits on no remote: {command}")
     rows.append(dict(repo=repo.name, dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))

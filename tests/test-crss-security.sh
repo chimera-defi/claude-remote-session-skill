@@ -27,6 +27,29 @@ check "reap: path traversal does not source the env file" [ ! -e "$T/pwned" ]
 check "reap: path traversal does not delete files outside state" bash -c "[ -f '$T/outside.env' ] && [ -f '$T/outside.brief' ]"
 "$C" reap nosuch >/dev/null 2>&1; check "reap: ordinary unknown name still refused" [ $? != 0 ]
 
+# State files that are symlinks must not be sourced, replaced or followed.
+cat >"$T/outside.env" <<EOF
+DIR=$T/work
+SID=00000000-0000-4000-8000-000000000000
+ARGS=()
+ENVS=()
+touch '$T/symlinked'
+EOF
+ln -s "$T/outside.env" "$CRSS_STATE/sym.env"
+"$C" reap sym >/dev/null 2>&1; rc=$?
+check "reap: symlinked env refused" [ "$rc" != 0 ]
+check "reap: symlinked env not sourced" [ ! -e "$T/symlinked" ]
+check "reap: symlinked env left intact" [ -L "$CRSS_STATE/sym.env" ]
+"$C" spawn sym "$T/work" >/dev/null 2>&1; rc=$?
+check "spawn: symlinked env refused" [ "$rc" != 0 ]
+printf 'victim\n' >"$T/victim"
+ln -s "$T/victim" "$CRSS_STATE/brief.brief"
+printf 'brief\n' >"$T/brief-src"
+"$C" spawn brief "$T/work" --brief "$T/brief-src" >/dev/null 2>&1; rc=$?
+check "spawn: brief symlink replaced atomically" bash -c "[ '$rc' = 0 ] && [ ! -L '$CRSS_STATE/brief.brief' ]"
+check "spawn: brief symlink target untouched" [ "$(cat "$T/victim")" = victim ]
+check "spawn: brief is private" [ "$(stat -c %a "$CRSS_STATE/brief.brief")" = 600 ]
+
 # Ignored filenames starting with - must not be read as stat options and bypass the 2 GB guard.
 mkdir -p "$T/rem.git" && git -c init.defaultBranch=main init -q --bare "$T/rem.git"
 git clone -q "$T/rem.git" "$T/repo" 2>/dev/null
