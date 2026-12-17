@@ -17,6 +17,7 @@ cat >"$T/led/ASKS.md" <<'X'
 | 1 | 12-20 | open ask | asks-open | us | OPEN | e | - |
 | 2 | 12-20 | closed ask | asks-closed | us | CLOSED | e | - |
 | 3 | 12-20 | another | prefix-other | us | OPEN | e | - |
+| 4 | 12-20 | open with old note | asks-oldnote | us | OPEN | [CLOSED 12-15 earlier] | - |
 X
 cat >"$T/led/FLEET_TASKS.md" <<'X'
 - [ ] T1 | p | task | tasks-open | cmd | status
@@ -27,6 +28,7 @@ cat >"$T/sessions.json" <<'X'
  {"name":"free-old","status":"idle","sid":"s-free","dir":"/d/p"},
  {"name":"asks-open","status":"idle","sid":"s-asks","dir":"/d/p"},
  {"name":"asks-closed","status":"idle","sid":"s-aclose","dir":"/d/p"},
+ {"name":"asks-oldnote","status":"idle","sid":"s-anote","dir":"/d/p"},
  {"name":"prefix","status":"idle","sid":"s-prefix","dir":"/d/p"},
  {"name":"tasks-open","status":"idle","sid":"s-task","dir":"/d/p"},
  {"name":"tasks-closed","status":"idle","sid":"s-tclose","dir":"/d/p"},
@@ -36,7 +38,7 @@ cat >"$T/sessions.json" <<'X'
  {"name":"missing","status":"idle","sid":"s-missing","dir":"/d/p"}
 ]
 X
-for s in s-free s-asks s-aclose s-prefix s-task s-tclose s-busy s-down; do
+for s in s-free s-asks s-aclose s-anote s-prefix s-task s-tclose s-busy s-down; do
   : >"$T/proj/-d-p/$s.jsonl"
   touch -d '3 hours ago' "$T/proj/-d-p/$s.jsonl"
 done

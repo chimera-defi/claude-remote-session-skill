@@ -21,15 +21,18 @@ if [ -r "$LED/ASKS.md" ]; then
       line = raw; sub(/^\|[ \t]*/, "", line); sub(/[ \t]*\|[ \t]*$/, "", line)
       n = split(line, c, "|")
       if (trim(c[1]) !~ /^[0-9]+[a-z]?$/) next
-      st = ""; closed = 0
+      st = ""
       for (i = 4; i <= n; i++) {
         x = trim(c[i]); u = toupper(x)
-        if (x ~ /^\[CLOSED/) closed = 1
         if (st == "" && x !~ /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/ &&
             u ~ /^[^A-Z0-9]*(OPEN|PARTIAL|PARTLY|DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED|SENT|DELIVERED|SPAWNED|REOPENED|RELAYED|REPORTED|RECORDED|SWEPT|NOT)([^A-Z0-9]|$)/) {
           st = u
-          if (u ~ /^[^A-Z0-9]*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)([^A-Z0-9]|$)/) closed = 1
         }
+      }
+      closed = (st != "" && st ~ /^[^A-Z0-9]*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)([^A-Z0-9]|$)/)
+      openish = (st != "" && st ~ /^[^A-Z0-9]*(OPEN|PARTIAL|PARTLY|REOPENED)([^A-Z0-9]|$)/)
+      if (!closed && !openish) {
+        for (i = 4; i <= n; i++) if (trim(c[i]) ~ /^\[CLOSED/) closed = 1
       }
       if (!closed) print raw
     }
