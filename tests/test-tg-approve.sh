@@ -34,7 +34,9 @@ for cmd in ("cd work && rm file", "r''m -rf .", "r\\m -rf .", "r\\\nm -rf .",
             "${x:-r''m} -rf .",
             "r$(true)m -rf .", "r`true`m -rf .", 'r"$(true)"m -rf .',
             '"r$(true)m" -rf .', "/bin/r[m] -rf .", "/bin/r? -rf .", "/usr/bin/r[l-n] -rf .",
-            "{r..r}m -rf .", "{q..s}m -rf .", "/bin/{r..r}m -rf ."):
+            "{r..r}m -rf .", "{q..s}m -rf .", "/bin/{r..r}m -rf .",
+            "{r..s}m -rf .", "r{m..m} -rf .", "{r..r}{m..m} -rf .",
+            "{a,b}"*9 + " {rm,x} -rf ."):
     assert denied(dict(bypass, tool_input={"command":cmd})), cmd
 # bash joins a ${...} word to the text around it; the replacement of ${x/p/r} is a word too;
 # a brace expansion too large to check must not fuse its alternatives into a harmless word
@@ -51,6 +53,11 @@ assert not denied(dict(bypass, tool_input={"command":"echo 'r{m,}'"}))
 assert not denied(dict(bypass, tool_input={"command":'echo "${x:-hello}"'}))
 assert not denied(dict(bypass, tool_input={"command":"echo $(date)"}))
 assert not denied(dict(bypass, tool_input={"command":"echo `date`"}))
+assert not denied(dict(bypass, tool_input={"command":"echo 'r..s'; echo make test # '"}))
+assert tg.brace_seq("01..03") == ["01", "02", "03"]
+assert tg.brace_seq("3..1") == ["3", "2", "1"]
+assert tg.brace_seq("1..9..2") == ["1", "3", "5", "7", "9"]
+assert denied(dict(bypass, tool_input={"command":"echo {1..300}"}))
 # a command name that is a $(...), `...` or $x is unknown until run (it can be rm): never auto-approve it
 for cmd in ("$(echo r)m -rf .", "`echo r`m -rf .", "$(printf rm) -rf .", "$R -rf .", "${R} -rf .",
             '"$(echo r)m" -rf .', "true && $(echo r)m -rf .", "X=1 $(echo r)m -rf .",

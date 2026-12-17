@@ -170,8 +170,32 @@ def param_expand(cmd, i, join=False):
     return normalize_command(word, join, join), (j + 1 if j < n else n)
 
 
+NUM_RANGE = re.compile(r"^([+-]?\d+)\.\.([+-]?\d+)(?:\.\.([+-]?\d+))?\Z")
+
+
 def brace_seq(body, limit=256):
-    """Alternatives of a bash character sequence {x..y[..step]}, or None when not one."""
+    """Alternatives of a bash sequence {x..y[..step]} (numeric or character), or None when not one."""
+    m = NUM_RANGE.match(body)
+    if m:
+        start, end = int(m.group(1)), int(m.group(2))
+        step = abs(int(m.group(3))) if m.group(3) is not None else 1
+        step = step or 1
+        if start > end:
+            step = -step
+        count = abs(end - start) // abs(step) + 1
+        if count > limit:
+            raise ValueError
+        a, b = m.group(1).lstrip("+-"), m.group(2).lstrip("+-")
+        pad = (len(a) > 1 and a.startswith("0")) or (len(b) > 1 and b.startswith("0"))
+        width = max(len(a), len(b))
+        out, x = [], start
+        for _ in range(count):
+            if pad:
+                out.append(("-" if x < 0 else "") + str(abs(x)).zfill(width))
+            else:
+                out.append(str(x))
+            x += step
+        return out
     m = re.fullmatch(r"(.)\.\.(.)(?:\.\.([+-]?\d+))?", body, re.S)
     if not m:
         return None
