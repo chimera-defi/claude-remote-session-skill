@@ -134,12 +134,23 @@ def open_asks(ref):
     repo, _, n = ref.rpartition("#")
     if not ASKS or not os.path.exists(ASKS): return []
     pat = re.compile(rf"\bPR ?#?{n}\b|(?<![\w/])#{n}\b|/pull/{n}\b")
-    out = []
+    out, state_idx = [], None
     for l in open(ASKS, errors="replace"):
-        c = [x.strip() for x in l.strip().strip("|").split("|")] if l.startswith("|") else []
-        if c and pat.search(l) and not any(re.match(CLOSED, x, re.I) for x in c):
-            out.append(f"ASKS {c[0]} still open after {ref} merged" if repo.rpartition("/")[2] in l else
-                       f"possible: ASKS {c[0]} still open after {ref} merged (row names no repo)")
+        if not l.lstrip().startswith("|"):
+            continue
+        c = [x.strip() for x in l.strip().strip("|").split("|")]
+        if not c:
+            continue
+        if c[0].lower() == "id":
+            state_idx = next((i for i, x in enumerate(c) if x.lower() in ("state", "status")), None)
+            continue
+        if not pat.search(l):
+            continue
+        cells = c[state_idx:state_idx + 1] if state_idx is not None else c
+        if any(re.match(CLOSED, x, re.I) for x in cells):
+            continue
+        out.append(f"ASKS {c[0]} still open after {ref} merged" if repo.rpartition("/")[2] in l else
+                   f"possible: ASKS {c[0]} still open after {ref} merged (row names no repo)")
     return out[:3]
 
 def changes(old, new):

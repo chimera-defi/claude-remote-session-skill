@@ -75,6 +75,7 @@ cat >"$T/asks.md" <<'X'
 | A2 | PR #7 in r | OPEN |
 | A3 | PR 7 | DONE |
 | A4 | ship PR 7 | closed |
+| A5 | Done PR 7 | open |
 X
 rm "$PR_WATCH_STATE"; echo "[]" >"$T/search.json"; python3 "$S" >/dev/null
 touch "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; rm -f "$T/flags"; n=$(dcalls)
@@ -84,15 +85,16 @@ if ! grep -qF 'ASKS A2 still open after o/r#7 merged' "$T/flags"; then echo "FAI
 elif grep -q 'possible: ASKS A2' "$T/flags"; then echo "FAIL plain flag"; fail=1; fi
 grep -q 'A3' "$T/flags" && { echo "FAIL DONE row flagged"; fail=1; }
 grep -q 'A4' "$T/flags" && { echo "FAIL closed row flagged"; fail=1; }
-chk "first run: asks only, no deploy flag" "$(nflag)" 2; if ! grep -q '_deploy' "$PR_WATCH_STATE" || ! grep -q abc1234def "$PR_WATCH_STATE"; then echo "FAIL no pending entry"; fail=1; fi
-python3 "$S" >/dev/null; chk "second run flags undeployed" "$(nflag)" 3
+grep -qF 'ASKS A5 still open after o/r#7 merged' "$T/flags" || { echo "FAIL words shadowed state"; fail=1; }
+chk "first run: asks only, no deploy flag" "$(nflag)" 3; if ! grep -q '_deploy' "$PR_WATCH_STATE" || ! grep -q abc1234def "$PR_WATCH_STATE"; then echo "FAIL no pending entry"; fail=1; fi
+python3 "$S" >/dev/null; chk "second run flags undeployed" "$(nflag)" 4
 grep -qF 'o/r#7 merged abc1234 but not deployed (last deploy fff0000): Add x' "$T/flags" || { echo "FAIL deploy flag text"; fail=1; }
-python3 "$S" >/dev/null; chk "then silent" "$(nflag)" 3
-echo '{"status":"ahead"}' >"$T/cmp"; rm -f "$T/asks.md"; merge7; python3 "$S" >/dev/null; chk "ahead: no flag" "$(nflag)" 3
+python3 "$S" >/dev/null; chk "then silent" "$(nflag)" 4
+echo '{"status":"ahead"}' >"$T/cmp"; rm -f "$T/asks.md"; merge7; python3 "$S" >/dev/null; chk "ahead: no flag" "$(nflag)" 4
 grep -q abc1234def "$PR_WATCH_STATE" && { echo "FAIL deployed entry kept"; fail=1; }
 rm "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; merge7; python3 "$S" >/dev/null
 grep -q abc1234def "$PR_WATCH_STATE" && { echo "FAIL entry without deploy workflow"; fail=1; }
-chk "no workflow: no flag" "$(nflag)" 3
+chk "no workflow: no flag" "$(nflag)" 4
 # flags out, digest down: state is written, flags do not repeat, the carried lines go first on the next run
 cat >"$T/asks.md" <<'X2'
 | id | what | status |
