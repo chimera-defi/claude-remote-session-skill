@@ -16,7 +16,7 @@ case "$1 $2" in
   "pr view") case "$*" in *"--json state"*) echo '{"state":"MERGED","mergeCommit":{"oid":"abc1234def"}}' ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
   "api repos/o/r/actions/workflows") [ -f "$FAKE/wfdown" ] && { echo "gh: api boom" >&2; exit 6; }; [ -f "$FAKE/wfbad" ] && { echo '{"workflows":[{"name":"Deploy site"}]}'; exit 0; }; [ -f "$FAKE/wf" ] && echo '{"workflows":[{"id":5,"name":"Deploy site","path":".github/workflows/d.yml"}]}' || echo '{"workflows":[{"id":6,"name":"CI","path":"ci.yml"}]}' ;;
   "run list") echo '[{"headSha":"fff0000"}]' ;;
-  api*) case "$2" in */compare/*) cat "$FAKE/cmp" ;; esac ;;
+  api*) case "$2" in */compare/other123*) echo '{"status":"ahead"}' ;; */compare/*) [ -f "$FAKE/cmpdown" ] && { echo "gh: compare boom" >&2; exit 7; }; cat "$FAKE/cmp" ;; esac ;;
 esac
 X
 printf '#!/bin/sh\necho "$1" >>"$FAKE/sent"\n' >"$T/bin/notify"; printf '#!/bin/sh\necho "$1" >>"$FAKE/digest"\necho x >>"$FAKE/dcalls"\n' >"$T/bin/digest"; chmod +x "$T/bin/"*
@@ -204,6 +204,39 @@ grep -q 'UNAVAILABLE.*not an object' "$T/err" || { echo "FAIL wf-bad err"; fail=
 grep -q Traceback "$T/err" && { echo "FAIL wf-bad traceback"; fail=1; }
 cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL wf-bad state changed"; fail=1; }
 rm -f "$T/wfbad"
+# A failed or unrecognized ancestry check must not turn into a deployment verdict.
+rm -f "$PR_WATCH_STATE" "$T/flags" "$T/digest" "$T/dcalls"
+touch "$T/wf"; echo '{"status":"behind"}' >"$T/cmp"; merge7
+python3 - "$PR_WATCH_STATE" <<'PY_STATE'
+import json, sys
+p = sys.argv[1]
+with open(p) as f: state = json.load(f)
+state["_deploy"]["o/r#8"] = dict(state["_deploy"]["o/r#7"], sha="other123")
+with open(p, "w") as f: json.dump(state, f)
+PY_STATE
+cp "$PR_WATCH_STATE" "$T/state.before"
+n=$(dcalls); f=$(nflag)
+touch "$T/cmpdown"
+python3 "$S" >/dev/null 2>"$T/err"; chk "compare outage: exit" $? 1
+grep -q 'UNAVAILABLE.*compare boom' "$T/err" || { echo "FAIL compare outage diagnostic"; fail=1; }
+python3 - "$T/state.before" "$PR_WATCH_STATE" <<'PY_STATE' || fail=1
+import json, sys
+before, after = [json.load(open(p))["_deploy"] for p in sys.argv[1:]]
+assert after == {"o/r#7": before["o/r#7"]}, "healthy PR did not advance or failed PR changed"
+PY_STATE
+cp "$PR_WATCH_STATE" "$T/state.before"
+rm "$T/cmpdown"
+for invalid in '{}' '{"status":"unknown"}'; do
+  printf '%s\n' "$invalid" >"$T/cmp"
+  python3 "$S" >/dev/null 2>"$T/err"; chk "compare invalid $invalid: exit" $? 1
+  cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL compare advanced state"; fail=1; }
+  chk "compare invalid: no flag" "$(nflag)" "$f"
+  chk "compare invalid: no digest" "$(dcalls)" "$n"
+done
+echo '{"status":"ahead"}' >"$T/cmp"
+python3 "$S" >/dev/null; chk "compare recovery: exit" $? 0
+chk "compare recovery: no spurious flag" "$(nflag)" "$f"
+grep -q abc1234def "$PR_WATCH_STATE" && { echo "FAIL compare recovery kept deployed entry"; fail=1; }
 # corrupt state (valid JSON, not an object) is UNAVAILABLE without a traceback and stays untouched
 rm -f "$T/wf"; printf '[]' >"$PR_WATCH_STATE"; cp "$PR_WATCH_STATE" "$T/state.before"
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"

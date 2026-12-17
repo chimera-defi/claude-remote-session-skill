@@ -110,7 +110,8 @@ def deploy_wf(repo, cache):
     return cache[repo]
 
 def deploy_check(dep, flags):
-    """Drop deployed or old entries, flag one that is still undeployed after a grace cycle. gh errors keep the entry."""
+    """Drop deployed or old entries; require a valid ancestry verdict before flagging."""
+    unavailable = 0
     for ref, e in list(dep.items()):
         repo = ref.rpartition("#")[0]
         if time.time() - e.get("t", 0) > 7 * 86400: del dep[ref]; continue
@@ -119,16 +120,24 @@ def deploy_check(dep, flags):
             if not isinstance(runs, list) or (runs and (not isinstance(runs[0], dict) or not isinstance(runs[0].get("headSha"), str))):
                 raise ValueError("run list is malformed")
             head = runs[0]["headSha"] if runs else ""
+        except (RuntimeError, ValueError, TypeError, subprocess.SubprocessError):
+            continue
+        try:
             if head:
-                cmp = gh("api", f"repos/{repo}/compare/{e['sha']}...{head}")
-                if not isinstance(cmp, dict) or (cmp.get("status") is not None and not isinstance(cmp.get("status"), str)):
-                    raise ValueError("compare response is malformed")
-                if cmp.get("status") in ("identical", "ahead"):
+                comparison = gh("api", f"repos/{repo}/compare/{e['sha']}...{head}")
+                status = comparison.get("status") if isinstance(comparison, dict) else None
+                if status not in ("identical", "ahead", "behind", "diverged"):
+                    raise ValueError(f"deploy comparison for {ref} has no recognized ancestry status")
+                if status in ("identical", "ahead"):
                     del dep[ref]; continue
-            if e["seen"] >= 1:
-                flags.append(f"{ref} merged {e['sha'][:7]} but not deployed (last deploy {head[:7] or 'none'}): {e['title']}"); del dep[ref]
-            else: e["seen"] += 1
-        except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError): pass
+        except (RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as err:
+            unavailable += 1
+            print(f"pr-watch: UNAVAILABLE: deploy comparison for {ref}: {err}", file=sys.stderr)
+            continue
+        if e["seen"] >= 1:
+            flags.append(f"{ref} merged {e['sha'][:7]} but not deployed (last deploy {head[:7] or 'none'}): {e['title']}"); del dep[ref]
+        else: e["seen"] += 1
+    return unavailable
 
 def open_asks(ref):
     repo, _, n = ref.rpartition("#")
@@ -217,7 +226,7 @@ def main():
             flags += open_asks(ref)
             wf = deploy_wf(ref.rpartition("#")[0], cache) if sha else None
             if wf: dep[ref] = dict(sha=sha, title=title, seen=0, wf=wf, t=time.time())
-        deploy_check(dep, flags)
+        unavailable = deploy_check(dep, flags)
         new["_deploy"] = dep
     except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as e:
         print(f"pr-watch: UNAVAILABLE: {type(e).__name__}: {e}", file=sys.stderr); return 1
@@ -254,7 +263,7 @@ def main():
         except OSError: pass
         raise
     print(f"pr-watch: {sum(not k.startswith('_') for k in new)} open PRs, {len(msgs) + len(flags)} changes" + (" (first run, state written)" if old is None else ""))
-    return 1 if digest_failed else 0
+    return 1 if digest_failed or unavailable else 0
 
 if __name__ == "__main__":
     sys.exit(main())
