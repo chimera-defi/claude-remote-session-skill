@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Input validation for crss and its compat names: no tmux server; a stub CRSS_TMUX.
 set -uo pipefail
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/state" "$T/home" "$T/bin"

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # reap-idle-report against fixtures: fake crss, ledger and transcripts; reports only.
 set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/reap-idle-report.sh"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/led" "$T/proj/-d-p"

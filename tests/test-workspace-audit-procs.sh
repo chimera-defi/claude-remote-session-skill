@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # workspace-audit --procs against a fixture /proc: flags old idle orphans only, with owner from sid; pytest fan-out threshold.
 set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/workspace-audit.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/ws" "$T/sess" "$T/p" "$T/bus/bin"; fail=0

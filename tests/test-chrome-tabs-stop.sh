@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Stop hook: blocks once when Chrome tabs were left open, silent when closed or when re-fired.
 set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 H="$(cd "$(dirname "$0")/.." && pwd)/hooks/chrome-tabs-stop.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 use() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__%s"}]}}\n' "$1"; }

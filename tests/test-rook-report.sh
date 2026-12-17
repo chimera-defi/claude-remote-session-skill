@@ -2,6 +2,8 @@
 # rook-report against fixtures: a fake crss, a fake ledger folder, no real host state.
 # Set ASKS_OPEN_BIN to the host-tools asks-open.py executable to test regeneration.
 set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/rook-report.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/led" "$T/st" "$T/proj"

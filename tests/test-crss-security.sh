@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Security cases for scripts/crss.sh: rejected session names, reap size guard.
 set -uo pipefail
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "$T"' EXIT

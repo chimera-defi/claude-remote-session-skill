@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Edge cases for the main entry points: missing option values, malformed state and command output, bad env knobs.
 set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail=0
