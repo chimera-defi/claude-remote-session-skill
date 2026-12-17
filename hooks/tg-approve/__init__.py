@@ -152,6 +152,11 @@ def param_expand(cmd, i):
             while j < n and cmd[j] != '"':
                 j += 2 if cmd[j] == "\\" and j + 1 < n else 1
             j += 1; continue
+        if c == "`":
+            j += 1
+            while j < n and cmd[j] != "`":
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
         if cmd.startswith("${", j):
             depth += 1; j += 2; continue
         if c == "}":
@@ -271,6 +276,9 @@ def normalize_command(cmd):
                 buf.append(cmd[j]); j += 1
             if j < n and cmd[j] == "'":
                 out.append(ansi_decode("".join(buf))); i = j + 1; continue
+        if cmd.startswith("${", i):
+            seg, i = param_expand(cmd, i)
+            out.append(" " + seg + " "); continue
         if c == "`":
             seg, i = backtick(cmd, i)
             out.append(seg); continue
