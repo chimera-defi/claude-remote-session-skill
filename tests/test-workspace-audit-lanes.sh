@@ -247,4 +247,16 @@ for first in alpha zeta; do
   o=$(CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" --procs)
   chk "duplicate path $first first leaves owner unknown" 'pid=302 .*owner=- cmd=' 1
 done
+# Malformed crss rows must not crash the audit; non-finite numeric knobs are rejected.
+cat >"$T/bin/crss" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$FAKE_CRSS_JSON"
+EOF
+chmod +x "$T/bin/crss"
+for bad in '[1]' '[{"dir":"/x"}]' '[{"name":1}]'; do
+  out=$(FAKE_CRSS_JSON="$bad" python3 "$S" --procs --no-post 2>&1); rc=$?
+  [ "$rc" = 0 ] && ! grep -q Traceback <<<"$out" || { echo "FAIL malformed crss row ($bad): rc=$rc out=$out"; fail=1; }
+done
+out=$(CRSS_AUDIT_SAMPLE_S=nan python3 "$S" --procs --no-post 2>&1); rc=$?
+[ "$rc" = 2 ] && grep -q 'bad CRSS_AUDIT_SAMPLE_S' <<<"$out" || { echo "FAIL non-finite sample knob: rc=$rc out=$out"; fail=1; }
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail
