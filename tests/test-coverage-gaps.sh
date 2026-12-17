@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # crss guard branches: send option values and a dialog refusal, reap busy refusal and --force.
 set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
 T=$(mktemp -d); trap 'kill "$PANE" 2>/dev/null; rm -rf "$T"' EXIT
 fail=0

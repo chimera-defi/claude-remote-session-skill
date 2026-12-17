@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # rook-report edge branches: malformed PR metadata keeps checks/review, malformed timers are UNAVAILABLE.
 set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 S=$(cd "$(dirname "$0")/.." && pwd)/scripts/rook-report.py
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail=0
