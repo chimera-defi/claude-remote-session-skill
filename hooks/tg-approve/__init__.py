@@ -169,6 +169,9 @@ def normalize_command(cmd):
                 if cmd[i] == "`":
                     seg, i = backtick(cmd, i)
                     buf.append(seg); continue
+                # a nested $() or `` context re-reads these; keep them from hiding an rm
+                if cmd[i] in "'\\":
+                    i += 1; continue
                 buf.append(cmd[i]); i += 1
             out.append("".join(buf)); i += 1; continue
         if c == "\\" and i + 1 < n:
