@@ -128,7 +128,7 @@
   ]
  },
  "repos": {
-  "workspace": "~/workspace/",
+  "workspace": "/home/youruser/workspace/",
   "public": [
    "example-public-site",
    "example-docs"
@@ -140,11 +140,11 @@
    "example-private-app"
   ],
   "shared_dirs": [
-   "~",
-   "~/workspace"
+   "/home/youruser",
+   "/home/youruser/workspace"
   ],
   "extra_private": [
-   "~/work/example-private-app"
+   "/home/youruser/work/example-private-app"
   ]
  },
  "quota": {
