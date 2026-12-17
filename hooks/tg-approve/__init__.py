@@ -82,6 +82,18 @@ def ansi_decode(s):
     return "".join(out)
 
 
+def backtick(cmd, i):
+    """(normalized substitution body, index after it): the body is parsed in its own context."""
+    n, j = len(cmd), i + 1
+    while j < n:
+        if cmd[j] == "\\":
+            j += 2; continue
+        if cmd[j] == "`":
+            break
+        j += 1
+    return normalize_command(cmd[i + 1:j]), (j + 1 if j < n else n)
+
+
 def normalize_command(cmd):
     out, i, n = [], 0, len(cmd)
     while i < n:
@@ -99,6 +111,9 @@ def normalize_command(cmd):
                     if cmd[i + 1] != "\n":
                         buf.append(cmd[i + 1])
                     i += 2; continue
+                if cmd[i] == "`":
+                    seg, i = backtick(cmd, i)
+                    buf.append(seg); continue
                 buf.append(cmd[i]); i += 1
             out.append("".join(buf)); i += 1; continue
         if c == "\\" and i + 1 < n:
@@ -117,7 +132,10 @@ def normalize_command(cmd):
                 buf.append(cmd[j]); j += 1
             if j < n and cmd[j] == "'":
                 out.append(ansi_decode("".join(buf))); i = j + 1; continue
-        if c in "`\\":
+        if c == "`":
+            seg, i = backtick(cmd, i)
+            out.append(seg); continue
+        if c == "\\":
             i += 1; continue
         out.append(c); i += 1
     return "".join(out)
