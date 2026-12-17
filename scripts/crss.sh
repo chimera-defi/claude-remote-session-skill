@@ -109,6 +109,7 @@ by_of() { # recorded caller: a crss session's NAME, else a transcript title, els
   local f t; [ -n "$1" ] || return 0; f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
   if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
 }
+flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; printf '%s' "${s//$'\r'/ }"; }
 paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
   tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
   sleep 0.3
@@ -137,7 +138,7 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
     # newest line first, so jq stops at the first real message instead of parsing 200 long lines
     IFS=$'\t' read -r st t e d < <(tail -n 200 "$f" | tac 2>/dev/null | jq -rRn "$REAL"'first(inputs | fromjson? | objects | real)
       | [(if .type == "assistant" and .message.stop_reason == "end_turn" then "ended" else "cut" end),
-         ((.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0), (.entrypoint // "" | if . == "" then "-" else . end), (.cwd // "" | if . == "" then "-" else . end)] | join("\t")' 2>/dev/null) || continue
+         ((.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0), (.entrypoint // "" | if . == "" then "-" else . end | gsub("[\\t\\n\\r]"; " ")), (.cwd // "" | if . == "" then "-" else . end | gsub("[\\t\\n\\r]"; " "))] | join("\t")' 2>/dev/null) || continue
     [ "$t" != 0 ] || t=$(date -r "$f" +%s) # no timestamp on the message: the file's
     age=$((now - t)); [ "$age" -le $(($1 * 3600)) ] || continue
     p=${lp[$s]:-}; if [ -n "$p" ] || [ "$age" -lt 120 ]; then st=live; fi
@@ -408,14 +409,16 @@ cmd_ls() {
       r=$(rec "$n"); st=$(status_of "$n" "$r"); v=$(jf "$r" version) # one record lookup per row: it walks the process tree
       sync_sid "$n" "$(jf "$r" sessionId)"
     else st=down v=; fi
-    rows+="$n	${st:-?}	${v:--}	$SID	$DIR	@$(by_of "$BY")	$(title_of "$n")	${CODE_MODE:+ [code-mode]}"$'\n'
+    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "$SID")	$(flat "$DIR")	@$(flat "$(by_of "$BY")")	$(flat "$(title_of "$n")")	${CODE_MODE:+ [code-mode]}"$'\n'
   done
-  for n in $(tm list-sessions -F '#S' 2>/dev/null | sed -n 's/^ah_//p'); do # no env file: send reaches it, restart and reap don't
+  while IFS= read -r n; do # no env file: send reaches it, restart and reap don't
+    valid_name "$n" || continue
+    tm has-session -t "=ah_$n" 2>/dev/null || continue
     [ -e "$(envf "$n")" ] && continue
     want "$n" || continue
     r=$(rec "$n"); st=$(status_of "$n" "$r"); v=$(jf "$r" version); x=$(jf "$r" sessionId)
-    rows+="$n	${st:-?}	${v:--}	${x:--}	$(tm display-message -p -t "=ah_$n:" '#{pane_current_path}')	@	$(title_of "$n" "$x")"$'\n'
-  done
+    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "${x:--}")	$(flat "$(tm display-message -p -t "=ah_$n:" '#{pane_current_path}')")	@	$(flat "$(title_of "$n" "$x")")"$'\n'
+  done < <(tm list-sessions -F '#S' 2>/dev/null | sed -n 's/^ah_//p')
   [ -z "$all" ] || orows=$(others "$hrs" "$tmp" "$(cut -f4 <<<"$rows" | tr '\n' ' ')")
   if [ -n "$json" ]; then
     printf '%s' "$rows" | jq -R -s --rawfile o <(printf '%s' "$orows") '(split("\n")[:-1] | map(split("\t") | {name:.[0], status:.[1], version:.[2], sid:.[3], dir:.[4], by:.[5][1:], title:(.[6] // "")}))
