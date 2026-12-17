@@ -59,9 +59,9 @@ starts a turn at once.
 
 **Sessions started elsewhere** (the Desktop app, a plain `claude`): their transcripts are on this
 machine too, so `crss ls --all` lists the ones with a message in the last 30 hours (`--hours N`)
-as `ended`, `cut` (stopped mid-turn) or `live` (a running claude still has it), and
-`crss adopt SID NAME` resumes one in tmux so `crss send` reaches it when the app that started it
-is away. `adopt` refuses a `live` one (and one written to in the last 2 minutes): two claudes on one transcript garble it, so stop the named
+as `ended`, `cut` (stopped mid-turn) or `live` (a running claude still has it, or its last
+message is under 2 minutes old), and `crss adopt SID NAME` resumes one in tmux so `crss send` reaches
+it when the app that started it is away. `adopt` refuses a `live` one (and one written to in the last 2 minutes): two claudes on one transcript garble it, so stop the named
 pid first, and don't reopen an adopted conversation in the app. The rules are `others()` and
 `cmd_adopt` in `scripts/crss.sh`, pinned by section 8 of `tests/test-crss.sh`.
 
@@ -76,7 +76,8 @@ pid first, and don't reopen an adopted conversation in the app. The rules are `o
 - **send** pastes the text as one message and presses Enter; status comes from Claude's session
   record. `delivered` (exit 0): idle or parked went to busy or shell, a `/rename T` shows as the title, the conversation id changed (as after `/clear`), or a local slash command such as `/mcp ...` wrote to the transcript (its output line follows, indented). `queued` (0): it was busy or running a shell
   command. `UNVERIFIED` (1): nothing changed; `crss peek NAME` before resending. Refused
-  (2): no such session, down or starting, or a dialog is open (`waiting`).
+  (2): no such session, down or starting, a dialog is open (`waiting`), or the message could not
+  be sent (empty or unreadable, the compact did not finish, or the paste failed).
 - **restart** moves sessions onto the installed `claude` and keeps the conversation. It skips busy
   sessions unless `--wait-idle`, and skips a parked one or one with in-session scheduled tasks (exiting would stop
   them): ask a parked session to stop its background command first. After a batch, tell each session its wakeups and crons died with the old process. Run
@@ -101,13 +102,14 @@ When a task needs the operator’s signed-in Chrome, follow `operator-chrome` an
 ## Old command names
 
 `new-session`, `session-send`, `session-handoff ready`, `session-doctor reap` and `session-preserve`
-(retired: it only prints a notice) are symlinks to `crss-compat` for outside callers. They accept
-`ah_NAME` or `ah-NAME`. Don't use them in new work.
+(retired: it only prints a notice) are symlinks to `crss-compat` for outside callers. The ones
+that take a session (`session-send`, `session-handoff ready`, `session-doctor reap`) accept
+`ah_NAME` or `ah-NAME`; `new-session` takes a folder. Don't use them in new work.
 
 ## What not to do
 
-- Don't hand-roll tmux sessions or systemd units for agents; only `crss spawn` writes the state
-  file that `up`, `restart` and `reap` need.
+- Don't hand-roll tmux sessions or systemd units for agents; only `crss spawn` and `crss adopt`
+  write the state file that `up`, `restart` and `reap` need.
 - Don't `tmux kill-session` a session you mean to retire: its state file brings it back within 5
   minutes. Use `crss reap`.
 - Don't delete `session/*` branches or run `git worktree remove` on a session worktree
