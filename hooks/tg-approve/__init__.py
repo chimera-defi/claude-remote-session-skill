@@ -29,6 +29,13 @@ ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "
 HEX = "0123456789abcdefABCDEF"
 
 
+def ansi_char(code):
+    try:
+        return chr(code)
+    except (ValueError, OverflowError):
+        return ""
+
+
 def ansi_decode(s):
     out, i = [], 0
     while i < len(s):
@@ -41,27 +48,33 @@ def ansi_decode(s):
         if c in ANSI_SIMPLE:
             out.append(ANSI_SIMPLE[c])
         elif c == "c" and i < len(s):
-            out.append(chr(ord(s[i].upper()) ^ 0x40)); i += 1
+            ch = s[i]; i += 1
+            if ch == "?":
+                out.append("\x7f")
+            elif ch.isascii() and ch.isalpha():
+                out.append(ansi_char(ord(ch.upper()) ^ 0x40))
+            else:
+                out.append(ansi_char(ord(ch) & 0x1f))
         elif c in "xX":
             j = i
             while j < len(s) and j < i + 2 and s[j] in HEX:
                 j += 1
             if j > i:
-                out.append(chr(int(s[i:j], 16))); i = j
+                out.append(ansi_char(int(s[i:j], 16))); i = j
             else:
                 out.append("\\" + c)
         elif c in "01234567":
             j = i
             while j < len(s) and j < i + 2 and s[j] in "01234567":
                 j += 1
-            out.append(chr(int(c + s[i:j], 8))); i = j
+            out.append(ansi_char(int(c + s[i:j], 8))); i = j
         elif c in "uU":
             n = 4 if c == "u" else 8
             j = i
             while j < len(s) and j < i + n and s[j] in HEX:
                 j += 1
             if j > i:
-                out.append(chr(int(s[i:j], 16))); i = j
+                out.append(ansi_char(int(s[i:j], 16))); i = j
             else:
                 out.append("\\" + c)
         else:
@@ -70,21 +83,44 @@ def ansi_decode(s):
 
 
 def normalize_command(cmd):
-    cmd = re.sub(r"\\\r?\n", "", cmd)
-    out, i = [], 0
-    while i < len(cmd):
+    out, i, n = [], 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if c == "'":
+            j = cmd.find("'", i + 1)
+            if j < 0:
+                out.append(cmd[i + 1:]); break
+            out.append(cmd[i + 1:j]); i = j + 1; continue
+        if c == '"':
+            i += 1
+            buf = []
+            while i < n and cmd[i] != '"':
+                if cmd[i] == "\\" and i + 1 < n and cmd[i + 1] in '$`"\\\n':
+                    if cmd[i + 1] != "\n":
+                        buf.append(cmd[i + 1])
+                    i += 2; continue
+                buf.append(cmd[i]); i += 1
+            out.append("".join(buf)); i += 1; continue
+        if c == "\\" and i + 1 < n:
+            if cmd[i + 1] == "\n":
+                i += 2; continue
+            if cmd[i + 1] == "\r" and i + 2 < n and cmd[i + 2] == "\n":
+                i += 3; continue
+            out.append(cmd[i + 1]); i += 2; continue
         if cmd.startswith("$'", i):
             j, buf = i + 2, []
-            while j < len(cmd):
-                if cmd[j] == "\\" and j + 1 < len(cmd):
+            while j < n:
+                if cmd[j] == "\\" and j + 1 < n:
                     buf.append(cmd[j:j + 2]); j += 2; continue
                 if cmd[j] == "'":
                     break
                 buf.append(cmd[j]); j += 1
-            if j < len(cmd) and cmd[j] == "'":
+            if j < n and cmd[j] == "'":
                 out.append(ansi_decode("".join(buf))); i = j + 1; continue
-        out.append(cmd[i]); i += 1
-    return "".join(out).translate({ord(c): None for c in "'\"\\`"})
+        if c in "`\\":
+            i += 1; continue
+        out.append(c); i += 1
+    return "".join(out)
 
 
 def prompt(event):

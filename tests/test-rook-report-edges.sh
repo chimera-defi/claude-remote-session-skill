@@ -46,6 +46,23 @@ grep -q '  none' <<<"$out" && { echo "FAIL timers malformed printed none: $out";
 out=$(run '{"unit":"x"}' timers 2>&1); rc=$?
 [ "$rc" = 1 ] || { echo "FAIL timers non-list exit $rc, want 1: $out"; fail=1; }
 has "$out" 'UNAVAILABLE: systemctl --user list-timers malformed output' "timers non-list reports UNAVAILABLE"
+for bad in '"soon"' '1e30' 'true'; do
+  out=$(run "[{\"unit\":\"rook-x.timer\",\"next\":$bad}]" timers 2>&1); rc=$?
+  [ "$rc" = 1 ] || { echo "FAIL timers bad next ($bad) exit $rc, want 1: $out"; fail=1; }
+  has "$out" 'UNAVAILABLE: systemctl --user list-timers malformed output' "timers bad next ($bad) reports UNAVAILABLE"
+  grep -q Traceback <<<"$out" && { echo "FAIL timers bad next ($bad) traceback: $out"; fail=1; }
+done
+
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"t","updatedAt":"2026-12-30T00:00:00Z"}]' >"$T/search.json"
+echo '{"statusCheckRollup":[{"conclusion":5}],"reviewDecision":"APPROVED"}' >"$T/view.json"
+out=$(run '[]' prs 2>&1); rc=$?
+[ "$rc" = 1 ] || { echo "FAIL prs non-string check state exit $rc, want 1: $out"; fail=1; }
+has "$out" 'UNAVAILABLE: gh pr view malformed output' "prs bad check state reports UNAVAILABLE"
+grep -q Traceback <<<"$out" && { echo "FAIL prs bad check state traceback: $out"; fail=1; }
+echo '{"statusCheckRollup":[5],"reviewDecision":"APPROVED"}' >"$T/view.json"
+out=$(run '[]' prs 2>&1); rc=$?
+[ "$rc" = 1 ] || { echo "FAIL prs non-object check exit $rc, want 1: $out"; fail=1; }
+has "$out" 'UNAVAILABLE: gh pr view malformed output' "prs non-object rollup reports UNAVAILABLE"
 
 [ "$fail" = 0 ] && { echo "test-rook-report-edges: PASS"; exit 0; }
 echo "test-rook-report-edges: FAIL"; exit 1

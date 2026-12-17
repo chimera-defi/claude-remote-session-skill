@@ -31,4 +31,15 @@ out=$("$C" spawn n "$T" --brief "$T" 2>&1); check "spawn: a directory as --brief
 ln -s "$ROOT/scripts/crss-compat.sh" "$T/bin/new-session"
 out=$(CRSS_BIN="$C" "$T/bin/new-session" work --alias 2>&1); check "new-session: a flag without its value is refused" [ "$?/$out" = "2/new-session: --alias needs a value" ]
 out=$(CRSS_BIN="$C" "$T/bin/new-session" work --alias Foo --dry-run 2>&1); check "new-session: --alias with a value is still accepted" bash -c '[[ $1 == SESSION=ah_foo-* ]]' _ "$out"
+
+mkdir -p "$T/home2/.claude/sessions"
+printf '#!/bin/sh\ncase "$1" in has-session) exit 0 ;; display-message) printf "%%s\\n" "$FAKE_PANE_PID" ;; *) exit 0 ;; esac\n' >"$T/tm"
+chmod +x "$T/tm"
+sleep 30 & PANE=$!
+printf 'DIR=%q\nSID=00000000-0000-4000-8000-000000000001\nARGS=()\nENVS=()\n' "$T" >"$T/state/s.env"
+printf '{"pid":%s,"sessionId":"x;touch %s/home2/pwned","status":"idle"}\n' "$PANE" "$T" >"$T/home2/.claude/sessions/$PANE.json"
+HOME=$T/home2 CRSS_TMUX=$T/tm FAKE_PANE_PID=$PANE "$C" ls >/dev/null 2>&1
+HOME=$T/home2 CRSS_TMUX=$T/tm FAKE_PANE_PID=$PANE "$C" ls >/dev/null 2>&1
+check "sync_sid: a malformed session id is not written to the sourced env file" bash -c '[ ! -e "$1/pwned" ] && grep -qx "SID=00000000-0000-4000-8000-000000000001" "$2/state/s.env"' _ "$T/home2" "$T"
+kill "$PANE" 2>/dev/null || true
 exit $F
