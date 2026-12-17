@@ -94,7 +94,62 @@ def backtick(cmd, i):
     return normalize_command(cmd[i + 1:j]), (j + 1 if j < n else n)
 
 
+def brace_group(s):
+    stack, i, n = [], 0, len(s)
+    while i < n:
+        c = s[i]
+        if c == "'":
+            j = s.find("'", i + 1)
+            i = n if j < 0 else j + 1
+            continue
+        if c == '"':
+            i += 1
+            while i < n and s[i] != '"':
+                i += 2 if s[i] == "\\" and i + 1 < n else 1
+            i += 1
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if s.startswith("$'", i):
+            i += 2
+            while i < n and s[i] != "'":
+                i += 2 if s[i] == "\\" and i + 1 < n else 1
+            i += 1
+            continue
+        if c == "{":
+            stack.append((i, []))
+        elif c == "," and stack:
+            stack[-1][1].append(i)
+        elif c == "}" and stack:
+            start, commas = stack.pop()
+            if commas:
+                return start, i, commas
+        i += 1
+    return None
+
+
+def brace_expand(cmd, limit=256):
+    results, queue = [], [cmd]
+    while queue:
+        if len(results) + len(queue) > limit:
+            results.append(" ".join(queue).replace("{", "").replace("}", "").replace(",", ""))
+            break
+        s = queue.pop(0)
+        group = brace_group(s)
+        if group is None:
+            results.append(s)
+            continue
+        start, end, commas = group
+        cuts = [start] + commas + [end]
+        prefix, suffix = s[:start], s[end + 1:]
+        for a, b in zip(cuts, cuts[1:]):
+            queue.append(prefix + s[a + 1:b] + suffix)
+    return " ".join(results)
+
+
 def normalize_command(cmd):
+    cmd = brace_expand(cmd)
     out, i, n = [], 0, len(cmd)
     while i < n:
         c = cmd[i]
