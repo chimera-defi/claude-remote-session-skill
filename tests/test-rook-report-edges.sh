@@ -63,6 +63,15 @@ echo '{"statusCheckRollup":[5],"reviewDecision":"APPROVED"}' >"$T/view.json"
 out=$(run '[]' prs 2>&1); rc=$?
 [ "$rc" = 1 ] || { echo "FAIL prs non-object check exit $rc, want 1: $out"; fail=1; }
 has "$out" 'UNAVAILABLE: gh pr view malformed output' "prs non-object rollup reports UNAVAILABLE"
+out=$(run '[{"unit":"x.timer","next":1e30}]' timers 2>&1); rc=$?
+[ "$rc" = 1 ] || { echo "FAIL timers out-of-range next exit $rc, want 1: $out"; fail=1; }
+has "$out" 'UNAVAILABLE: systemctl --user list-timers malformed output' "timers out-of-range next reports UNAVAILABLE"
+grep -q Traceback <<<"$out" && { echo "FAIL timers out-of-range traceback: $out"; fail=1; }
+echo '{"statusCheckRollup":[5],"reviewDecision":""}' >"$T/view.json"
+out=$(run '[]' prs 2>&1); rc=$?
+[ "$rc" = 1 ] || { echo "FAIL prs malformed rollup exit $rc, want 1: $out"; fail=1; }
+has "$out" 'UNAVAILABLE: gh pr view malformed output' "prs malformed rollup reports UNAVAILABLE"
+grep -q Traceback <<<"$out" && { echo "FAIL prs malformed rollup traceback: $out"; fail=1; }
 
 [ "$fail" = 0 ] && { echo "test-rook-report-edges: PASS"; exit 0; }
 echo "test-rook-report-edges: FAIL"; exit 1
