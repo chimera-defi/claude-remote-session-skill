@@ -16,7 +16,7 @@ kind report). Flags go first; a failed flag leaves state unwritten and resends n
 written; a failed digest, and lines cut off by DIGEST_MAX (line boundary, "+N more" appended), are carried in state key
 `_pending` and sent first on the next run (over PENDING_MAX the oldest become one "+N older dropped" line). Send commands time out after 60 s.
 """
-import json, os, re, shlex, subprocess, sys, time
+import json, os, re, shlex, subprocess, sys, tempfile, time
 
 H = os.path.expanduser("~")
 STATE = os.environ.get("PR_WATCH_STATE") or f"{os.environ.get('XDG_STATE_HOME') or H + '/.local/state'}/crss/pr-watch.json"
@@ -234,9 +234,14 @@ def main():
         print("pr-watch: digest failed; lines carried in state, sent first next run", file=sys.stderr)
     parent = os.path.dirname(STATE)
     if parent: os.makedirs(parent, exist_ok=True)
-    tmp = f"{STATE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f: json.dump(new, f)
-    os.replace(tmp, STATE)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(STATE) + ".", suffix=".tmp", dir=parent or ".")
+    try:
+        with os.fdopen(fd, "w") as f: json.dump(new, f)
+        os.replace(tmp, STATE)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
     print(f"pr-watch: {sum(not k.startswith('_') for k in new)} open PRs, {len(msgs) + len(flags)} changes" + (" (first run, state written)" if old is None else ""))
     return 1 if digest_failed else 0
 

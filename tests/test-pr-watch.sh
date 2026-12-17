@@ -27,6 +27,7 @@ sent() { if [ -f "$T/sent" ]; then wc -l <"$T/sent"; else echo 0; fi; }
 chk() { [ "$2" = "$3" ] || { echo "FAIL $1: got '$2', want '$3'"; fail=1; }; }
 python3 "$S" >/dev/null; chk "first run exit" $? 0; chk "first run silent" "$(sent)" 0
 [ -f "$PR_WATCH_STATE" ] || { echo "FAIL no state file"; fail=1; }
+chk "state file is private" "$(stat -c %a "$PR_WATCH_STATE")" 600
 echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":""}' >"$T/view-7.json"
 python3 "$S" >/dev/null; chk "red run exit" $? 0; chk "red: one digest call" "$(dcalls)" 1; chk "red: phone silent" "$(sent)" 0
 grep -q 'o/r#7 checks went red' "$T/digest" || { echo "FAIL red text"; fail=1; }
