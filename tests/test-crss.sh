@@ -432,6 +432,8 @@ check "ls --all --hours: a wider window shows the older one" [ "$(row f0000001 -
 check "ls --all: a crss session's transcript is not listed twice" [ -z "$(row "$(sidf p1 | cut -c1-8)" --tmp)" ]
 check "ls: without --all there are no extra rows or keys" bash -c "[ \"\$('$C' ls 2>/dev/null | grep -c '^- ')\" = 0 ] && '$C' ls --json 2>/dev/null | jq -e 'all(.[]; has(\"age\") | not)' >/dev/null"
 check "ls --all --json: same keys plus age, entry, pid, proc" bash -c "'$C' ls --all --json 2>/dev/null | jq -e '.[] | select(.sid == \"a0000001$X\") | .name == \"-\" and .status == \"live\" and .pid == $LP and .proc == \"idle\" and .entry == \"claude-desktop\" and .age > 17000' >/dev/null"
+tx e0000002 '-2 hours' $'/srv/demo\ttab' $'cli\nnewline' "$END"
+check "ls --all: a tab or newline in entrypoint/cwd stays in its column" bash -c "'$C' ls --all --json 2>/dev/null | jq -e '.[] | select(.sid == \"e0000002$X\") | .entry == \"cli newline\" and .dir == \"/srv/demo tab\" and (.age | type) == \"number\"' >/dev/null"
 check "ls --all --hours 08: a leading zero is a plain number" [ "$(row e0000001 --hours 08)" = ended ]
 echo '{"pid":'"$LP"',"sess' >"$HOME/.claude/sessions/0.json" # sorts first; stays for the adopt refusal below
 check "ls --all: a half-written session record does not hide the ones after it" [ "$(row a0000001)" = live ]

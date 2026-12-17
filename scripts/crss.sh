@@ -157,7 +157,7 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
       {f: null, n: 0, row: null, ctitle: null, atitle: null, out: null};
       if ($line | startswith("\u001e")) then
         .out = (if .f != null and .row != null then
-          [.f, .row[0], .row[1], .row[2], .row[3], ((.ctitle // .atitle // "") | gsub("[\t\n]"; " "))] | join("\t")
+          [.f, .row[0], .row[1], .row[2], .row[3], ((.ctitle // .atitle // "") | gsub("[\t\n\r]"; " "))] | join("\t")
         else null end)
         | .f = ($line[1:]) | .n = 0 | .row = null | .ctitle = null | .atitle = null
       else
@@ -176,8 +176,8 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
                   .row = [
                     (if $o.type == "assistant" and $o.message.stop_reason == "end_turn" then "ended" else "cut" end),
                     (($o.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0),
-                    ($o.entrypoint // "" | if . == "" then "-" else . end),
-                    ($o.cwd // "" | if . == "" then "-" else . end)
+                    ($o.entrypoint // "" | if . == "" then "-" else . end | gsub("[\t\n\r]"; " ")),
+                    ($o.cwd // "" | if . == "" then "-" else . end | gsub("[\t\n\r]"; " "))
                   ]
                 else . end
               else . end
