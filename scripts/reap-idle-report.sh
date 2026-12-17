@@ -20,9 +20,15 @@ if [ -r "$LED/ASKS.md" ]; then
       raw = $0
       line = raw; sub(/^\|[ \t]*/, "", line); sub(/[ \t]*\|[ \t]*$/, "", line)
       n = split(line, c, "|")
+      if (tolower(trim(c[1])) == "id") {
+        state_col = 0
+        for (i = 2; i <= n; i++) if (tolower(trim(c[i])) ~ /^(state|status)$/) { state_col = i; break }
+        next
+      }
       if (trim(c[1]) !~ /^[0-9]+[a-z]?$/) next
+      start = state_col ? state_col : 6
       st = ""
-      for (i = 4; i <= n; i++) {
+      for (i = start; i <= n; i++) {
         x = trim(c[i]); u = toupper(x)
         if (st == "" && x !~ /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/ &&
             u ~ /^[^A-Z0-9]*(OPEN|PARTIAL|PARTLY|DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED|SENT|DELIVERED|SPAWNED|REOPENED|RELAYED|REPORTED|RECORDED|SWEPT|NOT)([^A-Z0-9]|$)/) {
@@ -52,6 +58,7 @@ out="$T/out"
 : >"$out"
 while IFS=$'\t' read -r name dir sid; do
   if [ -z "$name" ] || [ "$name" = - ]; then continue; fi
+  [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || continue
   slug=${dir//\//-}; slug=${slug//./-}
   f="$PROJ/$slug/$sid.jsonl"
   [ -f "$f" ] || continue
