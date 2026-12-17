@@ -57,4 +57,10 @@ for bad in nofs nocomm nocmdline; do
   out=$(printf '{"session_id":"S1","transcript_path":"%s","stop_hook_active":false,"last_assistant_message":"done"}' "$T/t.jsonl" | CRSS_PROC_ROOT=$R python3 "$H")
   case $out in *"close your Chrome tabs"*) ;; *) echo "FAIL tabs-survive-$bad: '$out'"; fail=1 ;; esac
 done
+# A malformed /proc tree with a parent-pid cycle must not hang the walk.
+rm -rf "$T/proc/20"; : >"$T/t.jsonl"
+mk 70 71 python3 me python3 -m http.server 8766; mk 71 70 python3 me python3 -m http.server 8766
+out=$(printf '{"session_id":"S1","transcript_path":"%s","stop_hook_active":false,"last_assistant_message":"done"}' "$T/t.jsonl" | CRSS_PROC_ROOT="$T/proc" CLAUDE_PID=10 timeout 2 python3 "$H"); rc=$?
+case "$rc:$out" in 0:) ;; *) echo "FAIL pid-cycle: rc=$rc out='$out'"; fail=1 ;; esac
+rm -rf "$T/proc/70" "$T/proc/71"
 [ $fail = 0 ] && echo "test-proc-stop: PASS"; exit $fail

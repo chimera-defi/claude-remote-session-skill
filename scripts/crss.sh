@@ -133,7 +133,11 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
     except (OSError, ValueError):
         continue
     if not isinstance(j, dict): continue
-    print("\t".join((fmt(j.get("pid")), fmt(j.get("sessionId")), "?" if j.get("status") is None else fmt(j.get("status")))))
+    p = fmt(j.get("pid"))
+    if not p.isdigit() or int(p) <= 0: continue
+    s = fmt(j.get("sessionId")).translate(str.maketrans("\t\n\r", "   "))
+    st = ("?" if j.get("status") is None else fmt(j.get("status"))).translate(str.maketrans("\t\n\r", "   "))
+    print("\t".join((p, s, st)))
 PY
     while IFS=$'\t' read -r p s st; do if kill -0 "$p" 2>/dev/null; then printf '%s\t%s\t%s\n' "$p" "$s" "$st"; fi; done
 }

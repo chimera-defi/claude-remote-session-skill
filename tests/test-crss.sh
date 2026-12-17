@@ -435,6 +435,11 @@ check "ls --all --json: same keys plus age, entry, pid, proc" bash -c "'$C' ls -
 tx e0000002 '-2 hours' $'/srv/demo\ttab' $'cli\nnewline' "$END"
 check "ls --all: a tab or newline in entrypoint/cwd stays in its column" bash -c "'$C' ls --all --json 2>/dev/null | jq -e '.[] | select(.sid == \"e0000002$X\") | .entry == \"cli newline\" and .dir == \"/srv/demo tab\" and (.age | type) == \"number\"' >/dev/null"
 check "ls --all --hours 08: a leading zero is a plain number" [ "$(row e0000001 --hours 08)" = ended ]
+tx e1000001 '-2 hours' /srv/demo cli "$END"
+sleep 300 & TP=$!; echo '{"pid":'"$TP"',"sessionId":"e1000001'"$X"'","status":"idle\tEVIL"}' >"$HOME/.claude/sessions/$TP.json"
+out=$("$C" ls --all --json 2>/dev/null)
+check "ls --all --json: a tab in a record status stays in its column" bash -c "'$C' ls --all --json 2>/dev/null | jq -e '.[] | select(.sid == \"e1000001$X\") | .dir == \"/srv/demo\" and .entry == \"cli\" and .proc == \"idle EVIL\" and .pid == $TP' >/dev/null"
+kill "$TP"; rm -f "$HOME/.claude/sessions/$TP.json"
 echo '{"pid":'"$LP"',"sess' >"$HOME/.claude/sessions/0.json" # sorts first; stays for the adopt refusal below
 check "ls --all: a half-written session record does not hide the ones after it" [ "$(row a0000001)" = live ]
 mv "$HOME/.claude/projects" "$T/link.away"; out=$("$C" ls --all 2>/dev/null); rc=$?; mv "$T/link.away" "$HOME/.claude/projects" # the link itself: find takes a dangling one without error

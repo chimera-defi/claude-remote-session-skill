@@ -152,6 +152,11 @@ def param_expand(cmd, i):
             while j < n and cmd[j] != '"':
                 j += 2 if cmd[j] == "\\" and j + 1 < n else 1
             j += 1; continue
+        if c == "`":
+            j += 1
+            while j < n and cmd[j] != "`":
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
         if cmd.startswith("${", j):
             depth += 1; j += 2; continue
         if c == "}":
@@ -223,7 +228,7 @@ def brace_expand(cmd, limit=256):
     return " ".join(results)
 
 
-def normalize_command(cmd):
+def normalize_command(cmd, drop_subs=False):
     cmd = brace_expand(cmd)
     out, i, n = [], 0, len(cmd)
     while i < n:
@@ -243,13 +248,16 @@ def normalize_command(cmd):
                     i += 2; continue
                 if cmd.startswith("${", i):
                     seg, i = param_expand(cmd, i)
-                    buf.append(" " + seg + " "); continue
+                    if not drop_subs: buf.append(" " + seg + " ")
+                    continue
                 if cmd.startswith("$(", i):
                     seg, i = dollar_paren(cmd, i)
-                    buf.append(" " + seg + " "); continue
+                    if not drop_subs: buf.append(" " + seg + " ")
+                    continue
                 if cmd[i] == "`":
                     seg, i = backtick(cmd, i)
-                    buf.append(" " + seg + " "); continue
+                    if not drop_subs: buf.append(" " + seg + " ")
+                    continue
                 # a nested $() or `` context re-reads these; keep them from hiding an rm
                 if cmd[i] in "'\\":
                     i += 1; continue
@@ -271,9 +279,18 @@ def normalize_command(cmd):
                 buf.append(cmd[j]); j += 1
             if j < n and cmd[j] == "'":
                 out.append(ansi_decode("".join(buf))); i = j + 1; continue
+        if cmd.startswith("${", i):
+            seg, i = param_expand(cmd, i)
+            if not drop_subs: out.append(" " + seg + " ")
+            continue
+        if cmd.startswith("$(", i):
+            seg, i = dollar_paren(cmd, i)
+            if not drop_subs: out.append(" " + seg + " ")
+            continue
         if c == "`":
             seg, i = backtick(cmd, i)
-            out.append(seg); continue
+            if not drop_subs: out.append(" " + seg + " ")
+            continue
         if c == "\\":
             i += 1; continue
         out.append(c); i += 1
@@ -289,8 +306,9 @@ def prompt(event):
         cmd = args["command"]
         if not isinstance(cmd, str) or not cmd.strip():
             raise ValueError
-        if event["permission_mode"] == "bypassPermissions" and re.search(
-                r"(?<![\w.-])rm(?![\w.-])", normalize_command(cmd)):
+        if event["permission_mode"] == "bypassPermissions" and any(re.search(
+                r"(?<![\w.-])rm(?![\w.-])", normalize_command(cmd, drop))
+                for drop in (False, True)):
             raise ValueError  # preserve rm-prompt-deny even if hooks race
     return json.dumps({"tool": tool, "session": sid, "cwd": event["cwd"], "input": args}, indent=2)
 

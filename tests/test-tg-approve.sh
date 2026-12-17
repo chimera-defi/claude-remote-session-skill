@@ -28,12 +28,20 @@ for cmd in ("cd work && rm file", "r''m -rf .", "r\\m -rf .", "r\\\nm -rf .",
             "echo \"$'\"; \\rm -rf . # '", "$'\\UFFFFFFFFrm'",
             "r{m,} -rf .", "{r,}m -rf .", "r{m, -rf .}", "{r{m,},x} -rf .",
             '"$(r\'m\' -rf .)"', '"$(r\\m -rf .)"',
-            '"$(r$\'\\x6d\' -rf .)"', '"$(r{m,} -rf .)"', '"$( {r,}m -rf .)"'):
+            '"$(r$\'\\x6d\' -rf .)"', '"$(r{m,} -rf .)"', '"$( {r,}m -rf .)"',
+            "${x:-rm} -rf .", "${x:=rm} -rf .", "${x:+rm} -rf .",
+            '"${x:-rm}" -rf .', "${x:-${y:-rm}} -rf .", "${x:-r{m,}} -rf .",
+            "${x:-r''m} -rf .",
+            "r$(true)m -rf .", "r`true`m -rf .", 'r"$(true)"m -rf .',
+            '"r$(true)m" -rf .'):
     assert denied(dict(bypass, tool_input={"command":cmd})), cmd
 assert not denied(dict(bypass, tool_input={"command":"echo make test"}))
 assert not denied(dict(bypass, tool_input={"command":"echo '$'; echo make test # '"}))
 assert not denied(dict(bypass, tool_input={"command":"{r,m} -rf ."}))
 assert not denied(dict(bypass, tool_input={"command":"echo 'r{m,}'"}))
+assert not denied(dict(bypass, tool_input={"command":'echo "${x:-hello}"'}))
+assert not denied(dict(bypass, tool_input={"command":"echo $(date)"}))
+assert not denied(dict(bypass, tool_input={"command":"echo `date`"}))
 assert not denied(dict(event, tool_input={"command":"rm file"}))
 for raw in ("{", "{}", json.dumps(dict(bypass, tool_input={"command":"rm file"})),
             json.dumps(dict(bypass, tool_input={"command":"r''m -rf ."}))):
