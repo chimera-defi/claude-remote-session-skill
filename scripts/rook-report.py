@@ -242,9 +242,20 @@ def deadlines():
 
 def timers(names):
     raw = sh("systemctl", "--user", "list-timers", "--all", "--output=json")
+    def good_next(v):
+        if v is None: return True
+        if isinstance(v, bool) or not isinstance(v, (int, float)): return False
+        try:
+            datetime.fromtimestamp(v / 1e6, timezone.utc)
+            return True
+        except (OverflowError, OSError, ValueError):
+            return False
     try:
         tl = json.loads(raw or "[]")
-        if not isinstance(tl, list) or not all(isinstance(t, dict) and isinstance(t.get("unit"), str) for t in tl):
+        if not isinstance(tl, list) or not all(
+                isinstance(t, dict) and isinstance(t.get("unit"), str)
+                and good_next(t.get("next"))
+                for t in tl):
             raise ValueError("malformed timers")
     except (ValueError, TypeError):
         if raw:
@@ -298,7 +309,9 @@ def prs(cap=25, fetch=200):
         found = json.loads(raw or "[]")
         if not isinstance(found, list) or not all(
                 isinstance(p, dict) and isinstance(p.get("repository"), dict)
-                and isinstance(p.get("number"), int) and isinstance(p.get("title"), str)
+                and isinstance(p["repository"].get("nameWithOwner"), str)
+                and isinstance(p.get("number"), int) and not isinstance(p.get("number"), bool)
+                and isinstance(p.get("title"), str)
                 for p in found):
             raise ValueError("malformed rows")
     except ValueError:
@@ -306,12 +319,23 @@ def prs(cap=25, fetch=200):
     out = []
     PRS_TOTAL[0] = f"{len(found)}+" if len(found) >= fetch else len(found)
     for p in found[:cap]:
-        repo = p["repository"].get("nameWithOwner", "?")
+        repo = p["repository"]["nameWithOwner"]
         try:
             v = json.loads(sh("gh", "pr", "view", str(p["number"]), "-R", repo, "--json",
                               "statusCheckRollup,reviewDecision,mergeable") or "{}")
-            if not isinstance(v, dict): v = {}
-        except ValueError:
+            if not isinstance(v, dict): raise ValueError("not an object")
+            rollup = v.get("statusCheckRollup")
+            if rollup is not None:
+                if not isinstance(rollup, list) or any(not isinstance(c, dict) for c in rollup):
+                    raise ValueError("bad statusCheckRollup")
+                if any(c.get(k) is not None and not isinstance(c.get(k), str)
+                       for c in rollup for k in ("conclusion", "state", "status")):
+                    raise ValueError("bad statusCheckRollup")
+            rev = v.get("reviewDecision")
+            if rev is not None and not isinstance(rev, str):
+                raise ValueError("bad reviewDecision")
+        except ValueError as e:
+            FAILED.setdefault("gh", f"UNAVAILABLE: gh pr view malformed output: {e}")
             v = {}
         try:
             up = datetime.strptime(p["updatedAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()

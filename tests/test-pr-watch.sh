@@ -214,4 +214,21 @@ python3 "$S" >/dev/null 2>"$T/err"; chk "bad-state deploy shape: exit" $? 1
 grep -q 'UNAVAILABLE' "$T/err" || { echo "FAIL bad-state deploy shape no UNAVAILABLE"; fail=1; }
 grep -q Traceback "$T/err" && { echo "FAIL bad-state deploy shape traceback"; fail=1; }
 cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL bad-state deploy shape changed"; fail=1; }
+# malformed gh replies are UNAVAILABLE without a traceback and leave state untouched
+printf '[]' >"$PR_WATCH_STATE"; cp "$PR_WATCH_STATE" "$T/state.before"
+for bad in '{"x":1}' '[1]' '[{"repository":"o/r","number":7,"title":"t"}]' '[{"repository":{"nameWithOwner":"o/r"},"number":true,"title":"t"}]'; do
+  printf '%s\n' "$bad" >"$T/search.json"
+  python3 "$S" >/dev/null 2>"$T/err"; chk "bad search shape ($bad): exit" $? 1
+  grep -q 'UNAVAILABLE' "$T/err" || { echo "FAIL bad search shape ($bad): no UNAVAILABLE"; fail=1; }
+  grep -q Traceback "$T/err" && { echo "FAIL bad search shape ($bad): traceback"; fail=1; }
+  cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL bad search shape ($bad): state changed"; fail=1; }
+done
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
+for bad in '{"statusCheckRollup":[{"conclusion":5}],"reviewDecision":""}' '{"statusCheckRollup":[5],"reviewDecision":""}' '{"statusCheckRollup":{},"reviewDecision":""}' '[]' '{"statusCheckRollup":[],"reviewDecision":5}'; do
+  printf '%s\n' "$bad" >"$T/view-7.json"
+  python3 "$S" >/dev/null 2>"$T/err"; chk "bad view shape ($bad): exit" $? 1
+  grep -q 'UNAVAILABLE' "$T/err" || { echo "FAIL bad view shape ($bad): no UNAVAILABLE"; fail=1; }
+  grep -q Traceback "$T/err" && { echo "FAIL bad view shape ($bad): traceback"; fail=1; }
+  cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL bad view shape ($bad): state changed"; fail=1; }
+done
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail

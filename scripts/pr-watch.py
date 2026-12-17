@@ -38,8 +38,15 @@ def gh(*a):
     return json.loads(p.stdout or "null")
 
 def checks(rollup):
+    if rollup is None:
+        rollup = []
+    if not isinstance(rollup, list) or any(not isinstance(c, dict) for c in rollup):
+        raise ValueError("statusCheckRollup is not a list of objects")
     st = set()
-    for c in rollup or []:
+    for c in rollup:
+        for k in ("conclusion", "state", "status"):
+            if c.get(k) is not None and not isinstance(c.get(k), str):
+                raise ValueError("statusCheckRollup state is not a string")
         v = (c.get("conclusion") or c.get("state") or c.get("status") or "").upper()
         st.add("red" if v in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE") else
                "green" if v in ("SUCCESS", "NEUTRAL", "SKIPPED") else "pending")
@@ -48,36 +55,56 @@ def checks(rollup):
 def snapshot():
     snap = {}
     found = gh("search", "prs", "--author", "@me", "--state", "open", "--limit", str(CAP),
-                "--json", "repository,number,title") or []
+                "--json", "repository,number,title")
+    if not isinstance(found, list) or not all(
+            isinstance(p, dict) and isinstance(p.get("repository"), dict)
+            and isinstance(p["repository"].get("nameWithOwner"), str)
+            and isinstance(p.get("number"), int) and not isinstance(p.get("number"), bool)
+            and isinstance(p.get("title"), str) for p in found):
+        raise ValueError("search response is not a list of PRs")
     if len(found) >= CAP:
         raise RuntimeError(f"gh search prs returned {len(found)} rows (cap {CAP}); list may be truncated")
     for p in found:
         repo = p["repository"]["nameWithOwner"]
-        v = gh("pr", "view", str(p["number"]), "-R", repo, "--json", "statusCheckRollup,reviewDecision") or {}
+        v = gh("pr", "view", str(p["number"]), "-R", repo, "--json", "statusCheckRollup,reviewDecision")
+        if not isinstance(v, dict):
+            raise ValueError("pr view response is not an object")
+        rev = v.get("reviewDecision")
+        if rev is not None and not isinstance(rev, str):
+            raise ValueError("reviewDecision is not a string")
         snap[f"{repo}#{p['number']}"] = dict(title=p["title"], checks=checks(v.get("statusCheckRollup")),
-                                             review=v.get("reviewDecision") or "none")
+                                             review=rev or "none")
     return snap
 
 def final_state(ref):
     """(state, merge sha) once merged/closed, else None."""
     repo, _, n = ref.rpartition("#")
     try:
-        v = gh("pr", "view", n, "-R", repo, "--json", "state,mergeCommit") or {}
-    except (RuntimeError, ValueError, subprocess.SubprocessError):
+        v = gh("pr", "view", n, "-R", repo, "--json", "state,mergeCommit")
+        if not isinstance(v, dict) or not isinstance(v.get("state"), str):
+            return None
+        mc = v.get("mergeCommit")
+        if mc is not None and not isinstance(mc, dict):
+            return None
+        oid = (mc or {}).get("oid") or ""
+        if not isinstance(oid, str):
+            return None
+    except (RuntimeError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
         return None
-    st = (v.get("state") or "").lower()
-    return (st, (v.get("mergeCommit") or {}).get("oid") or "") if st in ("merged", "closed") else None
+    st = v["state"].lower()
+    return (st, oid) if st in ("merged", "closed") else None
 
 def deploy_wf(repo, cache):
     if repo not in cache:
-        root = gh("api", f"repos/{repo}/actions/workflows") or {}
+        root = gh("api", f"repos/{repo}/actions/workflows")
         if not isinstance(root, dict):
             raise ValueError("workflows response is not an object")
-        ws = root.get("workflows") or []
+        ws = root.get("workflows")
         if not isinstance(ws, list):
             raise ValueError("workflows is not a list")
         for w in ws:
-            if not isinstance(w, dict) or "id" not in w:
+            if (not isinstance(w, dict) or not isinstance(w.get("id"), (int, str)) or isinstance(w.get("id"), bool)
+                    or w.get("id") == ""):
                 raise ValueError("workflow entry is not an object")
         cache[repo] = next((w["id"] for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
     return cache[repo]
@@ -88,14 +115,20 @@ def deploy_check(dep, flags):
         repo = ref.rpartition("#")[0]
         if time.time() - e.get("t", 0) > 7 * 86400: del dep[ref]; continue
         try:
-            runs = gh("run", "list", "-R", repo, "--workflow", str(e["wf"]), "--status", "success", "--limit", "1", "--json", "headSha") or []
+            runs = gh("run", "list", "-R", repo, "--workflow", str(e["wf"]), "--status", "success", "--limit", "1", "--json", "headSha")
+            if not isinstance(runs, list) or (runs and (not isinstance(runs[0], dict) or not isinstance(runs[0].get("headSha"), str))):
+                raise ValueError("run list is malformed")
             head = runs[0]["headSha"] if runs else ""
-            if head and (gh("api", f"repos/{repo}/compare/{e['sha']}...{head}") or {}).get("status") in ("identical", "ahead"):
-                del dep[ref]
-            elif e["seen"] >= 1:
+            if head:
+                cmp = gh("api", f"repos/{repo}/compare/{e['sha']}...{head}")
+                if not isinstance(cmp, dict) or (cmp.get("status") is not None and not isinstance(cmp.get("status"), str)):
+                    raise ValueError("compare response is malformed")
+                if cmp.get("status") in ("identical", "ahead"):
+                    del dep[ref]; continue
+            if e["seen"] >= 1:
                 flags.append(f"{ref} merged {e['sha'][:7]} but not deployed (last deploy {head[:7] or 'none'}): {e['title']}"); del dep[ref]
             else: e["seen"] += 1
-        except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError): pass
+        except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError): pass
 
 def open_asks(ref):
     repo, _, n = ref.rpartition("#")
@@ -175,7 +208,7 @@ def main():
             if wf: dep[ref] = dict(sha=sha, title=title, seen=0, wf=wf, t=time.time())
         deploy_check(dep, flags)
         new["_deploy"] = dep
-    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
+    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as e:
         print(f"pr-watch: UNAVAILABLE: {type(e).__name__}: {e}", file=sys.stderr); return 1
     def send(cmd, m):
         try: return subprocess.run(cmd + [m], check=False, timeout=SEND_TIMEOUT).returncode == 0

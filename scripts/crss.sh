@@ -78,7 +78,7 @@ status_of() { # NAME [record json]
 # /clear and in-TUI /resume change the session id; follow the live record
 sync_sid() { # NAME [live session id, when the caller already has it]
   local s; load "$1"; s=${2-$(field "$1" sessionId)}
-  if [ -n "$s" ] && [ "$s" != "$SID" ]; then sed -i "s|^SID=.*|SID=$s|" "$(envf "$1")"; SID=$s; fi
+  if [[ $s =~ $UUID ]] && [ "$s" != "$SID" ]; then sed -i "s|^SID=.*|SID=$s|" "$(envf "$1")"; SID=$s; fi
 }
 # a local slash command (/mcp ...) starts no turn: confirm it from the transcript lines added after the
 # paste (their <command-name> tag); print the first line of its <local-command-stdout>, if any
@@ -511,7 +511,10 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
   [ $(($(date +%s) - t)) -ge "${CRSS_PRECOMPACT_IDLE:-3600}" ] && [ "${tok:-0}" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] || return 0
   echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
-  sz=$(wc -c <"$f"); printf /compact >"$2.c"; paste_to "$n" "$2.c"; rm -f "$2.c"
+  sz=$(wc -c <"$f"); printf /compact >"$2.c"
+  box_is "$n" "" || { rm -f "$2.c"; echo "crss: $n: input box is not empty; could not paste /compact; message not sent" >&2; return 2; }
+  paste_to "$n" "$2.c" box_is /compact || { rm -f "$2.c"; echo "crss: $n: could not paste /compact; message not sent" >&2; return 2; }
+  rm -f "$2.c"
   for _ in $(seq "${CRSS_PRECOMPACT_WAIT:-900}"); do
     t=$(tail -c +$((sz + 1)) "$f" | grep -c '"subtype":"compact_boundary"' || true)
     if [ "${t:-0}" -gt 0 ] && [ "$(status_of "$n")" = idle ]; then return 0; fi

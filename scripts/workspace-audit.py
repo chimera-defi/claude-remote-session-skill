@@ -7,7 +7,7 @@ CRSS_AUDIT_CGROUP (cgroup root, default /sys/fs/cgroup),
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
 when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
 the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
-import calendar, hashlib, json, os, re, shlex, signal, subprocess, sys, time
+import calendar, hashlib, json, math, os, re, shlex, signal, subprocess, sys, time
 from pathlib import Path
 H = Path.home()
 WS = Path(os.environ.get("CRSS_AUDIT_WORKSPACE", H / "workspace")); SESS = Path(os.environ.get("CRSS_AUDIT_SESSIONS", H / ".sessions"))
@@ -36,6 +36,9 @@ def load_live():
         return [], False
     if not isinstance(data, list) or not data:
         return [], False
+    if not all(isinstance(s, dict) and isinstance(s.get("name"), str)
+               and (s.get("dir") is None or isinstance(s.get("dir"), str)) for s in data):
+        return [], False
     return data, True
 
 live, live_ok = load_live()
@@ -63,7 +66,7 @@ def env_num(name, default, cast):
     except ValueError:
         print(f"workspace-audit: bad {name}: {raw}", file=sys.stderr)
         raise SystemExit(2)
-    if v < 0:
+    if v < 0 or (isinstance(v, float) and not math.isfinite(v)):
         print(f"workspace-audit: bad {name}: {raw}", file=sys.stderr)
         raise SystemExit(2)
     return v
