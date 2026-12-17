@@ -21,6 +21,7 @@ cat >"$T/led/ASKS.md" <<'X'
 | 3 | 12-20 | another | prefix-other | us | OPEN | e | - |
 | 4 | 12-20 | open with old note | asks-oldnote | us | OPEN | [CLOSED 12-15 earlier] | - |
 | 5 | 12-20 | owner word looks closed | done | us | OPEN | e | - |
+6 | 12-20 | row without leading pipe | nopipe-open | us | OPEN | e | - |
 X
 cat >"$T/led/FLEET_TASKS.md" <<'X'
 - [ ] T1 | p | task | tasks-open | cmd | status
@@ -40,10 +41,11 @@ cat >"$T/sessions.json" <<'X'
  {"name":"down-old","status":"down","sid":"s-down","dir":"/d/p"},
  {"name":"missing","status":"idle","sid":"s-missing","dir":"/d/p"},
  {"name":"done","status":"idle","sid":"s-done","dir":"/d/p"},
+ {"name":"nopipe-open","status":"idle","sid":"s-nopipe","dir":"/d/p"},
  {"name":"bad;touch","status":"idle","sid":"s-bad","dir":"/d/p"}
 ]
 X
-for s in s-free s-asks s-aclose s-anote s-prefix s-task s-tclose s-busy s-down s-done s-bad; do
+for s in s-free s-asks s-aclose s-anote s-prefix s-task s-tclose s-busy s-down s-done s-nopipe s-bad; do
   : >"$T/proj/-d-p/$s.jsonl"
   touch -d '3 hours ago' "$T/proj/-d-p/$s.jsonl"
 done
@@ -55,5 +57,15 @@ fail=0
 want=$(printf '%s\n' 'crss reap asks-closed' 'crss reap free-old' 'crss reap prefix' 'crss reap tasks-closed' | sort)
 [ "$out" = "$want" ] || { echo "FAIL output:"; printf '%s\n' "$out"; fail=1; }
 [ "$(cat "$T/calls")" = "ls --json" ] || { echo "FAIL calls: $(cat "$T/calls")"; fail=1; }
+run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CLAUDE_PROJECTS="$T/proj" CRSS_CALLS="$T/calls" CRSS_FIXTURE="$1" bash "$S"; }
+echo 'not-json' >"$T/bad.json"
+run "$T/bad.json" >/dev/null 2>&1 && { echo "FAIL malformed --json exited 0"; fail=1; }
+for row in '{"name":"x","status":"idle","dir":{},"sid":"s"}' '{"name":"x","status":"idle","dir":"/d/p","sid":7}' \
+           '{"name":"x","status":[],"dir":"/d/p","sid":"s"}'; do
+  out=$(run <(printf '[%s]\n' "$row") 2>&1) && { echo "FAIL non-string field row exited 0: $row"; fail=1; }
+  grep -qF 'did not return a JSON array of sessions' <<<"$out" || { echo "FAIL non-string field row message: $out"; fail=1; }
+done
+err=$(REAP_IDLE_HOURS=08 run "$T/sessions.json" 2>&1 >/dev/null); rc=$?
+[ "$rc" = 0 ] && [ -z "$err" ] || { echo "FAIL REAP_IDLE_HOURS=08 rc=$rc err=$err"; fail=1; }
 [ "$fail" = 0 ] && { echo "test-reap-idle-report: PASS"; exit 0; }
 echo "test-reap-idle-report: FAIL"; exit 1
