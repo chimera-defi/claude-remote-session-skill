@@ -211,6 +211,7 @@ echo 'art/' >>"$T/repo/.git/info/exclude"; mkdir "$(wt r3)/art"; echo result >"$
 "$C" reap r3 >/dev/null
 check "reap pushed: worktree removed, branch kept" bash -c "[ ! -d '$(wt r3)' ] && git -C '$T/repo' rev-parse -q --verify session/r3 >/dev/null"
 check "reap: ignored files archived first" grep -qx art/x <(tar -tzf "$HOME"/backups/reaped-worktree-ignored/r3-*.tgz)
+check "reap: ignored-file archive is private" [ "$(stat -c %a "$HOME"/backups/reaped-worktree-ignored/r3-*.tgz)" = 600 ]
 
 # 4. old command names, as outside callers use them
 mkdir -p "$T/bin" "$T/ws/proj"
@@ -314,6 +315,10 @@ check "spawn --help: usage text" grep -q 'crss spawn NAME DIR' <<<"$out"
 "$C" send w1 work >/dev/null; timeout 10 "$C" wait w1 --timeout 5m >/dev/null 2>&1
 check "wait: a non-numeric --timeout is a usage error, not an endless poll" [ $? = 2 ]
 echo brief >"$T/b"; "$C" spawn b1 "$T/work" --brief "$T/b" >/dev/null; idle b1
+check "spawn: env file is private" [ "$(stat -c %a "$CRSS_STATE/b1.env")" = 600 ]
+check "spawn: brief copy is private" [ "$(stat -c %a "$CRSS_STATE/b1.brief")" = 600 ]
+printf '%s\n' '--definitely-not-a-flag' >"$T/b2"; "$C" spawn b2 "$T/work" --brief "$T/b2" >/dev/null; idle b2
+check "spawn: a brief starting with - is a prompt, not an option" argq b2 'index("--") as $i | .[$i+1] == "--definitely-not-a-flag"'
 "$C" wait b1 --timeout 3 >/dev/null; check "wait: idle before the brief landed is not done" [ $? = 1 ]
 echo '{}' >"$HOME/.claude/projects/p/$(sidf b1).jsonl"; "$C" wait b1 --timeout 10 >/dev/null
 check "wait: done once the brief has a transcript" [ $? = 0 ]
@@ -427,6 +432,8 @@ check "ls --all --hours: a wider window shows the older one" [ "$(row f0000001 -
 check "ls --all: a crss session's transcript is not listed twice" [ -z "$(row "$(sidf p1 | cut -c1-8)" --tmp)" ]
 check "ls: without --all there are no extra rows or keys" bash -c "[ \"\$('$C' ls 2>/dev/null | grep -c '^- ')\" = 0 ] && '$C' ls --json 2>/dev/null | jq -e 'all(.[]; has(\"age\") | not)' >/dev/null"
 check "ls --all --json: same keys plus age, entry, pid, proc" bash -c "'$C' ls --all --json 2>/dev/null | jq -e '.[] | select(.sid == \"a0000001$X\") | .name == \"-\" and .status == \"live\" and .pid == $LP and .proc == \"idle\" and .entry == \"claude-desktop\" and .age > 17000' >/dev/null"
+tx e0000002 '-2 hours' $'/srv/demo\ttab' $'cli\nnewline' "$END"
+check "ls --all: a tab or newline in entrypoint/cwd stays in its column" bash -c "'$C' ls --all --json 2>/dev/null | jq -e '.[] | select(.sid == \"e0000002$X\") | .entry == \"cli newline\" and .dir == \"/srv/demo tab\" and (.age | type) == \"number\"' >/dev/null"
 check "ls --all --hours 08: a leading zero is a plain number" [ "$(row e0000001 --hours 08)" = ended ]
 echo '{"pid":'"$LP"',"sess' >"$HOME/.claude/sessions/0.json" # sorts first; stays for the adopt refusal below
 check "ls --all: a half-written session record does not hide the ones after it" [ "$(row a0000001)" = live ]

@@ -7,7 +7,7 @@ CRSS_AUDIT_CGROUP (cgroup root, default /sys/fs/cgroup),
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
 when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
 the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
-import calendar, hashlib, json, math, os, re, shlex, signal, subprocess, sys, time
+import calendar, hashlib, json, math, os, re, shlex, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 H = Path.home()
 WS = Path(os.environ.get("CRSS_AUDIT_WORKSPACE", H / "workspace")); SESS = Path(os.environ.get("CRSS_AUDIT_SESSIONS", H / ".sessions"))
@@ -476,7 +476,13 @@ query {
 try:
     result = run("gh", "api", "graphql", "-f", f"query={query}", "--jq", ".data.viewer.pullRequests.nodes")
     prs = json.loads(result)
-    if not isinstance(prs, list):
+    if not isinstance(prs, list) or not all(
+            isinstance(pr, dict)
+            and isinstance(pr.get("createdAt"), str) and isinstance(pr.get("headRefName"), str)
+            and isinstance(pr.get("title"), str) and isinstance(pr.get("url"), str)
+            and isinstance(pr.get("repository"), dict)
+            and isinstance(pr["repository"].get("nameWithOwner"), str)
+            for pr in prs):
         prs = None
 except (OSError, ValueError):
     prs = None
@@ -490,7 +496,7 @@ for pr in prs or []:
             nm = pr["repository"]["nameWithOwner"]
             owner = (owners(WS / nm.split("/")[1]) or [PTO])[0]
             add(owner, f'PR {pr["url"]} "{pr["title"][:50]}" open over 24h with a scratch marker; its owner decides')
-    except (KeyError, TypeError, ValueError, IndexError):
+    except (KeyError, TypeError, ValueError, IndexError, OverflowError):
         continue
 
 stale = []
@@ -511,7 +517,16 @@ md += ["", "## Processes", ""] + lines
 md += ["", "## Lane leftovers", ""] + [f"- {o}: {x}" for o, ls in LI.items() for x in ls] + ([] if LI else ["none"])
 if prs is None:
     md.append("PR check skipped: gh unavailable or search failed.")
-OUT.write_text("\n".join(md) + "\n")
+fd, tmp = tempfile.mkstemp(prefix=OUT.name + ".", suffix=".tmp", dir=str(OUT.parent))
+try:
+    with os.fdopen(fd, "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write("\n".join(md) + "\n")
+    os.replace(tmp, OUT)
+except BaseException:
+    try: os.unlink(tmp)
+    except OSError: pass
+    raise
 print("\n".join(md))
 post = BUS_DIR and "--no-post" not in sys.argv
 if post and over:

@@ -16,7 +16,7 @@ kind report). Flags go first; a failed flag leaves state unwritten and resends n
 written; a failed digest, and lines cut off by DIGEST_MAX (line boundary, "+N more" appended), are carried in state key
 `_pending` and sent first on the next run (over PENDING_MAX the oldest become one "+N older dropped" line). Send commands time out after 60 s.
 """
-import json, os, re, shlex, subprocess, sys, time
+import json, os, re, shlex, subprocess, sys, tempfile, time
 
 H = os.path.expanduser("~")
 STATE = os.environ.get("PR_WATCH_STATE") or f"{os.environ.get('XDG_STATE_HOME') or H + '/.local/state'}/crss/pr-watch.json"
@@ -134,12 +134,23 @@ def open_asks(ref):
     repo, _, n = ref.rpartition("#")
     if not ASKS or not os.path.exists(ASKS): return []
     pat = re.compile(rf"\bPR ?#?{n}\b|(?<![\w/])#{n}\b|/pull/{n}\b")
-    out = []
+    out, state_idx = [], None
     for l in open(ASKS, errors="replace"):
-        c = [x.strip() for x in l.strip().strip("|").split("|")] if l.startswith("|") else []
-        if c and pat.search(l) and not any(re.match(CLOSED, x, re.I) for x in c):
-            out.append(f"ASKS {c[0]} still open after {ref} merged" if repo.rpartition("/")[2] in l else
-                       f"possible: ASKS {c[0]} still open after {ref} merged (row names no repo)")
+        if not l.lstrip().startswith("|"):
+            continue
+        c = [x.strip() for x in l.strip().strip("|").split("|")]
+        if not c:
+            continue
+        if c[0].lower() == "id":
+            state_idx = next((i for i, x in enumerate(c) if x.lower() in ("state", "status")), None)
+            continue
+        if not pat.search(l):
+            continue
+        cells = c[state_idx:state_idx + 1] if state_idx is not None else c
+        if any(re.match(CLOSED, x, re.I) for x in cells):
+            continue
+        out.append(f"ASKS {c[0]} still open after {ref} merged" if repo.rpartition("/")[2] in l else
+                   f"possible: ASKS {c[0]} still open after {ref} merged (row names no repo)")
     return out[:3]
 
 def changes(old, new):
@@ -234,9 +245,14 @@ def main():
         print("pr-watch: digest failed; lines carried in state, sent first next run", file=sys.stderr)
     parent = os.path.dirname(STATE)
     if parent: os.makedirs(parent, exist_ok=True)
-    tmp = f"{STATE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f: json.dump(new, f)
-    os.replace(tmp, STATE)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(STATE) + ".", suffix=".tmp", dir=parent or ".")
+    try:
+        with os.fdopen(fd, "w") as f: json.dump(new, f)
+        os.replace(tmp, STATE)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
     print(f"pr-watch: {sum(not k.startswith('_') for k in new)} open PRs, {len(msgs) + len(flags)} changes" + (" (first run, state written)" if old is None else ""))
     return 1 if digest_failed else 0
 

@@ -95,6 +95,7 @@ then
   exit 1
 fi
 [ -d "$T/reaped" ] || { echo "FAIL repo never vanished"; exit 1; }
+[ "$(stat -c %a "$T/out.md")" = 600 ] || { echo "FAIL daily report not private"; fail=1; }
 o=$(sed -n '/## Lane leftovers/,$p' "$T/daily")
 chk "lane section orphan" 'lane-box: orphan http.server pid=300 .*kill 300' 1
 chk "old tmp branch" "tmp-old in r .*2 commits on no remote: .*branch -d tmp-old" 1; chk "feature branch" 'feature-x' 0; chk "fresh tmp branch" 'scratch-new' 0
@@ -259,4 +260,14 @@ for bad in '[1]' '[{"dir":"/x"}]' '[{"name":1}]'; do
 done
 out=$(CRSS_AUDIT_SAMPLE_S=nan python3 "$S" --procs --no-post 2>&1); rc=$?
 [ "$rc" = 2 ] && grep -q 'bad CRSS_AUDIT_SAMPLE_S' <<<"$out" || { echo "FAIL non-finite sample knob: rc=$rc out=$out"; fail=1; }
+# Malformed crss rows are treated as unavailable instead of crashing the audit.
+printf '#!/bin/sh\necho '"'"'[{"name":5,"dir":null}]'"'"'\n' >"$T/bin/crss"
+chmod +x "$T/bin/crss"
+o=$(python3 "$S" --procs --no-post 2>&1); rc=$?
+[ "$rc" = 0 ] || { echo "FAIL malformed crss row exit $rc: $o"; fail=1; }
+grep -q Traceback <<<"$o" && { echo "FAIL malformed crss row traceback: $o"; fail=1; }
+# Non-finite numeric knobs are rejected with exit 2 instead of crashing time.sleep.
+o=$(CRSS_AUDIT_SAMPLE_S=nan python3 "$S" --procs --no-post 2>&1); rc=$?
+[ "$rc" = 2 ] || { echo "FAIL non-finite sample exit $rc: $o"; fail=1; }
+grep -q Traceback <<<"$o" && { echo "FAIL non-finite sample traceback: $o"; fail=1; }
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail
