@@ -222,7 +222,9 @@ def _procs(sid):
         except Exception:
             pass  # gone, or another user's process
     def up(p):
-        while p in pp and p != "1":
+        seen = set()
+        while p in pp and p != "1" and p not in seen:
+            seen.add(p)
             yield p
             p = pp[p]
     def comm(p):
