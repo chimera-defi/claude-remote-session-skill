@@ -211,6 +211,7 @@ echo 'art/' >>"$T/repo/.git/info/exclude"; mkdir "$(wt r3)/art"; echo result >"$
 "$C" reap r3 >/dev/null
 check "reap pushed: worktree removed, branch kept" bash -c "[ ! -d '$(wt r3)' ] && git -C '$T/repo' rev-parse -q --verify session/r3 >/dev/null"
 check "reap: ignored files archived first" grep -qx art/x <(tar -tzf "$HOME"/backups/reaped-worktree-ignored/r3-*.tgz)
+check "reap: ignored-file archive is private" [ "$(stat -c %a "$HOME"/backups/reaped-worktree-ignored/r3-*.tgz)" = 600 ]
 
 # 4. old command names, as outside callers use them
 mkdir -p "$T/bin" "$T/ws/proj"
@@ -314,6 +315,10 @@ check "spawn --help: usage text" grep -q 'crss spawn NAME DIR' <<<"$out"
 "$C" send w1 work >/dev/null; timeout 10 "$C" wait w1 --timeout 5m >/dev/null 2>&1
 check "wait: a non-numeric --timeout is a usage error, not an endless poll" [ $? = 2 ]
 echo brief >"$T/b"; "$C" spawn b1 "$T/work" --brief "$T/b" >/dev/null; idle b1
+check "spawn: env file is private" [ "$(stat -c %a "$CRSS_STATE/b1.env")" = 600 ]
+check "spawn: brief copy is private" [ "$(stat -c %a "$CRSS_STATE/b1.brief")" = 600 ]
+printf '%s\n' '--definitely-not-a-flag' >"$T/b2"; "$C" spawn b2 "$T/work" --brief "$T/b2" >/dev/null; idle b2
+check "spawn: a brief starting with - is a prompt, not an option" argq b2 'index("--") as $i | .[$i+1] == "--definitely-not-a-flag"'
 "$C" wait b1 --timeout 3 >/dev/null; check "wait: idle before the brief landed is not done" [ $? = 1 ]
 echo '{}' >"$HOME/.claude/projects/p/$(sidf b1).jsonl"; "$C" wait b1 --timeout 10 >/dev/null
 check "wait: done once the brief has a transcript" [ $? = 0 ]

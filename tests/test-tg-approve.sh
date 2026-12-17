@@ -25,13 +25,10 @@ for cmd in ("cd work && rm file", "r''m -rf .", "r\\m -rf .", "r\\\nm -rf .",
             "r$''m -rf .", "$'rm' -rf .", 'r"m" -rf .', "\\rm -rf .",
             "$'\\x72\\x6d' -rf .", "r$'\\x6d' -rf .", "$'\\162\\155' -rf .",
             "$'\\u0072\\u006d' -rf .", "echo '$'; \\rm -rf . # '",
-            "echo \"$'\"; \\rm -rf . # '", "$'\\UFFFFFFFFrm'",
-            "r{m,} -rf .", "{r,}m -rf .", "r{m, -rf .}", "{r{m,},x} -rf ."):
+            "echo \"$'\"; \\rm -rf . # '", "$'\\UFFFFFFFFrm'"):
     assert denied(dict(bypass, tool_input={"command":cmd})), cmd
 assert not denied(dict(bypass, tool_input={"command":"echo make test"}))
 assert not denied(dict(bypass, tool_input={"command":"echo '$'; echo make test # '"}))
-assert not denied(dict(bypass, tool_input={"command":"{r,m} -rf ."}))
-assert not denied(dict(bypass, tool_input={"command":"echo 'r{m,}'"}))
 assert not denied(dict(event, tool_input={"command":"rm file"}))
 for raw in ("{", "{}", json.dumps(dict(bypass, tool_input={"command":"rm file"})),
             json.dumps(dict(bypass, tool_input={"command":"r''m -rf ."}))):

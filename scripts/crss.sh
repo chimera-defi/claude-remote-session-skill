@@ -64,7 +64,7 @@ working() { case $(field "$1" status) in busy | shell) return 0 ;; esac; return 
 # stop_reason end_turn.
 # a real message: not metadata, a sub-agent's (sidechain) message or a local command's lines
 UUID='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-REAL='def real_cond: (type == "object") and (.type == "assistant" or (.type == "user" and .isMeta != true)) and (.isSidechain != true) and ((.message.content | type == "string" and (startswith("<command-name>") or startswith("<local-command-stdout>"))) | not); def real: select(real_cond);'
+REAL='def real: select(.type == "assistant" or (.type == "user" and .isMeta != true)) | select(.isSidechain != true) | select((.message.content | type == "string" and (startswith("<command-name>") or startswith("<local-command-stdout>"))) | not);'
 status_of() { # NAME [record json]
   local r=${2-$(rec "$1")} st f
   st=$(jf "$r" status)
@@ -118,22 +118,10 @@ paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `C
 
 # PID, session id and status of every running claude, from its session record (Desktop- and SDK-started too)
 live() {
-  # one python per scan, not one jq per record: a half-written record must not hide the rest
-  python3 - "$HOME/.claude/sessions" <<'PY' |
-import glob, json, os, sys
-def fmt(v):
-    if v is None: return ""
-    if v is True: return "true"
-    if v is False: return "false"
-    return str(v)
-for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
-    try:
-        with open(f) as fh: j = json.load(fh)
-    except (OSError, ValueError):
-        continue
-    if not isinstance(j, dict): continue
-    print("\t".join((fmt(j.get("pid")), fmt(j.get("sessionId")), "?" if j.get("status") is None else fmt(j.get("status")))))
-PY
+  local f p s st
+  for f in "$HOME"/.claude/sessions/*.json; do # one jq per record: a half-written one must not hide the rest
+    jq -r '[.pid, .sessionId, .status // "?"] | @tsv' "$f" 2>/dev/null || true
+  done |
     while IFS=$'\t' read -r p s st; do if kill -0 "$p" 2>/dev/null; then printf '%s\t%s\t%s\n' "$p" "$s" "$st"; fi; done
 }
 # Transcripts no crss session has, newest first: SID STATE AGE-SECONDS PID:STATUS ENTRYPOINT DIR TITLE (tabs).
@@ -141,50 +129,15 @@ PY
 # message is an assistant turn that finished (status_of's rule). cut: anything else (a prompt or a tool
 # call left unanswered). Age is the last message's, since the app appends metadata to old transcripts.
 others() { # HOURS SHOW-TMP KNOWN-SIDS
-  local f s p st t e d age now title=''; declare -A lp=(); now=$(date +%s)
+  local f s p st t e d age now; declare -A lp=(); now=$(date +%s)
   while IFS=$'\t' read -r p s st; do lp[$s]=$p:$st; done < <(live)
   # depth 2 leaves out SID/subagents/*.jsonl; -L because projects may be a symlink
-  {
-    { find -L "$HOME/.claude/projects" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mmin "-$(($1 * 60))" 2>/dev/null || true; } | while IFS= read -r f; do
-      s=${f##*/}; s=${s%.jsonl}; [[ $s =~ $UUID && " $3 " != *" $s "* ]] || continue
-      printf '\036%s\n' "$f"
-      tail -n 400 "$f" 2>/dev/null | tac
-    done
-    printf '\036\n'
-  } | jq -rRn "$REAL"'
-    foreach inputs as $line (
-      {f: null, n: 0, row: null, ctitle: null, atitle: null, out: null};
-      if ($line | startswith("\u001e")) then
-        .out = (if .f != null and .row != null then
-          [.f, .row[0], .row[1], .row[2], .row[3], ((.ctitle // .atitle // "") | gsub("[\t\n]"; " "))] | join("\t")
-        else null end)
-        | .f = ($line[1:]) | .n = 0 | .row = null | .ctitle = null | .atitle = null
-      else
-        .out = null | .n += 1
-        | if ($line | (startswith("{\"type\":\"custom-title\"") or startswith("{\"type\":\"ai-title\""))) then
-            (try ($line | fromjson) catch null) as $o
-            | if ($o | type) == "object" then
-                (if .ctitle == null and $o.customTitle != null and $o.customTitle != false then .ctitle = ($o.customTitle | tostring) else . end)
-                | (if .atitle == null and $o.aiTitle != null and $o.aiTitle != false then .atitle = ($o.aiTitle | tostring) else . end)
-              else . end
-          else . end
-        | if (.row == null and .n <= 200) then
-            (try ($line | fromjson) catch null) as $o
-            | if ($o | type) == "object" then
-                if ($o | real_cond) then
-                  .row = [
-                    (if $o.type == "assistant" and $o.message.stop_reason == "end_turn" then "ended" else "cut" end),
-                    (($o.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0),
-                    ($o.entrypoint // "" | if . == "" then "-" else . end),
-                    ($o.cwd // "" | if . == "" then "-" else . end)
-                  ]
-                else . end
-              else . end
-          else . end
-      end;
-      .out // empty
-    )' 2>/dev/null | while IFS=$'\t' read -r f st t e d title; do
-    s=${f##*/}; s=${s%.jsonl}
+  { find -L "$HOME/.claude/projects" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mmin "-$(($1 * 60))" 2>/dev/null || true; } | while IFS= read -r f; do
+    s=${f##*/}; s=${s%.jsonl}; [[ $s =~ $UUID && " $3 " != *" $s "* ]] || continue
+    # newest line first, so jq stops at the first real message instead of parsing 200 long lines
+    IFS=$'\t' read -r st t e d < <(tail -n 200 "$f" | tac 2>/dev/null | jq -rRn "$REAL"'first(inputs | fromjson? | objects | real)
+      | [(if .type == "assistant" and .message.stop_reason == "end_turn" then "ended" else "cut" end),
+         ((.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0), (.entrypoint // "" | if . == "" then "-" else . end), (.cwd // "" | if . == "" then "-" else . end)] | join("\t")' 2>/dev/null) || continue
     [ "$t" != 0 ] || t=$(date -r "$f" +%s) # no timestamp on the message: the file's
     age=$((now - t)); [ "$age" -le $(($1 * 3600)) ] || continue
     p=${lp[$s]:-}; if [ -n "$p" ] || [ "$age" -lt 120 ]; then st=live; fi
@@ -192,7 +145,7 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
       [ "$e" != sdk-cli ] || continue
       case $d in /tmp | /tmp/* | /var/tmp/* | /private/tmp/* | */scratchpad | */scratchpad/*) continue ;; esac
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$st" "$age" "${p:--}" "$e" "$d" "$title"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$st" "$age" "${p:--}" "$e" "$d" "$(title_file "$f")"
   done | sort -t$'\t' -k3,3n
 }
 caller() { # who runs this: a given name, the caller's conversation id, or the systemd unit
@@ -255,19 +208,28 @@ start_session() {
   local -n argv=$5
   by=$(caller)
   mkdir -p "$CRSS_STATE"
-  if [ -n "$brief" ]; then cp "$brief" "$CRSS_STATE/$n.brief"; brief=$CRSS_STATE/$n.brief; fi
-  {
-    echo "DIR=$(printf %q "$dir")"
-    [ -n "$wt" ] && echo "WT=$(printf %q "$wt")"
-    echo "SID=$sid"
-    [ -z "$by" ] || echo "BY=$(printf %q "$by")"
-    echo "ARGS=($([ ${#argv[@]} -gt 0 ] && printf '%q ' "${argv[@]}"))"
-    echo "ENVS=()"
-    [ "$nm" = auto ] && echo "NAMES=auto"
-    [ -n "$cm" ] && echo "CODE_MODE=1"
-    [ -n "$title" ] && echo "TITLE=$(printf %q "$title")"
-    [ -n "$brief" ] && echo "BRIEF=$(printf %q "$brief")"
-  } >"$(envf "$n")"
+  if [ -n "$brief" ]; then
+    ( umask 077; cp -- "$brief" "$CRSS_STATE/$n.brief" )
+    chmod 600 "$CRSS_STATE/$n.brief"
+    brief=$CRSS_STATE/$n.brief
+  fi
+  (
+    umask 077
+    {
+      echo "DIR=$(printf %q "$dir")"
+      [ -n "$wt" ] && echo "WT=$(printf %q "$wt")"
+      echo "SID=$sid"
+      [ -z "$by" ] || echo "BY=$(printf %q "$by")"
+      echo "ARGS=($([ ${#argv[@]} -gt 0 ] && printf '%q ' "${argv[@]}"))"
+      echo "ENVS=()"
+      [ "$nm" = auto ] && echo "NAMES=auto"
+      [ -n "$cm" ] && echo "CODE_MODE=1"
+      [ -n "$title" ] && echo "TITLE=$(printf %q "$title")"
+      [ -n "$brief" ] && echo "BRIEF=$(printf %q "$brief")"
+      :
+    } >"$(envf "$n")"
+  )
+  chmod 600 "$(envf "$n")"
   cmd_up "$n"
 }
 
@@ -314,50 +276,32 @@ P
 # pid of a live claude holding session id SID under any tmux server (or none): a second copy on the
 # same transcript forks the conversation. Session records name the id; kill -0 drops stale ones.
 live_sid() { # SID
-  python3 - "$HOME/.claude/sessions" "$1" <<'PY'
-import glob, json, os, re, sys
-for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
-    if not os.path.isfile(f): continue
-    try:
-        with open(f) as fh: j = json.load(fh)
-    except (OSError, ValueError):
-        continue
-    if not isinstance(j, dict) or j.get("sessionId") != sys.argv[2]: continue
-    p = j.get("pid")
-    if isinstance(p, bool) or p is None: continue
-    p = str(p)
-    if not re.fullmatch(r"[0-9]+", p): continue
-    try:
-        os.kill(int(p), 0)
-    except OSError:
-        continue
+  local f p ps st
+  for f in "$HOME"/.claude/sessions/*.json; do
+    [ -f "$f" ] || continue
+    [ "$(jq -r '.sessionId // empty' "$f" 2>/dev/null || true)" = "$1" ] || continue
+    p=$(jq -r '.pid // empty' "$f" 2>/dev/null || true)
+    if ! [[ $p =~ ^[0-9]+$ ]] || ! kill -0 "$p" 2>/dev/null; then continue; fi
     # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
-    ps = j.get("procStart")
-    if ps is not None and ps != "":
-        try:
-            with open(f"/proc/{p}/stat", errors="replace") as fh:
-                rest = fh.read().rpartition(")")[2].split()
-            st = rest[19] if len(rest) > 19 else ""
-        except OSError:
-            st = ""
-        if st != str(ps): continue
-    print(p)
-    sys.exit(0)
-PY
+    ps=$(jq -r '.procStart // empty' "$f" 2>/dev/null || true)
+    if [ -n "$ps" ]; then
+      st=$(sed 's/^.*) //' "/proc/$p/stat" 2>/dev/null | cut -d' ' -f20 || true)
+      [ "$st" = "$ps" ] || continue
+    fi
+    echo "$p"; return 0
+  done
   return 0
 }
 
 # runs inside the pane
 cmd_loop() {
-  local n=$1 t0 a rc first p
+  local n=$1 t0 a rc first
   set -m # claude gets its own foreground process group, so the pane reports "claude", not "bash"
   while [ -f "$(envf "$n")" ]; do
     load "$n"; t0=$SECONDS
     # claude for this id still runs outside this pane (another tmux server): wait, never start a twin
-    p=''
-    if [ ${#CMD[@]} -eq 0 ]; then p=$(live_sid "$SID"); fi
-    if [ -n "$p" ]; then
-      echo "crss: $n: session $SID is live as pid $p outside this pane; not starting a second copy"
+    if [ ${#CMD[@]} -eq 0 ] && [ -n "$(live_sid "$SID")" ]; then
+      echo "crss: $n: session $SID is live as pid $(live_sid "$SID") outside this pane; not starting a second copy"
       sleep "${CRSS_PAUSE:-5}"; continue
     fi
     if [ ${#CMD[@]} -gt 0 ]; then
@@ -384,7 +328,7 @@ cmd_loop() {
         if [ -n "$BRIEF" ]; then sed -i '/^BRIEF=/d' "$(envf "$n")"; rm -f "$BRIEF"; fi # brief is sent once
       else
         a+=(--session-id "$SID")
-        if [ -n "$BRIEF" ]; then a+=("$(cat "$BRIEF")"); fi
+        if [ -n "$BRIEF" ]; then a+=(-- "$(cat "$BRIEF")"); fi
       fi
       # CRSS_CLAUDE may carry words
       rc=0
@@ -397,7 +341,7 @@ cmd_loop() {
 }
 
 cmd_up() {
-  local n ns cmd scope=() p
+  local n ns cmd scope=()
   # own scope: stopping a unit must not kill the shared tmux server
   if [ -z "${CRSS_NO_SYSTEMD:-}" ] && command -v systemd-run >/dev/null && [ -S "/run/user/$(id -u)/bus" ]; then
     scope=(systemd-run --user --scope --quiet --collect --)
@@ -407,10 +351,8 @@ cmd_up() {
     ( load "$n" ) || { echo "$n: bad env file, skipped" >&2; continue; }
     load "$n"
     if tm has-session -t "=ah_$n" 2>/dev/null; then sync_sid "$n"; continue; fi
-    p=''
-    if [ ${#CMD[@]} -eq 0 ]; then p=$(live_sid "$SID"); fi
-    if [ -n "$p" ]; then
-      echo "$n: not started, claude $p already runs session $SID outside tmux ah_$n" >&2; continue
+    if [ ${#CMD[@]} -eq 0 ] && [ -n "$(live_sid "$SID")" ]; then
+      echo "$n: not started, claude $(live_sid "$SID") already runs session $SID outside tmux ah_$n" >&2; continue
     fi
     cmd="env CRSS_STATE=$(printf %q "$CRSS_STATE") ${CRSS_CONFIG:+CRSS_CONFIG=$(printf %q "$CRSS_CONFIG")} $(printf %q "$SELF") _loop $n"
     # shellcheck disable=SC2086
@@ -694,7 +636,7 @@ cmd_reap() {
   if [ -s "$ig" ]; then
     sz=$(cd "$WT" && xargs -0 -a "$ig" stat -c %s -- | awk '{s+=$1} END {print s+0}')
     a=$HOME/backups/reaped-worktree-ignored/$n-$(date -u +%Y%m%dT%H%M%SZ).tgz
-    if [ "$sz" -gt 2147483648 ] || ! { mkdir -p "${a%/*}" && tar -C "$WT" --null -T "$ig" -czf "$a"; }; then
+    if [ "$sz" -gt 2147483648 ] || ! { mkdir -p "${a%/*}" && ( umask 077; tar -C "$WT" --null -T "$ig" -czf "$a" ) && chmod 600 "$a"; }; then
       rm -f "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0
     fi
     echo "archived ignored files to $a"
