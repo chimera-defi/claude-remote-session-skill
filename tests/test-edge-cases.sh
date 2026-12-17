@@ -78,6 +78,20 @@ out=$(CRSS_AUDIT_SAMPLE_S=0 wa 2>&1); rc=$?
 chkrc "workspace-audit empty proc root without uptime" "$rc" 0
 check "workspace-audit empty proc root: no traceback" bash -c '! grep -q Traceback <<<"$1"' _ "$out"
 
+# workspace-audit: the report replaces a symlink instead of following it, and malformed gh PR rows skip cleanly.
+mkdir -p "$T/wa/ws" "$T/wa/sess"
+printf 'victim\n' >"$T/wa/victim"; chmod 644 "$T/wa/victim"; ln -s "$T/wa/victim" "$T/wa/out.md"
+printf '#!/bin/sh\necho "[]"\n' >"$T/wa/bin/gh"; chmod +x "$T/wa/bin/gh"
+wa_full() { PATH="$T/wa/bin:$PATH" CRSS_AUDIT_PROC="$T/empty" CRSS_AUDIT_CGROUP="$T/empty" CRSS_AUDIT_WORKSPACE="$T/wa/ws" CRSS_AUDIT_SESSIONS="$T/wa/sess" CRSS_AUDIT_OUT="$T/wa/out.md" CRSS_AUDIT_SAMPLE_S=0 python3 "$ROOT/scripts/workspace-audit.py" --no-post; }
+out=$(wa_full 2>&1); rc=$?
+chkrc "workspace-audit report write" "$rc" 0
+check "workspace-audit report replaces symlink not target" bash -c '[ ! -L "$1/out.md" ] && [ "$(cat "$1/victim")" = victim ] && [ "$(stat -c %a "$1/out.md")" = 600 ]' _ "$T/wa"
+printf '#!/bin/sh\necho '\''[{"createdAt":"2020-01-01T00:00:00Z","headRefName":"dnm/x","repository":{"nameWithOwner":5},"title":"t","url":"u"}]'\''\n' >"$T/wa/bin/gh"; chmod +x "$T/wa/bin/gh"
+out=$(wa_full 2>&1); rc=$?
+chkrc "workspace-audit malformed PR row" "$rc" 0
+check "workspace-audit malformed PR row: no traceback" bash -c '! grep -q Traceback <<<"$1"' _ "$out"
+check "workspace-audit malformed PR row: PR check skipped" grep -q 'PR check skipped' "$T/wa/out.md"
+
 # reap-idle-report: malformed crss ls --json is an error (1), not silent empty output.
 mkdir -p "$T/rr/bin" "$T/rr/led" "$T/rr/proj"
 rrp() { PATH="$T/rr/bin:$PATH" LAUNCHER_LEDGER="$T/rr/led" CLAUDE_PROJECTS="$T/rr/proj" bash "$ROOT/scripts/reap-idle-report.sh"; }

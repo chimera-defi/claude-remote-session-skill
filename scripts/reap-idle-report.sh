@@ -20,16 +20,25 @@ if [ -r "$LED/ASKS.md" ]; then
       raw = $0
       line = raw; sub(/^\|[ \t]*/, "", line); sub(/[ \t]*\|[ \t]*$/, "", line)
       n = split(line, c, "|")
+      if (tolower(trim(c[1])) == "id") {
+        state_col = 0
+        for (i = 2; i <= n; i++) if (tolower(trim(c[i])) ~ /^(state|status)$/) { state_col = i; break }
+        next
+      }
       if (trim(c[1]) !~ /^[0-9]+[a-z]?$/) next
-      st = ""; closed = 0
-      for (i = 4; i <= n; i++) {
+      start = state_col ? state_col : 6
+      st = ""
+      for (i = start; i <= n; i++) {
         x = trim(c[i]); u = toupper(x)
-        if (x ~ /^\[CLOSED/) closed = 1
         if (st == "" && x !~ /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/ &&
             u ~ /^[^A-Z0-9]*(OPEN|PARTIAL|PARTLY|DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED|SENT|DELIVERED|SPAWNED|REOPENED|RELAYED|REPORTED|RECORDED|SWEPT|NOT)([^A-Z0-9]|$)/) {
           st = u
-          if (u ~ /^[^A-Z0-9]*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)([^A-Z0-9]|$)/) closed = 1
         }
+      }
+      closed = (st != "" && st ~ /^[^A-Z0-9]*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)([^A-Z0-9]|$)/)
+      openish = (st != "" && st ~ /^[^A-Z0-9]*(OPEN|PARTIAL|PARTLY|REOPENED)([^A-Z0-9]|$)/)
+      if (!closed && !openish) {
+        for (i = 4; i <= n; i++) if (trim(c[i]) ~ /^\[CLOSED/) closed = 1
       }
       if (!closed) print raw
     }
@@ -49,6 +58,7 @@ out="$T/out"
 : >"$out"
 while IFS=$'\t' read -r name dir sid; do
   if [ -z "$name" ] || [ "$name" = - ]; then continue; fi
+  [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || continue
   slug=${dir//\//-}; slug=${slug//./-}
   f="$PROJ/$slug/$sid.jsonl"
   [ -f "$f" ] || continue
