@@ -27,7 +27,8 @@ for cmd in ("cd work && rm file", "r''m -rf .", "r\\m -rf .", "r\\\nm -rf .",
             "$'\\u0072\\u006d' -rf .", "echo '$'; \\rm -rf . # '",
             "echo \"$'\"; \\rm -rf . # '", "$'\\UFFFFFFFFrm'",
             "r{m,} -rf .", "{r,}m -rf .", "r{m, -rf .}", "{r{m,},x} -rf .",
-            '"$(r\'m\' -rf .)"', '"$(r\\m -rf .)"'):
+            '"$(r\'m\' -rf .)"', '"$(r\\m -rf .)"',
+            '"$(r$\'\\x6d\' -rf .)"', '"$(r{m,} -rf .)"', '"$( {r,}m -rf .)"'):
     assert denied(dict(bypass, tool_input={"command":cmd})), cmd
 assert not denied(dict(bypass, tool_input={"command":"echo make test"}))
 assert not denied(dict(bypass, tool_input={"command":"echo '$'; echo make test # '"}))

@@ -94,6 +94,44 @@ def backtick(cmd, i):
     return normalize_command(cmd[i + 1:j]), (j + 1 if j < n else n)
 
 
+def dollar_paren(cmd, i):
+    """(normalized body of a $(...) substitution, index after its closing paren)."""
+    n, j, depth = len(cmd), i + 2, 1
+    while j < n:
+        c = cmd[j]
+        if c == "\\":
+            j += 2; continue
+        if cmd.startswith("$'", j):
+            j += 2
+            while j < n and cmd[j] != "'":
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
+        if c == "'":
+            k = cmd.find("'", j + 1)
+            j = n if k < 0 else k + 1; continue
+        if c == '"':
+            j += 1
+            while j < n and cmd[j] != '"':
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
+        if c == "`":
+            j += 1
+            while j < n and cmd[j] != "`":
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
+        if cmd.startswith("$(", j):
+            depth += 1; j += 2; continue
+        if c == "(":
+            depth += 1; j += 1; continue
+        if c == ")":
+            depth -= 1
+            if depth == 0:
+                break
+            j += 1; continue
+        j += 1
+    return normalize_command(cmd[i + 2:j]), (j + 1 if j < n else n)
+
+
 def brace_group(s):
     stack, i, n = [], 0, len(s)
     while i < n:
@@ -166,6 +204,9 @@ def normalize_command(cmd):
                     if cmd[i + 1] != "\n":
                         buf.append(cmd[i + 1])
                     i += 2; continue
+                if cmd.startswith("$(", i):
+                    seg, i = dollar_paren(cmd, i)
+                    buf.append(seg); continue
                 if cmd[i] == "`":
                     seg, i = backtick(cmd, i)
                     buf.append(seg); continue
