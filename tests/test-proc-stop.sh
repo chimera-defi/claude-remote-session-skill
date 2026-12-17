@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Stop hook, process half: blocks on this session's own leftover servers/render workers/Chrome (fixture /proc tree).
 set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
 H="$(cd "$(dirname "$0")/.." && pwd)/hooks/chrome-tabs-stop.py"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CRSS_PROC_ROOT="$T/proc" CLAUDE_PID=10; mkdir -p "$T/proc"
