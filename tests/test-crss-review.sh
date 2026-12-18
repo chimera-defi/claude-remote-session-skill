@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Review regressions for scripts/crss.sh: malformed session-record pids and symlinked state.
+set -uo pipefail
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
+ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
+T=$(mktemp -d) || exit 1
+LP=''
+cleanup() { [ -z "$LP" ] || kill "$LP" 2>/dev/null || true; rm -rf "$T"; }
+trap cleanup EXIT
+export HOME=$T/home CRSS_STATE=$T/state CRSS_CONFIG=$T/none CRSS_TMUX=true CRSS_NO_SYSTEMD=1
+mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/p" "$CRSS_STATE" "$T/work"
+F=0
+check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
+
+# A malformed pid in a session record must be skipped like any other bad record, not crash the scan.
+SID=00000000-0000-4000-8000-000000000001
+printf '{"timestamp":"%s","cwd":"/srv/demo","entrypoint":"cli","type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}\n' "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%S.000Z)" >"$HOME/.claude/projects/p/$SID.jsonl"
+sleep 60 & LP=$!
+printf '{"pid":"²","sessionId":"bad","status":"idle"}\n' >"$HOME/.claude/sessions/aa.json"
+printf '{"pid":%s,"sessionId":"%s","status":"idle"}\n' "$LP" "$SID" >"$HOME/.claude/sessions/zz.json"
+out=$("$C" ls --all --tmp --json 2>/dev/null)
+got=$(jq -r --arg sid "$SID" '.[] | select(.sid == $sid) | "\(.status) \(.pid)"' <<<"$out")
+check "ls --all: a non-ASCII digit pid in one session record does not hide a live session" [ "$got" = "live $LP" ]
+kill "$LP" 2>/dev/null || true; LP=''
+
+# A session record with pid 0 must not count as live (os.kill(0,0) probes the process group).
+SID2=00000000-0000-4000-8000-000000000002
+printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID2" >"$CRSS_STATE/s0.env"
+printf '{"pid":0,"sessionId":"%s","status":"idle"}\n' "$SID2" >"$HOME/.claude/sessions/zero.json"
+cat >"$T/tm" <<'SH'
+#!/bin/sh
+case "$1" in
+  has-session) exit 1 ;;
+  new-session) printf '%s\n' "$*" >>"$FAKE_TM_LOG"; exit 0 ;;
+  *) exit 0 ;;
+esac
+SH
+chmod +x "$T/tm"; : >"$T/tm.log"
+out=$(CRSS_TMUX="$T/tm" FAKE_TM_LOG="$T/tm.log" "$C" up s0 2>&1); rc=$?
+check "up: a session record with pid 0 is not treated as a live claude" bash -c '[ "$1" = 0 ] && [ -s "$2" ] && [[ $3 != *"not started"* ]]' _ "$rc" "$T/tm.log" "$out"
+rm -f "$CRSS_STATE/s0.env" "$HOME/.claude/sessions/zero.json"
+
+# A digit-string pid too large for os.kill must be skipped, not crash the scan: a malformed record
+# sorted before a live one must not hide it (a hidden live claude means up starts a twin).
+printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID2" >"$CRSS_STATE/s0.env"
+sleep 60 & LP=$!
+printf '{"pid":99999999999999999999,"sessionId":"%s","status":"idle"}\n' "$SID2" >"$HOME/.claude/sessions/aa-big.json"
+printf '{"pid":%s,"sessionId":"%s","status":"idle"}\n' "$LP" "$SID2" >"$HOME/.claude/sessions/zz-live.json"
+: >"$T/tm.log"
+out=$(CRSS_TMUX="$T/tm" FAKE_TM_LOG="$T/tm.log" "$C" up s0 2>&1); rc=$?
+check "up: a huge digit-string pid in one record does not hide the live claude in a later one" bash -c '[ ! -s "$1" ] && [[ $2 == *"not started"* ]]' _ "$T/tm.log" "$out"
+kill "$LP" 2>/dev/null || true; LP=''
+rm -f "$CRSS_STATE/s0.env" "$HOME/.claude/sessions/aa-big.json" "$HOME/.claude/sessions/zz-live.json"
+
+# A symlinked state file is not a session; ls NAME must refuse it like any unknown name.
+printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID2" >"$T/outside.env"
+ln -s "$T/outside.env" "$CRSS_STATE/sym.env"
+out=$("$C" ls sym 2>&1); rc=$?
+check "ls NAME: a symlinked state file is refused as no such session" bash -c '[ "$1" = 2 ] && [[ $2 == *"no such session: sym"* ]]' _ "$rc" "$out"
+rm -f "$CRSS_STATE/sym.env"
+exit $F

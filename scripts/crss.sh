@@ -134,7 +134,10 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
         continue
     if not isinstance(j, dict): continue
     p = fmt(j.get("pid"))
-    if not p.isdigit() or int(p) <= 0: continue
+    if not (p.isascii() and p.isdigit()): continue
+    try: n = int(p)
+    except ValueError: continue
+    if n <= 0 or p != str(n): continue
     s = fmt(j.get("sessionId")).translate(str.maketrans("\t\n\r", "   "))
     st = ("?" if j.get("status") is None else fmt(j.get("status"))).translate(str.maketrans("\t\n\r", "   "))
     print("\t".join((p, s, st)))
@@ -345,9 +348,12 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
     if isinstance(p, bool) or p is None: continue
     p = str(p)
     if not re.fullmatch(r"[0-9]+", p): continue
+    try: pid = int(p)
+    except ValueError: continue
+    if pid <= 0 or p != str(pid): continue
     try:
-        os.kill(int(p), 0)
-    except OSError:
+        os.kill(pid, 0)
+    except (OSError, OverflowError):  # OverflowError: a digit-string pid too large for a C long
         continue
     # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
     ps = j.get("procStart")
@@ -505,7 +511,7 @@ cmd_ls() {
       [ "$d" = - ] || e+=", pid ${d/:/ }"; printf '%-16s %-5s %-10s %.8s %s %s [%s]\n' - "$b" "$c" "$a" "$f" "${g:--}" "$e"
     done <<<"$orows"
   fi
-  for a in "${filt[@]}"; do { valid_name "$a" && [ -f "$(envf "$a")" ]; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a" >&2; rc=2; }; done # a typo is not an empty fleet
+  for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a" >&2; rc=2; }; done # a typo is not an empty fleet
   return "$rc"
 }
 cmd_peek() { # exit 2 when there is no such session
