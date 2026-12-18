@@ -345,8 +345,10 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
     if isinstance(p, bool) or p is None: continue
     p = str(p)
     if not re.fullmatch(r"[0-9]+", p): continue
+    pid = int(p)
+    if pid <= 0 or p != str(pid): continue
     try:
-        os.kill(int(p), 0)
+        os.kill(pid, 0)
     except OSError:
         continue
     # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match

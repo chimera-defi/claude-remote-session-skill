@@ -23,4 +23,21 @@ out=$("$C" ls --all --tmp --json 2>/dev/null)
 got=$(jq -r --arg sid "$SID" '.[] | select(.sid == $sid) | "\(.status) \(.pid)"' <<<"$out")
 check "ls --all: a non-ASCII digit pid in one session record does not hide a live session" [ "$got" = "live $LP" ]
 kill "$LP" 2>/dev/null || true; LP=''
+
+# A session record with pid 0 must not count as live (os.kill(0,0) probes the process group).
+SID2=00000000-0000-4000-8000-000000000002
+printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID2" >"$CRSS_STATE/s0.env"
+printf '{"pid":0,"sessionId":"%s","status":"idle"}\n' "$SID2" >"$HOME/.claude/sessions/zero.json"
+cat >"$T/tm" <<'SH'
+#!/bin/sh
+case "$1" in
+  has-session) exit 1 ;;
+  new-session) printf '%s\n' "$*" >>"$FAKE_TM_LOG"; exit 0 ;;
+  *) exit 0 ;;
+esac
+SH
+chmod +x "$T/tm"; : >"$T/tm.log"
+out=$(CRSS_TMUX="$T/tm" FAKE_TM_LOG="$T/tm.log" "$C" up s0 2>&1); rc=$?
+check "up: a session record with pid 0 is not treated as a live claude" bash -c '[ "$1" = 0 ] && [ -s "$2" ] && [[ $3 != *"not started"* ]]' _ "$rc" "$T/tm.log" "$out"
+rm -f "$CRSS_STATE/s0.env" "$HOME/.claude/sessions/zero.json"
 exit $F
