@@ -206,7 +206,8 @@ def main():
     try:
         parent = os.path.dirname(STATE)
         if parent: os.makedirs(parent, exist_ok=True)
-        lock = open(f"{STATE}.lock", "w")
+        fd = os.open(f"{STATE}.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        lock = os.fdopen(fd, "w")
         fcntl.flock(lock, fcntl.LOCK_EX)
     except OSError as e:
         print(f"pr-watch: UNAVAILABLE: cannot lock state: {e}", file=sys.stderr); return 1
