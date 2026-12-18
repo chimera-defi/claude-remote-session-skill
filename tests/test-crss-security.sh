@@ -7,7 +7,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "$T"' EXIT
 F=0
-check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/check.sh"
 export HOME=$T/home CRSS_STATE=$T/state CRSS_TMUX=true CRSS_CONFIG=$T/none CRSS_NO_SYSTEMD=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 mkdir -p "$HOME" "$CRSS_STATE" "$T/work" "$T/bin"
