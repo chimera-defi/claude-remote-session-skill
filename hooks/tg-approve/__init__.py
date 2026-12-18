@@ -311,6 +311,64 @@ def names_rm(words):
                for w in re.split(r"[\s;&|()<>]+", words) if re.search(r"[*?[]", w))
 
 
+WRAPPERS = frozenset(("sudo", "doas", "env", "command", "builtin", "exec", "eval", "nice", "nohup", "ionice",
+                      "setsid", "stdbuf", "timeout", "xargs", "sh", "bash", "dash", "zsh", "ksh"))
+KEYWORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"))
+def shell_word(cmd, i):
+    """(raw word starting at i, index after it, raw bodies of the $(...) and `...` inside it)."""
+    n, j, quoted, subs = len(cmd), i, False, []
+    while j < n and (quoted or cmd[j] not in " \t\n;&|()<>"):
+        c = cmd[j]
+        if c == "\\":
+            j += 2; continue
+        if c == "'" and not quoted:
+            k = cmd.find("'", j + 1)
+            j = n if k < 0 else k + 1; continue
+        if c == '"':
+            quoted = not quoted; j += 1; continue
+        if cmd.startswith("$(", j):
+            k = dollar_paren(cmd, j)[1]
+            subs.append(cmd[j + 2:k - 1]); j = k; continue
+        if c == "`":
+            k = backtick(cmd, j)[1]
+            subs.append(cmd[j + 1:k - 1]); j = k; continue
+        if cmd.startswith("${", j):
+            j = param_expand(cmd, j)[1]; continue
+        j += 1
+    return cmd[i:j], j, subs
+def runs_unresolved(cmd, depth=0):
+    """A command name (or any word after a wrapper like sudo or bash -c) holding $ or a backtick:
+    bash only learns what it runs, rm included, when it expands it, so it cannot be checked here."""
+    if depth > 8:
+        return True
+    n, i, head, wrapped = len(cmd), 0, True, False
+    while i < n:
+        c = cmd[i]
+        if c in " \t":
+            i += 1; continue
+        if c in "\n;&|()":
+            head, wrapped = True, False; i += 1; continue
+        if c == "#":
+            k = cmd.find("\n", i)
+            i = n if k < 0 else k; continue
+        if c in "<>":
+            while i < n and cmd[i] in "<>&| \t":
+                i += 1
+            i, subs = shell_word(cmd, i)[1:]
+        else:
+            word, i, subs = shell_word(cmd, i)
+            if (head or wrapped) and not (word.isdigit() and i < n and cmd[i] in "<>"):
+                if re.match(r"[A-Za-z_]\w*=", word):
+                    pass
+                elif "$" in word or "`" in word:
+                    return True
+                elif word in WRAPPERS:
+                    wrapped = True
+                elif word not in KEYWORDS:
+                    head = False
+        if any(runs_unresolved(s, depth + 1) for s in subs):
+            return True
+    return False
 def prompt(event):
     if not isinstance(event, dict):
         raise ValueError
@@ -323,8 +381,9 @@ def prompt(event):
         cmd = args.get("command")
         if not isinstance(cmd, str) or not cmd.strip():
             raise ValueError
-        if mode == "bypassPermissions" and any(names_rm(normalize_command(cmd, drop, join))
-                                               for drop, join in ((False, False), (True, False), (True, True))):
+        if mode == "bypassPermissions" and (runs_unresolved(cmd) or any(
+                names_rm(normalize_command(cmd, drop, join))
+                for drop, join in ((False, False), (True, False), (True, True)))):
             raise ValueError  # preserve rm-prompt-deny even if hooks race
     return json.dumps({"tool": tool, "session": sid, "cwd": cwd, "input": args}, indent=2)
 
