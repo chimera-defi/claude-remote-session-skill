@@ -64,7 +64,7 @@ working() { case $(field "$1" status) in busy | shell) return 0 ;; esac; return 
 # stop_reason end_turn.
 # a real message: not metadata, a sub-agent's (sidechain) message or a local command's lines
 UUID='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-REAL='def real_cond: (type == "object") and (.type == "assistant" or (.type == "user" and .isMeta != true)) and (.isSidechain != true) and ((.message.content | type == "string" and (startswith("<command-name>") or startswith("<local-command-stdout>"))) | not); def real: select(real_cond);'
+REAL='def real_cond: (type == "object") and (.type == "assistant" or (.type == "user" and .isMeta != true)) and (.isSidechain != true) and (((.message.content? // null) | type == "string" and (startswith("<command-name>") or startswith("<local-command-stdout>"))) | not); def real: select(real_cond);'
 status_of() { # NAME [record json]
   local r=${2-$(rec "$1")} st f
   st=$(jf "$r" status)
@@ -181,10 +181,10 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
             | if ($o | type) == "object" then
                 if ($o | real_cond) then
                   .row = [
-                    (if $o.type == "assistant" and $o.message.stop_reason == "end_turn" then "ended" else "cut" end),
-                    (($o.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0),
-                    ($o.entrypoint // "" | if . == "" then "-" else . end | gsub("[[:cntrl:]]"; " ")),
-                    ($o.cwd // "" | if . == "" then "-" else . end | gsub("[[:cntrl:]]"; " "))
+                    (if $o.type == "assistant" and ($o.message.stop_reason? // null) == "end_turn" then "ended" else "cut" end),
+                    (($o.timestamp // "" | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0),
+                    ($o.entrypoint // "" | tostring | if . == "" then "-" else . end | gsub("[[:cntrl:]]"; " ")),
+                    ($o.cwd // "" | tostring | if . == "" then "-" else . end | gsub("[[:cntrl:]]"; " "))
                   ]
                 else . end
               else . end
