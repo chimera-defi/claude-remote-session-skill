@@ -86,7 +86,7 @@ exit 0
 SH
 chmod +x "$T/tm2"; : >"$T/tm2.log"
 printf '{"type":"assistant","timestamp":"%s","message":{"stop_reason":"end_turn","usage":{"input_tokens":5,"cache_read_input_tokens":200000,"cache_creation_input_tokens":0}}}\n%s\n' "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%S.000Z)" '{"type":"assistant","message":"plain string"}' >"$HOME/.claude/projects/p/$SID4.jsonl"
-CRSS_TMUX="$T/tm2" FAKE_TM_LOG="$T/tm2.log" FAKE_PID="$LP" FAKE_SID="$SID4" CRSS_PRECOMPACT_IDLE=0 CRSS_PRECOMPACT_TOKENS=0 CRSS_PRECOMPACT_WAIT=1 "$C" send s4 hi >/dev/null 2>&1 || true
+CRSS_TMUX="$T/tm2" FAKE_TM_LOG="$T/tm2.log" FAKE_PID="$LP" FAKE_SID="$SID4" CRSS_PRECOMPACT_TOKENS=0 CRSS_PRECOMPACT_WAIT=1 "$C" send s4 hi >/dev/null 2>&1 || true
 check "send: a malformed transcript line does not skip the pre-send compact" grep -qx 'LOAD\[/compact\]' "$T/tm2.log"
 rm -f "$CRSS_STATE/s4.env" "$HOME/.claude/sessions/$LP.json"
 kill "$LP" 2>/dev/null || true; LP=''
