@@ -64,9 +64,8 @@ def env_num(name, default, cast):
     try:
         v = cast(raw)
     except ValueError:
-        print(f"workspace-audit: bad {name}: {raw}", file=sys.stderr)
-        raise SystemExit(2)
-    if v < 0 or (isinstance(v, float) and not math.isfinite(v)):
+        v = None
+    if v is None or v < 0 or (isinstance(v, float) and not math.isfinite(v)):
         print(f"workspace-audit: bad {name}: {raw}", file=sys.stderr)
         raise SystemExit(2)
     return v
@@ -77,6 +76,10 @@ CHROME = ("chrome", "chromium", "chromium-browser", *SHELLS)
 def rd(p):
     try: return open(p, "rb").read().decode(errors="replace")
     except OSError: return ""
+def stat_fields(d):  # /proc/PID/stat after the parenthesized comm, which may hold spaces
+    return rd(d / "stat").rpartition(")")[2].split()
+def prog(argv):
+    return os.path.basename(argv[0]) if argv else ""
 
 def workspace_repo(path):
     if WS in path.parents:
@@ -122,11 +125,11 @@ def branch_owner(repo, branch, checkout):
     return candidates[0] if len(candidates) == 1 else PTO
 
 def is_headless_argv(argv):
-    b = os.path.basename(argv[0]) if argv else ""
+    b = prog(argv)
     return b in CHROME and (b in SHELLS or any(a.startswith("--headless") or a == "--ozone-platform=headless" for a in argv))
 
 def kind(argv):
-    b = os.path.basename(argv[0]) if argv else ""
+    b = prog(argv)
     if is_headless_argv(argv) and not any(a.startswith("--type=") for a in argv):
         return "chrome"
     if b == "node" and ("--serve" in argv or any(re.match(r"(render|probe|live_check)", os.path.basename(a)) for a in argv[1:])): return "node-render"
@@ -143,7 +146,7 @@ def held_sids():
     except OSError: entries = []
     for d in entries:
         if not d.name.isdigit(): continue
-        st, args = rd(d / "stat").rpartition(")")[2].split(), proc_args(d)
+        st, args = stat_fields(d), proc_args(d)
         if not st or st[0] == "Z" or not (rd(d / "comm").strip() == "claude" or (args and "/.claude/remote/ccd-cli/" in args[0])): continue
         vals = [v.split("=", 1)[1] for v in rd(d / "environ").split("\0") if v.startswith("CLAUDE_CODE_SESSION_ID=")]
         for i, a in enumerate(args):
@@ -171,7 +174,7 @@ def proc_owner(p):
         cwd = os.readlink(p["d"] / "cwd")
     except OSError:
         return None
-    session = next((n for n, d in dirs.items() if d and (cwd == d or cwd.startswith(d + "/"))), None)
+    session = next((n for n, d in dirs.items() if d and in_root(cwd, d)), None)
     if session: return session
     path = Path(cwd)
     tools = indexed.get(workspace_repo(path))
@@ -188,7 +191,7 @@ def proc_owner(p):
 
 def proc_sample(d):
     # After the parenthesized comm, fields 4, 22, 14 and 15 are PPID, starttime and CPU ticks.
-    st = rd(d / "stat").rpartition(")")[2].split()
+    st = stat_fields(d)
     try:
         return st[1], int(st[19]), int(st[11]) + int(st[12])
     except (IndexError, ValueError):
@@ -212,7 +215,7 @@ def scope_path(cg):
     return ""
 
 def is_owner_proc(d):
-    st = rd(d / "stat").rpartition(")")[2].split()
+    st = stat_fields(d)
     comm = rd(d / "comm").strip()
     if not st or st[0] == "Z" or not comm:
         return False
@@ -254,8 +257,7 @@ def chrome_ancestor(p, ps):
     seen, top, cur = set(), p, p
     while cur and cur["pid"] not in seen:
         seen.add(cur["pid"])
-        a0 = os.path.basename(cur["argv"][0]) if cur["argv"] else ""
-        if a0 in CHROME:
+        if prog(cur["argv"]) in CHROME:
             top = cur
         elif cur is not p:
             break
@@ -323,7 +325,7 @@ def proc_audit():
         if len(ps[d.name]["argv"]) == 1: ps[d.name]["argv"] = ps[d.name]["argv"][0].split()  # Chrome rewrites argv into one string
     cand, pytest = [], 0
     for p in ps.values():
-        a0 = os.path.basename(p["argv"][0]) if p["argv"] else ""
+        a0 = prog(p["argv"])
         pytest += a0 == "pytest" or any(a == "pytest" or a.endswith("/pytest") for a in p["argv"][:3])
         k = kind(p["argv"])
         par = rd(root / p["ppid"] / "comm").strip()
@@ -390,7 +392,7 @@ def post_procs(found, pytest, pmax):
         if not p.get("unit") and not p.get("signalled") and not p.get("skip_post"): by.setdefault(p["owner"], []).append(p)
     for o, ps in by.items():
         key = hashlib.sha1(" ".join(sorted(f"{p['pid']}:{p['start']}" for p in ps)).encode()).hexdigest()[:12]
-        bus_post(f"procs-{o or 'none'}-{key}", o or os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO),
+        bus_post(f"procs-{o or 'none'}-{key}", o or PTO,
             "Orphan processes: " + "; ".join(f"{p['pid']} {p['kind']} {' '.join(p['argv'])[:60]}" for p in ps) + f". kill by PID after checking it is yours: kill {' '.join(p['pid'] for p in ps)}")
     if pytest > pmax:
         bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}-{pytest}", PTO, f"{pytest} concurrent pytest runs (max {pmax})")
@@ -421,7 +423,7 @@ def branch_created(repo, branch, commit_time):
 rows, now = [], time.time()
 seen_branches = set()
 for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
-    st = [l for l in run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()]
+    st = run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()
     untracked = [l[3:].rstrip("/") for l in st if l.startswith("??")]
     old = big = 0
     for u in untracked:
@@ -489,8 +491,6 @@ except (OSError, ValueError):
     prs = None
 
 for pr in prs or []:
-    if not isinstance(pr, dict):
-        continue
     try:
         created = calendar.timegm(time.strptime(pr["createdAt"], "%Y-%m-%dT%H:%M:%SZ"))
         if now - created > 86400 and PRRE.search(pr["headRefName"]):
