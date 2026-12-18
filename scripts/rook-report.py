@@ -127,7 +127,7 @@ def sessions():
         m = re.search(r"--model(?:=|\s+)([^\s)]+)", env)
         model = (m.group(1) if m else "default").replace("claude-", "")
         d = s.get("dir") if isinstance(s.get("dir"), str) else ""
-        slug = re.sub(r"[/.]", "-", d)
+        slug = re.sub(r"[^A-Za-z0-9]", "-", d)  # Claude's project dir name: every non-alphanumeric becomes "-"
         try:
             idle = NOW - os.path.getmtime(f"{PROJ}/{slug}/{s['sid']}.jsonl")
         except (OSError, KeyError, TypeError):
@@ -261,8 +261,11 @@ def timers(names):
         if raw:
             FAILED.setdefault("systemctl", "UNAVAILABLE: systemctl --user list-timers malformed output")
         tl = []
-    units = [t["unit"] for t in tl if t.get("next")]
-    cat = sh("systemctl", "--user", "cat", *[u for t in units for u in (t, t.replace(".timer", ".service"))]) if units else ""
+    def svc(t):  # the unit the timer starts: Unit= can name any service, so trust "activates"
+        a = t.get("activates")
+        return a if isinstance(a, str) and a else t["unit"].replace(".timer", ".service")
+    units = [t for t in tl if t.get("next")]
+    cat = sh("systemctl", "--user", "cat", *[u for t in units for u in (t["unit"], svc(t))]) if units else ""
     blocks, cur = {}, None
     for ln in cat.splitlines():
         m = re.match(r"# (\S+)", ln)
@@ -274,7 +277,7 @@ def timers(names):
     for t in tl:
         u, nx = t["unit"], t.get("next")
         if not nx or not isinstance(nx, (int, float)): continue
-        tb, sb = "\n".join(blocks.get(u, [])), "\n".join(blocks.get(u.replace(".timer", ".service"), []))
+        tb, sb = "\n".join(blocks.get(u, [])), "\n".join(blocks.get(svc(t), []))
         dated = re.search(r"^OnCalendar=\d{4}-\d\d-\d\d\b", tb, re.M)
         sends = re.search(r'crss"?\s+"?send"?\s+"?([\w.-]+)', sb)
         if not (dated or sends or re.match(r"(rook|kestrel-wake|crypto-dir-wake)-", u)):
