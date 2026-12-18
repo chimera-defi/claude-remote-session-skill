@@ -35,6 +35,14 @@ for cmd in ("cd work && rm file", "r''m -rf .", "r\\m -rf .", "r\\\nm -rf .",
             "r$(true)m -rf .", "r`true`m -rf .", 'r"$(true)"m -rf .',
             '"r$(true)m" -rf .'):
     assert denied(dict(bypass, tool_input={"command":cmd})), cmd
+# bash joins a ${...} word to the text around it; the replacement of ${x/p/r} is a word too;
+# a brace expansion too large to check must not fuse its alternatives into a harmless word
+for cmd in ("${x:-r}m -rf .", "r${x-m} -rf .", '"${x:-r}"m -rf .', "${x:-${y:-r}}m -rf .",
+            "${PWD/*/rm} -rf .", "${PWD//*/rm} -rf .", '"${PWD/*/r}m" -rf .',
+            "echo " + "{a,b}" * 9 + "; {r,x}{m,y} -rf ."):
+    assert denied(dict(bypass, tool_input={"command":cmd})), cmd
+for cmd in ("echo ${x:-a}m", "echo ${PWD/#/x}", "echo {a,b}{c,d}{e,f}"):
+    assert not denied(dict(bypass, tool_input={"command":cmd})), cmd
 assert not denied(dict(bypass, tool_input={"command":"echo make test"}))
 assert not denied(dict(bypass, tool_input={"command":"echo '$'; echo make test # '"}))
 assert not denied(dict(bypass, tool_input={"command":"{r,m} -rf ."}))
