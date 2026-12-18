@@ -14,7 +14,7 @@ ls_json() { # print crss ls --json after checking it is a session array
   printf '%s' "$j"
 }
 ls_field() { # NAME status|dir; one-name `crss ls NAME` is ~15x faster than the full list, so try it first
-  local j; j=$("$CRSS" ls "$1" --json 2>/dev/null) && jq -e 'type == "array"' >/dev/null 2>&1 <<<"$j" || j=$(ls_json) || exit 2
+  local j; j=$("$CRSS" ls "$1" --json 2>/dev/null) && jq -e 'type == "array" and all(.[]; type == "object" and (.name | type) == "string")' >/dev/null 2>&1 <<<"$j" || j=$(ls_json) || exit 2
   jq -r --arg n "$1" --arg f "$2" '.[] | select(.name == $n) | .[$f]' <<<"$j"
 }
 clean_name() { # NAME -> a crss session name
