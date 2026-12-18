@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# One command for the CLAUDE.md "Deploying" table: diff each deployable against its
+# installed copy, then install only on --apply. Never enables or starts units.
+#   scripts/install.sh            check: print same/UPDATE/NEW (+ diff), exit 1 if anything differs
+#   scripts/install.sh --apply    install what differs; units -> daemon-reload only
+# Overrides for tests: CRSS_BIN_DIR, CRSS_UNIT_DIR, CRSS_CLAUDE_DIR, CRSS_INSTALL_ANY_REF=1.
+set -euo pipefail
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN="${CRSS_BIN_DIR:-$HOME/.local/bin}"
+UNITS="${CRSS_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
+CLAUDE_DIR="${CRSS_CLAUDE_DIR:-$HOME/.claude}"
+apply=0
+case "${1:-}" in
+  --apply) apply=1 ;;
+  ''|--check) ;;
+  *) echo "usage: $0 [--check|--apply]" >&2; exit 2 ;;
+esac
+if (( apply )) && [[ ${CRSS_INSTALL_ANY_REF:-0} != 1 ]]; then
+  # Deploy only what is on origin/main (CLAUDE.md: canonical checkout must reflect origin/main).
+  head=$(git -C "$ROOT" rev-parse HEAD)
+  main=$(git -C "$ROOT" rev-parse origin/main 2>/dev/null || true)
+  if [[ $head != "$main" ]]; then
+    echo "refusing --apply: HEAD ${head:0:7} is not origin/main ${main:0:7} (CRSS_INSTALL_ANY_REF=1 overrides)" >&2
+    exit 3
+  fi
+  # A dirty tree at origin/main would deploy uncommitted edits.
+  if ! git -C "$ROOT" diff --quiet HEAD --; then
+    echo "refusing --apply: uncommitted changes in $ROOT (CRSS_INSTALL_ANY_REF=1 overrides)" >&2
+    exit 3
+  fi
+fi
+differs=0 units_changed=0
+one() {  # source target mode
+  local src=$1 dst=$2 mode=$3 name=${2##*/}
+  if [[ -e $dst || -L $dst ]]; then
+    if cmp -s -- "$src" "$dst"; then printf 'same %s\n' "$name"; return; fi
+    printf 'UPDATE %s\n' "$name"
+    diff -u -- "$dst" "$src" || true
+  else
+    printf 'NEW %s\n' "$name"
+  fi
+  differs=1
+  [[ $dst == "$UNITS"/* ]] && units_changed=1
+  (( apply )) && install -D -m "$mode" -- "$src" "$dst"
+  return 0
+}
+link() {  # name -> crss-compat
+  local dst=$BIN/$1
+  if [[ -L $dst && $(readlink -- "$dst") == crss-compat ]]; then printf 'same %s\n' "$1"; return; fi
+  printf 'LINK %s -> crss-compat\n' "$1"; differs=1
+  (( apply )) && ln -sfn crss-compat "$dst"
+  return 0
+}
+one "$ROOT/scripts/crss.sh" "$BIN/crss" 755
+one "$ROOT/scripts/crss-compat.sh" "$BIN/crss-compat" 755
+for n in new-session session-send session-handoff session-doctor session-preserve; do link "$n"; done
+one "$ROOT/scripts/workspace-audit.py" "$BIN/crss-workspace-audit" 755
+one "$ROOT/scripts/pr-watch.py" "$BIN/crss-pr-watch" 755
+one "$ROOT/scripts/rook-report.py" "$BIN/rook-report" 755
+one "$ROOT/hooks/chrome-tabs-stop.py" "$CLAUDE_DIR/hooks/chrome-tabs-stop/stop.py" 755
+shopt -s nullglob
+for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done
+for f in "$ROOT"/agents/*.md; do one "$f" "$CLAUDE_DIR/agents/${f##*/}" 644; done
+if (( apply && units_changed )) && command -v systemctl >/dev/null 2>&1; then
+  systemctl --user daemon-reload
+fi
+if (( ! apply && differs )); then
+  echo "deployed copies differ from $(git -C "$ROOT" rev-parse --short HEAD); if a diff shows deployed-only changes, land them in the repo first, then rerun with --apply" >&2
+  exit 1
+fi

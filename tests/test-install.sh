@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# scripts/install.sh: check mode reports and exits 1 without writing; --apply installs, links,
+# reloads units once, and a second check is clean. Temp dirs only; systemctl is a PATH stub.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/stub"
+printf '#!/bin/sh\necho "$@" >> "%s/systemctl.log"\n' "$TMP" > "$TMP/stub/systemctl"
+chmod +x "$TMP/stub/systemctl"
+export PATH="$TMP/stub:$PATH" CRSS_BIN_DIR="$TMP/bin" CRSS_UNIT_DIR="$TMP/units" CRSS_CLAUDE_DIR="$TMP/claude" CRSS_INSTALL_ANY_REF=1
+fail() { echo "FAIL $1"; exit 1; }
+if bash "$ROOT/scripts/install.sh" > "$TMP/check1" 2>/dev/null; then fail "check exits 1 when targets are missing"; fi
+grep -q '^NEW crss$' "$TMP/check1" || fail "check lists NEW crss"
+[[ ! -e $TMP/bin/crss ]] || fail "check writes nothing"
+bash "$ROOT/scripts/install.sh" --apply > "$TMP/apply"
+cmp -s "$ROOT/scripts/crss.sh" "$TMP/bin/crss" || fail "crss installed"
+[[ -x $TMP/bin/crss-pr-watch && -x $TMP/claude/hooks/chrome-tabs-stop/stop.py ]] || fail "renamed targets installed"
+[[ $(readlink "$TMP/bin/session-send") == crss-compat ]] || fail "compat symlink"
+[[ $(grep -c daemon-reload "$TMP/systemctl.log") == 1 ]] || fail "one daemon-reload"
+! grep -qE 'enable|start' "$TMP/systemctl.log" || fail "never enables or starts units"
+bash "$ROOT/scripts/install.sh" > "$TMP/check2" || fail "clean after apply"
+! grep -qE '^(NEW|UPDATE|LINK) ' "$TMP/check2" || fail "clean after apply"
+echo '# local edit' >> "$TMP/bin/rook-report"
+if bash "$ROOT/scripts/install.sh" > "$TMP/check3" 2>/dev/null; then fail "drift exits 1"; fi
+grep -q '^UPDATE rook-report$' "$TMP/check3" && grep -q '^-# local edit' "$TMP/check3" || fail "drift shows deployed-only line"
+if CRSS_INSTALL_ANY_REF=0 bash "$ROOT/scripts/install.sh" --apply >/dev/null 2>&1; then
+  [[ $(git -C "$ROOT" rev-parse HEAD) == "$(git -C "$ROOT" rev-parse origin/main 2>/dev/null)" ]] || fail "apply off origin/main refused"
+fi
+echo "ok install"
