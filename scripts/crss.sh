@@ -134,7 +134,10 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
         continue
     if not isinstance(j, dict): continue
     p = fmt(j.get("pid"))
-    if not (p.isascii() and p.isdigit()) or int(p) <= 0 or p != str(int(p)): continue
+    if not (p.isascii() and p.isdigit()): continue
+    try: n = int(p)
+    except ValueError: continue
+    if n <= 0 or p != str(n): continue
     s = fmt(j.get("sessionId")).translate(str.maketrans("\t\n\r", "   "))
     st = ("?" if j.get("status") is None else fmt(j.get("status"))).translate(str.maketrans("\t\n\r", "   "))
     print("\t".join((p, s, st)))
@@ -345,7 +348,8 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
     if isinstance(p, bool) or p is None: continue
     p = str(p)
     if not re.fullmatch(r"[0-9]+", p): continue
-    pid = int(p)
+    try: pid = int(p)
+    except ValueError: continue
     if pid <= 0 or p != str(pid): continue
     try:
         os.kill(pid, 0)
