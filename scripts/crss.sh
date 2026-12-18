@@ -507,7 +507,7 @@ cmd_ls() {
       [ "$d" = - ] || e+=", pid ${d/:/ }"; printf '%-16s %-5s %-10s %.8s %s %s [%s]\n' - "$b" "$c" "$a" "$f" "${g:--}" "$e"
     done <<<"$orows"
   fi
-  for a in "${filt[@]}"; do { valid_name "$a" && [ -f "$(envf "$a")" ]; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a" >&2; rc=2; }; done # a typo is not an empty fleet
+  for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a" >&2; rc=2; }; done # a typo is not an empty fleet
   return "$rc"
 }
 cmd_peek() { # exit 2 when there is no such session

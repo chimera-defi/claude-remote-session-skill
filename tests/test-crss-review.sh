@@ -40,4 +40,11 @@ chmod +x "$T/tm"; : >"$T/tm.log"
 out=$(CRSS_TMUX="$T/tm" FAKE_TM_LOG="$T/tm.log" "$C" up s0 2>&1); rc=$?
 check "up: a session record with pid 0 is not treated as a live claude" bash -c '[ "$1" = 0 ] && [ -s "$2" ] && [[ $3 != *"not started"* ]]' _ "$rc" "$T/tm.log" "$out"
 rm -f "$CRSS_STATE/s0.env" "$HOME/.claude/sessions/zero.json"
+
+# A symlinked state file is not a session; ls NAME must refuse it like any unknown name.
+printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID2" >"$T/outside.env"
+ln -s "$T/outside.env" "$CRSS_STATE/sym.env"
+out=$("$C" ls sym 2>&1); rc=$?
+check "ls NAME: a symlinked state file is refused as no such session" bash -c '[ "$1" = 2 ] && [[ $2 == *"no such session: sym"* ]]' _ "$rc" "$out"
+rm -f "$CRSS_STATE/sym.env"
 exit $F
