@@ -50,6 +50,14 @@ assert not denied(dict(bypass, tool_input={"command":"echo 'r{m,}'"}))
 assert not denied(dict(bypass, tool_input={"command":'echo "${x:-hello}"'}))
 assert not denied(dict(bypass, tool_input={"command":"echo $(date)"}))
 assert not denied(dict(bypass, tool_input={"command":"echo `date`"}))
+# a command name that is a $(...), `...` or $x is unknown until run (it can be rm): never auto-approve it
+for cmd in ("$(echo r)m -rf .", "`echo r`m -rf .", "$(printf rm) -rf .", "$R -rf .", "${R} -rf .",
+            '"$(echo r)m" -rf .', "true && $(echo r)m -rf .", "X=1 $(echo r)m -rf .",
+            "2>/dev/null $(echo r)m -rf .", "sudo $(echo r)m -rf .", "env X=1 $(echo r)m -rf .",
+            "bash -c '$(echo r)m -rf .'", "echo $($(echo r)m -rf .)", "if true; then $(echo r)m -rf .; fi"):
+    assert denied(dict(bypass, tool_input={"command":cmd})), cmd
+for cmd in ("ls \"$HOME\"", "FOO=$(date) make test", "echo a#$(date)", "cat <$HOME/x"):
+    assert not denied(dict(bypass, tool_input={"command":cmd})), cmd
 assert not denied(dict(event, tool_input={"command":"rm file"}))
 for raw in ("{", "{}", json.dumps(dict(bypass, tool_input={"command":"rm file"})),
             json.dumps(dict(bypass, tool_input={"command":"r''m -rf ."}))):
