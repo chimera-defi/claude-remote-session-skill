@@ -54,7 +54,7 @@ if ! jq -e 'type == "array" and all(.[]; type == "object"
     and (.name | type) == "string"
     and (.status == null or (.status | type) == "string")
     and (.dir == null or (.dir | type) == "string")
-    and (.sid == null or (.sid | type) == "string"))' >/dev/null 2>&1 <<<"$json"; then
+    and (.sid == null or ((.sid | type) == "string" and (.sid | contains("/") | not))))' >/dev/null 2>&1 <<<"$json"; then
   echo "reap-idle-report: crss ls --json did not return a JSON array of sessions" >&2
   exit 1
 fi

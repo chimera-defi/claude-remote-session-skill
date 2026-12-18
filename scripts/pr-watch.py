@@ -16,13 +16,19 @@ kind report). Flags go first; a failed flag leaves state unwritten and resends n
 written; a failed digest, and lines cut off by DIGEST_MAX (line boundary, "+N more" appended), are carried in state key
 `_pending` and sent first on the next run (over PENDING_MAX the oldest become one "+N older dropped" line). Send commands time out after 60 s.
 """
-import json, os, re, shlex, subprocess, sys, tempfile, time
+import fcntl, json, os, re, shlex, subprocess, sys, tempfile, time
 
 H = os.path.expanduser("~")
 STATE = os.environ.get("PR_WATCH_STATE") or f"{os.environ.get('XDG_STATE_HOME') or H + '/.local/state'}/crss/pr-watch.json"
 NOTIFY = os.environ.get("PR_WATCH_NOTIFY") or f"{H}/.local/bin/notify-op"
-FLAG = shlex.split(os.environ.get("PR_WATCH_FLAG_CMD") or "")
-DIGEST = shlex.split(os.environ.get("PR_WATCH_DIGEST_CMD") or f"{H}/.local/bin/bus post claude-launcher")
+def env_cmd(name, default=""):
+    try:
+        return shlex.split(os.environ.get(name) or default)
+    except ValueError as e:
+        print(f"pr-watch: bad {name}: {e}", file=sys.stderr)
+        raise SystemExit(2)
+FLAG = env_cmd("PR_WATCH_FLAG_CMD")
+DIGEST = env_cmd("PR_WATCH_DIGEST_CMD", f"{H}/.local/bin/bus post claude-launcher")
 ASKS = os.environ.get("PR_WATCH_ASKS")
 CLOSED = r"\W*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)"
 DIGEST_MAX = 3900  # the bus caps a summary at 4000
@@ -198,6 +204,13 @@ def digest_text(lines):
 
 def main():
     try:
+        parent = os.path.dirname(STATE)
+        if parent: os.makedirs(parent, exist_ok=True)
+        lock = open(f"{STATE}.lock", "w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError as e:
+        print(f"pr-watch: UNAVAILABLE: cannot lock state: {e}", file=sys.stderr); return 1
+    try:
         new = snapshot()
         old = None
         if os.path.exists(STATE):
@@ -234,7 +247,7 @@ def main():
         print(f"pr-watch: UNAVAILABLE: {type(e).__name__}: {e}", file=sys.stderr); return 1
     def send(cmd, m):
         try: return subprocess.run(cmd + [m], check=False, timeout=SEND_TIMEOUT).returncode == 0
-        except (OSError, subprocess.TimeoutExpired) as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); return False
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e: print(f"pr-watch: notify failed: {e}", file=sys.stderr); return False
     # flags first: FLAG_CMD, falling back to NOTIFY --urgent; a flag that fails both routes leaves state unwritten, so it is retried
     bad = sum(not ((FLAG and send(FLAG, m)) or send([NOTIFY, "--urgent"], m)) for m in flags)
     if bad:

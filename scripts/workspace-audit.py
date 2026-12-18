@@ -308,7 +308,11 @@ def terminate(p, signalled_pids=None):
 
 def proc_table(root):
     ps = {}
-    for d in root.iterdir():
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        entries = []
+    for d in entries:
         if not d.name.isdigit(): continue
         sample = proc_sample(d)
         if sample is None:
@@ -323,9 +327,17 @@ def proc_table(root):
 
 def proc_audit():
     root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
+    if not root.is_dir():
+        print(f"workspace-audit: bad CRSS_AUDIT_PROC: {root}", file=sys.stderr)
+        raise SystemExit(2)
     min_age, pmax = env_num("CRSS_AUDIT_PROC_MIN_AGE", 1800, int), env_num("CRSS_AUDIT_PYTEST_MAX", 6, int)
     chrome_age = 60 * env_num("CRSS_AUDIT_CHROME_MIN", 20.0, float)
-    up = float((rd(root / "uptime").split() or ["0"])[0] or 0)
+    try:
+        up = float((rd(root / "uptime").split() or ["0"])[0] or 0)
+    except ValueError:
+        up = 0.0
+    if not math.isfinite(up) or up < 0:
+        up = 0.0
     ps = proc_table(root)
     cand, pytest = [], 0
     for p in ps.values():
@@ -426,7 +438,11 @@ def branch_created(repo, branch, commit_time):
 
 rows, now = [], time.time()
 seen_branches = set()
-for repo in sorted(p for p in WS.iterdir() if (p / ".git").exists()):
+try:
+    ws_repos = sorted(p for p in WS.iterdir() if (p / ".git").exists()) if WS.is_dir() else []
+except OSError:
+    ws_repos = []
+for repo in ws_repos:
     st = run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()
     untracked = [l[3:].rstrip("/") for l in st if l.startswith("??")]
     old = big = 0
@@ -505,9 +521,16 @@ for pr in prs or []:
         continue
 
 stale = []
-for d in SESS.iterdir():
-    if d.is_dir() and d.name not in dirs and now - d.stat().st_mtime > 7 * 86400 and d.name != "launcher-ledger":
-        stale.append(d.name)
+try:
+    sess_dirs = list(SESS.iterdir()) if SESS.is_dir() else []
+except OSError:
+    sess_dirs = []
+for d in sess_dirs:
+    try:
+        if d.is_dir() and d.name not in dirs and now - d.stat().st_mtime > 7 * 86400 and d.name != "launcher-ledger":
+            stale.append(d.name)
+    except OSError:
+        continue
 
 over = [r for r in rows if r["dirty"] > DIRTY_MAX or r["big"] or r["stray"] or r["scratch"]]
 rows.sort(key=lambda r: -r["dirty"])
