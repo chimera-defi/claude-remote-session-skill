@@ -93,7 +93,9 @@ PR body.
 
 ## Deploying
 
-After merge, for each changed deployable:
+After merge, run `scripts/install.sh` (check only: diffs every row below, exit 1 on drift), then
+`scripts/install.sh --apply` from an `origin/main` checkout. It never enables units or edits
+`settings.json`; the rows below are what it does, plus the manual steps it leaves out.
 
 | Repo source | Deployed to | How |
 |---|---|---|
