@@ -1,6 +1,7 @@
 """Run as a PermissionRequest command or load as a Hermes Telegram plugin."""
 import asyncio
 import base64
+import fnmatch
 import hashlib
 import json
 import os
@@ -302,6 +303,14 @@ def normalize_command(cmd, drop_subs=False, join_params=False):
     return "".join(out)
 
 
+def names_rm(words):
+    """rm as a word, or a glob word bash could expand to a path ending in rm (/bin/r[m], /usr/bin/r?)."""
+    if re.search(r"(?<![\w.-])rm(?![\w.-])", words):
+        return True
+    return any(fnmatch.fnmatchcase("rm", w.rpartition("/")[2])
+               for w in re.split(r"[\s;&|()<>]+", words) if re.search(r"[*?[]", w))
+
+
 def prompt(event):
     if not isinstance(event, dict):
         raise ValueError
@@ -314,9 +323,8 @@ def prompt(event):
         cmd = args.get("command")
         if not isinstance(cmd, str) or not cmd.strip():
             raise ValueError
-        if mode == "bypassPermissions" and any(re.search(
-                r"(?<![\w.-])rm(?![\w.-])", normalize_command(cmd, drop, join))
-                for drop, join in ((False, False), (True, False), (True, True))):
+        if mode == "bypassPermissions" and any(names_rm(normalize_command(cmd, drop, join))
+                                               for drop, join in ((False, False), (True, False), (True, True))):
             raise ValueError  # preserve rm-prompt-deny even if hooks race
     return json.dumps({"tool": tool, "session": sid, "cwd": cwd, "input": args}, indent=2)
 
