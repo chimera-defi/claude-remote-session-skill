@@ -69,7 +69,7 @@ check "ls --all: a malformed transcript field does not abort the listing" bash -
 
 # A malformed transcript line must not disable the pre-send compact: idle_ctx reads the same file as
 # others(), and one bad field used to make jq fail, silently sending into a big stale context uncompacted.
-SID5=00000000-0000-4000-8000-000000000005
+SID4=00000000-0000-4000-8000-000000000004
 sleep 60 & LP=$!
 printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID4" >"$CRSS_STATE/s4.env"
 printf '{"pid":%s,"sessionId":"%s","status":"idle"}\n' "$LP" "$SID4" >"$HOME/.claude/sessions/$LP.json"
