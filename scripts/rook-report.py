@@ -91,6 +91,7 @@ def age(sec):
 
 def trunc(s, n=70):
     s = " ".join(s.split())
+    s = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", s)
     return s if len(s) <= n else s[: n - 1] + "~"
 
 def mmdd_to_ts(mm, dd):
@@ -406,7 +407,7 @@ def sec_prs(P):
     tot = PRS_TOTAL[0]
     print(f"## PRS  ({len(P)} shown of {tot} open, operator-authored; checks | review | age since update)")
     for p in P:
-        print(f"  {trunc(p['ref'], 36):<36} {p['checks']:<7} {p['review'].lower():<17} {age(p['age']):>4}  {trunc(p['title'], 40)}")
+        print(f"  {trunc(p['ref'], 36):<36} {p['checks']:<7} {trunc(p['review'].lower(), 17):<17} {age(p['age']):>4}  {trunc(p['title'], 40)}")
     if not P: print("  none")
     print()
 

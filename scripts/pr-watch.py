@@ -37,6 +37,9 @@ SEND_TIMEOUT = 60  # a hung digest or notify command must not block the oneshot 
 DROPPED = re.compile(r"\+(\d+) older dropped$")
 CAP = 200  # a search that returns CAP rows may be truncated: that is an error, never a silent drop
 
+def clean(s):
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", s)
+
 def gh(*a):
     p = subprocess.run(("gh",) + a, capture_output=True, text=True, timeout=60)
     if p.returncode:
@@ -71,15 +74,15 @@ def snapshot():
     if len(found) >= CAP:
         raise RuntimeError(f"gh search prs returned {len(found)} rows (cap {CAP}); list may be truncated")
     for p in found:
-        repo = p["repository"]["nameWithOwner"]
+        repo = clean(p["repository"]["nameWithOwner"])
         v = gh("pr", "view", str(p["number"]), "-R", repo, "--json", "statusCheckRollup,reviewDecision")
         if not isinstance(v, dict):
             raise ValueError("pr view response is not an object")
         rev = v.get("reviewDecision")
         if rev is not None and not isinstance(rev, str):
             raise ValueError("reviewDecision is not a string")
-        snap[f"{repo}#{p['number']}"] = dict(title=p["title"], checks=checks(v.get("statusCheckRollup")),
-                                             review=rev or "none")
+        snap[f"{repo}#{p['number']}"] = dict(title=clean(p["title"]), checks=checks(v.get("statusCheckRollup")),
+                                             review=clean(rev) if rev else "none")
     return snap
 
 def final_state(ref):
@@ -225,14 +228,18 @@ def main():
                     continue
                 if not isinstance(ent, dict) or not all(isinstance(ent.get(k), str) for k in ("title", "checks", "review")):
                     raise ValueError(f"state entry {ref} is malformed")
+                ent["title"] = clean(ent["title"])
             for ref, e in old.get("_deploy", {}).items():
                 if not (isinstance(e, dict) and isinstance(e.get("sha"), str) and isinstance(e.get("title"), str)
                         and isinstance(e.get("wf"), (int, str)) and not isinstance(e.get("wf"), bool)
                         and isinstance(e.get("seen"), int) and not isinstance(e.get("seen"), bool)
                         and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool)):
                     raise ValueError(f"state _deploy entry {ref} is malformed")
+                e["title"] = clean(e["title"])
             if any(not isinstance(x, str) for x in old.get("_pending", [])):
                 raise ValueError("state _pending entry is malformed")
+            if "_pending" in old:
+                old["_pending"] = [clean(x) for x in old["_pending"]]
         dep = (old or {}).pop("_deploy", {}) if old is not None else {}
         pending = (old or {}).pop("_pending", []) if old is not None else []
         msgs, keep, merged = changes(old, new) if old is not None else ([], {}, [])
