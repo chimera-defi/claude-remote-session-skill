@@ -66,4 +66,28 @@ SID3=00000000-0000-4000-8000-000000000003
 printf '%s\n' '{"timestamp":123,"cwd":["x"],"entrypoint":7,"type":"user","message":"plain string"}' '{"type":"assistant","message":"plain string"}' >"$HOME/.claude/projects/p/$SID3.jsonl"
 out=$("$C" ls --all --tmp --json 2>&1); rc=$?
 check "ls --all: a malformed transcript field does not abort the listing" bash -c '[ "$1" = 0 ] && jq -e --arg a "$2" --arg b "$3" "([.[] | select(.sid == \$a)] | length) == 1 and ([.[] | select(.sid == \$b)] | length) == 1" <<<"$4" >/dev/null' _ "$rc" "$SID" "$SID3" "$out"
+
+# A malformed transcript line must not disable the pre-send compact: idle_ctx reads the same file as
+# others(), and one bad field used to make jq fail, silently sending into a big stale context uncompacted.
+SID4=00000000-0000-4000-8000-000000000004
+sleep 60 & LP=$!
+printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID4" >"$CRSS_STATE/s4.env"
+printf '{"pid":%s,"sessionId":"%s","status":"idle"}\n' "$LP" "$SID4" >"$HOME/.claude/sessions/$LP.json"
+cat >"$T/tm2" <<'SH'
+#!/bin/sh
+case "$1" in
+  has-session) exit 0 ;;
+  display-message) printf '%s\n' "$FAKE_PID"; exit 0 ;;
+  capture-pane) printf '❯\n────\n'; exit 0 ;;
+  load-buffer) printf 'LOAD[%s]\n' "$(cat "$4")" >>"$FAKE_TM_LOG" ;;
+  send-keys) printf '{"pid":%s,"sessionId":"%s","status":"busy"}\n' "$FAKE_PID" "$FAKE_SID" >"$HOME/.claude/sessions/$FAKE_PID.json" ;;
+esac
+exit 0
+SH
+chmod +x "$T/tm2"; : >"$T/tm2.log"
+printf '{"type":"assistant","timestamp":"%s","message":{"stop_reason":"end_turn","usage":{"input_tokens":5,"cache_read_input_tokens":200000,"cache_creation_input_tokens":0}}}\n%s\n' "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%S.000Z)" '{"type":"assistant","message":"plain string"}' >"$HOME/.claude/projects/p/$SID4.jsonl"
+CRSS_TMUX="$T/tm2" FAKE_TM_LOG="$T/tm2.log" FAKE_PID="$LP" FAKE_SID="$SID4" CRSS_PRECOMPACT_IDLE=0 CRSS_PRECOMPACT_TOKENS=0 CRSS_PRECOMPACT_WAIT=1 "$C" send s4 hi >/dev/null 2>&1 || true
+check "send: a malformed transcript line does not skip the pre-send compact" grep -qx 'LOAD\[/compact\]' "$T/tm2.log"
+rm -f "$CRSS_STATE/s4.env" "$HOME/.claude/sessions/$LP.json"
+kill "$LP" 2>/dev/null || true; LP=''
 exit $F
