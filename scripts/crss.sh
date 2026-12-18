@@ -353,7 +353,7 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
     if pid <= 0 or p != str(pid): continue
     try:
         os.kill(pid, 0)
-    except OSError:
+    except (OSError, OverflowError):  # OverflowError: a digit-string pid too large for a C long
         continue
     # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
     ps = j.get("procStart")

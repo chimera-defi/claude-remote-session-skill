@@ -41,6 +41,18 @@ out=$(CRSS_TMUX="$T/tm" FAKE_TM_LOG="$T/tm.log" "$C" up s0 2>&1); rc=$?
 check "up: a session record with pid 0 is not treated as a live claude" bash -c '[ "$1" = 0 ] && [ -s "$2" ] && [[ $3 != *"not started"* ]]' _ "$rc" "$T/tm.log" "$out"
 rm -f "$CRSS_STATE/s0.env" "$HOME/.claude/sessions/zero.json"
 
+# A digit-string pid too large for os.kill must be skipped, not crash the scan: a malformed record
+# sorted before a live one must not hide it (a hidden live claude means up starts a twin).
+printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID2" >"$CRSS_STATE/s0.env"
+sleep 60 & LP=$!
+printf '{"pid":99999999999999999999,"sessionId":"%s","status":"idle"}\n' "$SID2" >"$HOME/.claude/sessions/aa-big.json"
+printf '{"pid":%s,"sessionId":"%s","status":"idle"}\n' "$LP" "$SID2" >"$HOME/.claude/sessions/zz-live.json"
+: >"$T/tm.log"
+out=$(CRSS_TMUX="$T/tm" FAKE_TM_LOG="$T/tm.log" "$C" up s0 2>&1); rc=$?
+check "up: a huge digit-string pid in one record does not hide the live claude in a later one" bash -c '[ ! -s "$1" ] && [[ $2 == *"not started"* ]]' _ "$T/tm.log" "$out"
+kill "$LP" 2>/dev/null || true; LP=''
+rm -f "$CRSS_STATE/s0.env" "$HOME/.claude/sessions/aa-big.json" "$HOME/.claude/sessions/zz-live.json"
+
 # A symlinked state file is not a session; ls NAME must refuse it like any unknown name.
 printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID2" >"$T/outside.env"
 ln -s "$T/outside.env" "$CRSS_STATE/sym.env"
