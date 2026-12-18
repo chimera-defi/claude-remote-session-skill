@@ -59,4 +59,11 @@ ln -s "$T/outside.env" "$CRSS_STATE/sym.env"
 out=$("$C" ls sym 2>&1); rc=$?
 check "ls NAME: a symlinked state file is refused as no such session" bash -c '[ "$1" = 2 ] && [[ $2 == *"no such session: sym"* ]]' _ "$rc" "$out"
 rm -f "$CRSS_STATE/sym.env"
+
+# A non-string field in one transcript must not abort ls --all: jq stops at the first bad line and, under
+# set -e, the whole listing (every other transcript too) disappears.
+SID3=00000000-0000-4000-8000-000000000003
+printf '%s\n' '{"timestamp":123,"cwd":["x"],"entrypoint":7,"type":"user","message":"plain string"}' '{"type":"assistant","message":"plain string"}' >"$HOME/.claude/projects/p/$SID3.jsonl"
+out=$("$C" ls --all --tmp --json 2>&1); rc=$?
+check "ls --all: a malformed transcript field does not abort the listing" bash -c '[ "$1" = 0 ] && jq -e --arg a "$2" --arg b "$3" "([.[] | select(.sid == \$a)] | length) == 1 and ([.[] | select(.sid == \$b)] | length) == 1" <<<"$4" >/dev/null' _ "$rc" "$SID" "$SID3" "$out"
 exit $F
