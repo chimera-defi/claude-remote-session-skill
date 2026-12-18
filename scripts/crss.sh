@@ -134,7 +134,7 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
         continue
     if not isinstance(j, dict): continue
     p = fmt(j.get("pid"))
-    if not p.isdigit() or int(p) <= 0: continue
+    if not (p.isascii() and p.isdigit()) or int(p) <= 0 or p != str(int(p)): continue
     s = fmt(j.get("sessionId")).translate(str.maketrans("\t\n\r", "   "))
     st = ("?" if j.get("status") is None else fmt(j.get("status"))).translate(str.maketrans("\t\n\r", "   "))
     print("\t".join((p, s, st)))
