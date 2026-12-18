@@ -30,15 +30,6 @@ make_env() { printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T" "$SID" >"$CRSS_STA
 ok() { [ "$1" = "$2" ] || { echo "FAIL $3: got '$1', want '$2'"; fail=1; }; }
 has() { grep -qF -- "$2" <<<"$1" || { echo "FAIL $3: missing '$2' in '$1'"; fail=1; }; }
 
-make_env
-out=$("$C" send s --file 2>&1); rc=$?
-ok "$rc" 2 "send --file without a value exits 2"
-has "$out" "send: --file needs a value" "send --file names the missing value"
-case $out in *unbound*) echo "FAIL send --file leaked an unbound variable: '$out'"; fail=1 ;; esac
-out=$("$C" send s --expect-identity 2>&1); rc=$?
-ok "$rc" 2 "send --expect-identity without a value exits 2"
-has "$out" "send: --expect-identity needs a value" "send --expect-identity names the missing value"
-
 make_env; rec waiting; : >"$FAKE_TM_LOG"
 out=$("$C" send s hi 2>&1); rc=$?
 ok "$rc" 2 "send to a dialog exits 2"

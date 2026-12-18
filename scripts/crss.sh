@@ -229,13 +229,21 @@ cmd_spawn() {
       *) die "unknown option: $1" ;;
     esac
   done
-  { [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ]; } && die "$n already exists"
   case $nm in auto | plain) ;; *) die "CRSS_NAMES must be auto or plain, not '$nm'" ;; esac
   [[ $title != -* ]] || die "--title cannot start with '-'" # claude would read it as an option
   if [ -n "$title" ]; then nm=auto; fi
   dir=$(cd -- "$dir" && pwd -P)
+  mkdir -p "$CRSS_STATE"
+  local lockfd
+  if command -v flock >/dev/null 2>&1; then
+    exec {lockfd}<"$CRSS_STATE" || die "cannot lock $CRSS_STATE"
+    flock -x "$lockfd" || die "cannot lock $CRSS_STATE"
+    SPAWN_LOCKFD=$lockfd
+  fi
+  { [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ]; } && die "$n already exists"
   if [ -n "$wt" ]; then
     local base=HEAD
+    git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "--worktree needs a git repository: $dir"
     git -C "$dir" rev-parse -q --verify origin/main >/dev/null && base=origin/main
     git -C "$dir" rev-parse -q --verify "session/$n" >/dev/null && die "branch session/$n exists (kept by an earlier reap); pick another name"
     mkdir -p "$HOME/.claude/worktrees"
@@ -289,6 +297,7 @@ start_session() {
   ) || { rm -f -- "$envtmp"; die "cannot write state for $n"; }
   chmod 600 -- "$envtmp"
   mv -fT -- "$envtmp" "$(envf "$n")"
+  if [ -n "${SPAWN_LOCKFD:-}" ]; then exec {SPAWN_LOCKFD}>&-; unset SPAWN_LOCKFD; fi
   cmd_up "$n"
 }
 
@@ -426,6 +435,7 @@ cmd_up() {
   if [ -z "${CRSS_NO_SYSTEMD:-}" ] && command -v systemd-run >/dev/null && [ -S "/run/user/$(id -u)/bus" ]; then
     scope=(systemd-run --user --scope --quiet --collect --)
   fi
+  if [ $# -gt 0 ]; then local a; for a; do need "$a"; done; fi
   ns=$(names "$@") || return 1
   for n in $ns; do
     ( load "$n" ) || { echo "$n: bad env file, skipped" >&2; continue; }
@@ -448,6 +458,7 @@ cmd_up() {
 # A transcript no crss session has becomes one: an env file with its id, and cmd_loop resumes it.
 cmd_adopt() { # SID NAME [DIR]
   local s=${1:-} n=${2:-} dir=${3:-} fs=() x args=()
+  [ $# -le 3 ] || die "adopt: usage: crss adopt SID NAME [DIR]"
   [[ $s =~ ^[0-9a-f-]{8,36}$ ]] || die "adopt: SID is a session id or its first 8 or more characters"
   [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
   if [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ] || tm has-session -t "=ah_$n" 2>/dev/null; then die "$n already exists"; fi
@@ -474,7 +485,7 @@ cmd_ls() {
   while [ $# -gt 0 ]; do
     case $1 in
       --json) json=1 ;; --all) all=1 ;; --tmp) all=1 tmp=1 ;;
-      --hours) all=1 hrs=${2:-}; [[ $hrs =~ ^[0-9]+$ ]] || die "ls: --hours needs a number"; hrs=$((10#$hrs)); shift ;;
+      --hours) all=1 hrs=${2:-}; [[ $hrs =~ ^[0-9]{1,9}$ ]] || die "ls: --hours needs a number"; hrs=$((10#$hrs)); shift ;;
       -*) die "ls: unknown option: $1" ;;
       *) filt+=("$1") ;;
     esac
@@ -516,6 +527,8 @@ cmd_ls() {
 }
 cmd_peek() { # exit 2 when there is no such session
   local n=${1:-} k=${2:-30} st=down t
+  [ $# -le 2 ] || { echo "crss: usage: crss peek NAME [LINES]" >&2; return 2; }
+  [[ $k =~ ^[0-9]{1,7}$ ]] || { echo "crss: peek: LINES must be a non-negative number" >&2; return 2; }
   known "$n" || return 2
   if tm has-session -t "=ah_$n" 2>/dev/null; then st=$(status_of "$n"); st=${st:-?}; fi
   t=$(title_of "$n"); echo "$n $st ${t:--}"
@@ -523,10 +536,12 @@ cmd_peek() { # exit 2 when there is no such session
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
 cmd_wait() {
-  local ns=() to=1800 t0=$SECONDS n st rc=0 left
+  local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2}
   declare -A idl=() last=()
   while [ $# -gt 0 ]; do case $1 in --timeout) to=${2:-}; shift; [ $# -eq 0 ] || shift ;; *) ns+=("$1"); shift ;; esac; done
-  if [ ${#ns[@]} -eq 0 ] || ! [[ $to =~ ^[0-9]+$ ]]; then echo "crss: usage: crss wait NAME... [--timeout SECONDS]" >&2; return 2; fi
+  if [ ${#ns[@]} -eq 0 ] || ! [[ $to =~ ^[0-9]{1,9}$ ]]; then echo "crss: usage: crss wait NAME... [--timeout SECONDS]" >&2; return 2; fi
+  to=$((10#$to))
+  [[ $poll =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_POLL: $poll" >&2; return 2; }
   for n in "${ns[@]}"; do known "$n" || return 2; done # a misspelled name is not a session that went down
   sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || compgen -G "$HOME/.claude/projects/*/$(field "$1" sessionId).jsonl" >/dev/null; }
   while :; do
@@ -539,7 +554,7 @@ cmd_wait() {
     done
     [ "$left" = 1 ] || break
     if [ $((SECONDS - t0)) -ge "$to" ]; then rc=1; break; fi
-    sleep "${CRSS_POLL:-2}"
+    sleep "$poll"
   done
   for n in "${ns[@]}"; do echo "$n ${last[$n]}"; [[ ${last[$n]} == @(idle|parked) ]] || [ "$rc" = 1 ] || rc=2; done
   return $rc
@@ -571,16 +586,22 @@ box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down
       END { gsub(/[[:space:]]/, "", b); exit !(ok && b == ENVIRON["want"]) }'
 }
 cmd_compact_idle() { # [NAME...]
-  local n ns f t tok ttl age
+  local n ns f t tok ttl age from to min
   [ -z "${CRSS_NO_PRECOMPACT:-}${CRSS_NO_PRECOMPACT_SWEEP:-}" ] || return 0
+  from=${CRSS_PRECOMPACT_SWEEP_FROM:-3000} to=${CRSS_PRECOMPACT_SWEEP_TO:-3420} min=${CRSS_PRECOMPACT_TOKENS:-120000}
+  [[ $from =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_SWEEP_FROM: $from" >&2; return 2; }
+  [[ $to =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_SWEEP_TO: $to" >&2; return 2; }
+  [[ $min =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_TOKENS: $min" >&2; return 2; }
+  from=$((10#$from)) to=$((10#$to)) min=$((10#$min))
+  if [ $# -gt 0 ]; then local a; for a; do need "$a"; done; fi
   ns=$(names "$@") || return 1
   for n in $ns; do
     [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || continue
     if ! tm has-session -t "=ah_$n" 2>/dev/null || [ "$(status_of "$n")" != idle ]; then continue; fi
     IFS=$'\t' read -r t tok ttl < <(idle_ctx "$(jf "$(rec "$n")" sessionId)") || continue
     age=$(($(date +%s) - t))
-    if [ "$age" -lt "${CRSS_PRECOMPACT_SWEEP_FROM:-3000}" ] || [ "$age" -ge "${CRSS_PRECOMPACT_SWEEP_TO:-3420}" ]; then continue; fi
-    if [ "$tok" -lt "${CRSS_PRECOMPACT_TOKENS:-120000}" ] || [ "$ttl" = 5m ]; then continue; fi
+    if [ "$age" -lt "$from" ] || [ "$age" -ge "$to" ]; then continue; fi
+    if [ "$tok" -lt "$min" ] || [ "$ttl" = 5m ]; then continue; fi
     box_is "$n" "" || { echo "$n: not compacting: its input box is not empty"; continue; }
     echo "$n: idle $((age / 60))m with a ${tok}-token context: compacting before the cache expires"
     # Enter only if the box then holds just /compact: text typed (or sent) meanwhile must not be submitted with it
@@ -596,19 +617,24 @@ cmd_compact_idle() { # [NAME...]
 # Off with CRSS_NO_PRECOMPACT=1 or NAME in CRSS_PRECOMPACT_SKIP; CRSS_PRECOMPACT_IDLE (3600 s), _TOKENS (120000), _WAIT (900 s).
 # Fail closed: a compact that does not finish refuses the send (exit 2).
 precompact() { # NAME FILE-TO-SEND SESSION-ID
-  local n=$1 f t tok sz=0 c
+  local n=$1 f t tok sz=0 c idle=3600 min=120000 wait=900
   [ -z "${CRSS_NO_PRECOMPACT:-}" ] || return 0
   [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || return 0
+  idle=${CRSS_PRECOMPACT_IDLE:-3600} min=${CRSS_PRECOMPACT_TOKENS:-120000} wait=${CRSS_PRECOMPACT_WAIT:-900}
+  [[ $idle =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_IDLE: $idle" >&2; return 2; }
+  [[ $min =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_TOKENS: $min" >&2; return 2; }
+  [[ $wait =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_WAIT: $wait" >&2; return 2; }
+  idle=$((10#$idle)) min=$((10#$min)) wait=$((10#$wait))
   [[ $(<"$2") != /* ]] || return 0 # a slash command is not a task: /compact, /clear, /rename run as they are
   f=$(compgen -G "$HOME/.claude/projects/*/$3.jsonl" | head -1 || true); [ -n "$f" ] || return 0
   IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
-  [ $(($(date +%s) - t)) -ge "${CRSS_PRECOMPACT_IDLE:-3600}" ] && [ "${tok:-0}" -ge "${CRSS_PRECOMPACT_TOKENS:-120000}" ] || return 0
+  [ $(($(date +%s) - t)) -ge "$idle" ] && [ "${tok:-0}" -ge "$min" ] || return 0
   echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
   sz=$(wc -c <"$f"); c=$(mktemp) || return 2; printf /compact >"$c"
   box_is "$n" "" || { rm -f -- "$c"; echo "crss: $n: input box is not empty; could not paste /compact; message not sent" >&2; return 2; }
   paste_to "$n" "$c" box_is /compact || { rm -f -- "$c"; echo "crss: $n: could not paste /compact; message not sent" >&2; return 2; }
   rm -f -- "$c"
-  for _ in $(seq "${CRSS_PRECOMPACT_WAIT:-900}"); do
+  for _ in $(seq "$wait"); do
     t=$(tail -c +$((sz + 1)) "$f" | grep -c '"subtype":"compact_boundary"' || true)
     if [ "${t:-0}" -gt 0 ] && [ "$(status_of "$n")" = idle ]; then return 0; fi
     sleep 1
@@ -677,7 +703,9 @@ restart1() { # NAME WAIT
   [ "$(field "$n" status)" = waiting ] && { echo "$n: skipped, waiting on a dialog"; return 0; }
   if working "$n"; then
     [ -z "$2" ] && { p=$(status_of "$n"); echo "$n: skipped, ${p/shell/busy}"; return 0; }
-    for _ in $(seq 240); do working "$n" || break; if [ "$(status_of "$n")" = parked ]; then k=$((k + 1)); [ "$k" -lt 4 ] || break; else k=0; fi; sleep "${CRSS_BUSY_POLL:-15}"; done
+    local bp=${CRSS_BUSY_POLL:-15}
+    [[ $bp =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_BUSY_POLL: $bp" >&2; return 2; }
+    for _ in $(seq 240); do working "$n" || break; if [ "$(status_of "$n")" = parked ]; then k=$((k + 1)); [ "$k" -lt 4 ] || break; else k=0; fi; sleep "$bp"; done
     [ "$(status_of "$n")" != parked ] || { echo "$n: skipped, parked: /exit would stop the background command it left running"; return 0; }
     working "$n" && { echo "$n: skipped, still busy after 1h"; return 0; }
   fi
@@ -699,16 +727,30 @@ restart1() { # NAME WAIT
 cmd_restart() {
   local w='' ns=() a n rc=0
   for a in "$@"; do
-    case $a in --wait-idle) w=1 ;; --all) mapfile -t ns < <(names) ;; *) ns+=("$a") ;; esac
+    case $a in
+      --wait-idle) w=1 ;;
+      --all) mapfile -t ns < <(names) ;;
+      -*) die "restart: unknown option: $a" ;;
+      *) ns+=("$a") ;;
+    esac
   done
-  for n in "${ns[@]}"; do need "$n"; restart1 "$n" "$w" || rc=1; done
+  for n in "${ns[@]}"; do need "$n"; done
+  for n in "${ns[@]}"; do restart1 "$n" "$w" || rc=1; done
   return $rc
 }
 
 cmd_reap() {
-  local n=${1:-} force=${2:-} gd ig a sz tmp=''
+  local n=${1:-} force='' gd ig a sz tmp=''
+  shift || true
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --force) force=1; shift ;;
+      -*) die "reap: unknown option: $1" ;;
+      *) die "reap: unexpected argument: $1" ;;
+    esac
+  done
   load "$n"
-  if working "$n" && [ "$force" != --force ]; then die "$n is busy (use --force)"; fi
+  if working "$n" && [ -z "$force" ]; then die "$n is busy (use --force)"; fi
   rm -f -- "$(envf "$n")" "$CRSS_STATE/$n.brief"
   tm kill-session -t "=ah_$n" 2>/dev/null || true
   echo "$n: reaped"

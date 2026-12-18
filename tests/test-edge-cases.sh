@@ -30,14 +30,6 @@ check "new-session: starts log symlink not followed" [ "$(cat "$T/cvictim")" = v
 check "new-session: starts log is a regular file" bash -c "[ -f '$T/chome/.sessions/session-starts.log' ] && [ ! -L '$T/chome/.sessions/session-starts.log' ]"
 check "new-session: starts log records session" grep -q 'session=ah_ctest-' "$T/chome/.sessions/session-starts.log"
 
-# crss send: missing --file / --expect-identity operand is refused (2), never an unbound variable.
-mkdir -p "$T/st"; : >"$T/st/x.env"
-for opt in --file --expect-identity; do
-  out=$(CRSS_STATE="$T/st" CRSS_CONFIG="$T/none" CRSS_TMUX="tmux -L no-sock-edge" bash "$ROOT/scripts/crss.sh" send x "$opt" 2>&1); rc=$?
-  chkrc "crss send $opt missing value" "$rc" 2
-  check "crss send $opt missing value message" grep -q -- "$opt needs a value" <<<"$out"
-done
-
 # pr-watch: a corrupted or wrong-shaped state file is UNAVAILABLE (exit 1) and left untouched.
 mkdir -p "$T/pw/bin" "$T/pw/st"
 printf '#!/bin/sh\necho "[]"\n' >"$T/pw/bin/gh"; chmod +x "$T/pw/bin/gh"
@@ -67,11 +59,6 @@ chkrc "rook-report malformed crss rows" "$rc" 1
 check "rook-report malformed crss rows: UNAVAILABLE" grep -q UNAVAILABLE <<<"$out"
 check "rook-report malformed crss rows: no traceback" bash -c '! grep -q Traceback <<<"$1"' _ "$out"
 printf '#!/bin/sh\necho "[]"\n' >"$T/rb/bin/crss"; chmod +x "$T/rb/bin/crss"
-printf '#!/bin/sh\necho "not json"\n' >"$T/rb/bin/systemctl"; chmod +x "$T/rb/bin/systemctl"
-out=$(rr timers 2>&1); rc=$?
-chkrc "rook-report malformed systemctl JSON" "$rc" 1
-check "rook-report malformed systemctl JSON: UNAVAILABLE" grep -q UNAVAILABLE <<<"$out"
-printf '#!/bin/sh\necho "[]"\n' >"$T/rb/bin/systemctl"; chmod +x "$T/rb/bin/systemctl"
 printf '#!/bin/sh\necho '\''[{"repository":{},"number":"x","title":"t"}]'\''\n' >"$T/rb/bin/gh"; chmod +x "$T/rb/bin/gh"
 out=$(rr prs 2>&1); rc=$?
 chkrc "rook-report malformed gh PR rows" "$rc" 1

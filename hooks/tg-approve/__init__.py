@@ -303,19 +303,22 @@ def normalize_command(cmd, drop_subs=False, join_params=False):
 
 
 def prompt(event):
-    tool, args, sid = event["tool_name"], event["tool_input"], event["session_id"]
-    if (event["hook_event_name"] != "PermissionRequest" or not isinstance(args, dict)
-            or not all(isinstance(s, str) and s.strip() for s in (tool, sid, event["cwd"]))):
+    if not isinstance(event, dict):
+        raise ValueError
+    tool, args, sid = event.get("tool_name"), event.get("tool_input"), event.get("session_id")
+    cwd, mode = event.get("cwd"), event.get("permission_mode")
+    if (event.get("hook_event_name") != "PermissionRequest" or not isinstance(args, dict)
+            or not all(isinstance(s, str) and s.strip() for s in (tool, sid, cwd))):
         raise ValueError
     if tool == "Bash":
-        cmd = args["command"]
+        cmd = args.get("command")
         if not isinstance(cmd, str) or not cmd.strip():
             raise ValueError
-        if event["permission_mode"] == "bypassPermissions" and any(re.search(
+        if mode == "bypassPermissions" and any(re.search(
                 r"(?<![\w.-])rm(?![\w.-])", normalize_command(cmd, drop, join))
                 for drop, join in ((False, False), (True, False), (True, True))):
             raise ValueError  # preserve rm-prompt-deny even if hooks race
-    return json.dumps({"tool": tool, "session": sid, "cwd": event["cwd"], "input": args}, indent=2)
+    return json.dumps({"tool": tool, "session": sid, "cwd": cwd, "input": args}, indent=2)
 
 
 async def ask(event):
@@ -437,9 +440,10 @@ def register(ctx):
 
         async def web(update, context):
             msg = update.message
-            if msg and msg.web_app_data.data.startswith("crss:"):
+            data = getattr(getattr(msg, "web_app_data", None), "data", None)
+            if isinstance(data, str) and data.startswith("crss:"):
                 if not msg.sender_chat and not msg.forward_origin and not msg.via_bot:
-                    relay.decide(msg.from_user, msg, msg.web_app_data.data, True)
+                    relay.decide(msg.from_user, msg, data, True)
                 raise ApplicationHandlerStop
 
         app.add_handler(CallbackQueryHandler(callback, pattern="^crss:"), group=-101)
