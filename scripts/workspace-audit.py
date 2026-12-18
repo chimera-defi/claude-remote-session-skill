@@ -346,14 +346,14 @@ def proc_audit():
         k = kind(p["argv"])
         par = rd(root / p["ppid"] / "comm").strip()
         p["age"] = up - p["start"] / CLK
-        cg = rd(p["d"] / "cgroup").strip(); u = cg.rpartition("/")[2]; u = u if u in LANES else ""  # only mapped Codex/agy units; other services own their children
+        cg = rd(p["d"] / "cgroup").strip(); leaf = cg.rpartition("/")[2]; u = leaf if leaf in LANES else ""  # only mapped Codex/agy units; other services own their children
         gpu = a0 in CHROME and "--type=gpu-process" in p["argv"]
         if (gpu or k == "chrome") and p["age"] > chrome_age and unowned_headless(p["d"]):
             tgt = chrome_ancestor(p, ps)
             if env_ok(p) and env_ok(tgt):
                 p["eligible"] = True
                 p["target"] = tgt
-        if k and (k != "chrome" or unowned_headless(p["d"])) and (p["ppid"] == "1" or par == "systemd") and not cg.rpartition("/")[2].endswith(".service") and p["age"] > min_age:
+        if k and (k != "chrome" or unowned_headless(p["d"])) and (p["ppid"] == "1" or par == "systemd") and not leaf.endswith(".service") and p["age"] > min_age:
             p["idle_check"] = True
         elif k and u and par == "systemd" and p["ppid"] != "1" and p["age"] > min_age and main_pid(u) not in ("", "0", p["pid"]):
             p["idle_check"], p["unit"] = True, u

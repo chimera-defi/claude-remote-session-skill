@@ -61,8 +61,6 @@ fi
 rows=$(printf '%s' "$json" | jq -r '.[] | select(.status == "idle") | [.name, .dir, .sid] | @tsv') || {
   echo "reap-idle-report: crss ls --json rows could not be read" >&2; exit 1; }
 now=$(date +%s)
-out="$T/out"
-: >"$out"
 while IFS=$'\t' read -r name dir sid; do
   if [ -z "$name" ] || [ "$name" = - ]; then continue; fi
   [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || continue
@@ -73,6 +71,5 @@ while IFS=$'\t' read -r name dir sid; do
   [ $((now - mt)) -gt $((HOURS * 3600)) ] || continue
   esc=$(printf '%s' "$name" | sed 's/[][\.^$*+?(){}|]/\\&/g')
   if grep -Eq "(^|[^A-Za-z0-9_-])${esc}([^A-Za-z0-9_-]|\$)" "$open"; then continue; fi
-  printf 'crss reap %s\n' "$name" >>"$out"
-done <<<"$rows"
-sort "$out"
+  printf 'crss reap %s\n' "$name"
+done <<<"$rows" | sort
