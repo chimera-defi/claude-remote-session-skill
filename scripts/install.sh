@@ -23,6 +23,11 @@ if (( apply )) && [[ ${CRSS_INSTALL_ANY_REF:-0} != 1 ]]; then
     echo "refusing --apply: HEAD ${head:0:7} is not origin/main ${main:0:7} (CRSS_INSTALL_ANY_REF=1 overrides)" >&2
     exit 3
   fi
+  # A dirty tree at origin/main would deploy uncommitted edits.
+  if ! git -C "$ROOT" diff --quiet HEAD --; then
+    echo "refusing --apply: uncommitted changes in $ROOT (CRSS_INSTALL_ANY_REF=1 overrides)" >&2
+    exit 3
+  fi
 fi
 differs=0 units_changed=0
 one() {  # source target mode
