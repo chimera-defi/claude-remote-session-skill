@@ -90,4 +90,11 @@ CRSS_TMUX="$T/tm2" FAKE_TM_LOG="$T/tm2.log" FAKE_PID="$LP" FAKE_SID="$SID4" CRSS
 check "send: a malformed transcript line does not skip the pre-send compact" grep -qx 'LOAD\[/compact\]' "$T/tm2.log"
 rm -f "$CRSS_STATE/s4.env" "$HOME/.claude/sessions/$LP.json"
 kill "$LP" 2>/dev/null || true; LP=''
+# A half-written trailing line must not merge with the previous complete line under tac and hide
+# the last real message (or the whole transcript) from ls --all.
+SID5=00000000-0000-4000-8000-000000000005
+printf '{"timestamp":"%s","cwd":"/srv/demo","entrypoint":"cli","type":"assistant","message":{"stop_reason":"end_turn","content":[]}}\n{"type":"user","message":{"content":"writ' "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%S.000Z)" >"$HOME/.claude/projects/p/$SID5.jsonl"
+out=$("$C" ls --all --tmp --json 2>/dev/null)
+got=$(jq -r --arg sid "$SID5" '.[] | select(.sid == $sid) | "\(.status) \(.dir)"' <<<"$out")
+check "ls --all: a half-written trailing transcript line does not hide the last complete message" [ "$got" = "ended /srv/demo" ]
 exit $F
