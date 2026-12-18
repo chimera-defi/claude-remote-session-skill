@@ -66,4 +66,11 @@ SID3=00000000-0000-4000-8000-000000000003
 printf '%s\n' '{"timestamp":123,"cwd":["x"],"entrypoint":7,"type":"user","message":"plain string"}' '{"type":"assistant","message":"plain string"}' >"$HOME/.claude/projects/p/$SID3.jsonl"
 out=$("$C" ls --all --tmp --json 2>&1); rc=$?
 check "ls --all: a malformed transcript field does not abort the listing" bash -c '[ "$1" = 0 ] && jq -e --arg a "$2" --arg b "$3" "([.[] | select(.sid == \$a)] | length) == 1 and ([.[] | select(.sid == \$b)] | length) == 1" <<<"$4" >/dev/null' _ "$rc" "$SID" "$SID3" "$out"
+# A half-written trailing line must not merge with the previous complete line under tac and hide
+# the last real message (or the whole transcript) from ls --all.
+SID4=00000000-0000-4000-8000-000000000004
+printf '{"timestamp":"%s","cwd":"/srv/demo","entrypoint":"cli","type":"assistant","message":{"stop_reason":"end_turn","content":[]}}\n{"type":"user","message":{"content":"writ' "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%S.000Z)" >"$HOME/.claude/projects/p/$SID4.jsonl"
+out=$("$C" ls --all --tmp --json 2>/dev/null)
+got=$(jq -r --arg sid "$SID4" '.[] | select(.sid == $sid) | "\(.status) \(.dir)"' <<<"$out")
+check "ls --all: a half-written trailing transcript line does not hide the last complete message" [ "$got" = "ended /srv/demo" ]
 exit $F

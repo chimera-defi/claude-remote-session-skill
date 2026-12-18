@@ -156,7 +156,7 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
     { find -L "$HOME/.claude/projects" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mmin "-$(($1 * 60))" 2>/dev/null || true; } | while IFS= read -r f; do
       s=${f##*/}; s=${s%.jsonl}; [[ $s =~ $UUID && " $3 " != *" $s "* ]] || continue
       printf '\036%s\n' "$f"
-      tail -n 400 "$f" 2>/dev/null | tac
+      { tail -n 400 "$f" 2>/dev/null; printf '\n'; } | tac
     done
     printf '\036\n'
   } | jq -rRn "$REAL"'
