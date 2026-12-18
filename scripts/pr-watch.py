@@ -120,7 +120,9 @@ def deploy_check(dep, flags):
             if not isinstance(runs, list) or (runs and (not isinstance(runs[0], dict) or not isinstance(runs[0].get("headSha"), str))):
                 raise ValueError("run list is malformed")
             head = runs[0]["headSha"] if runs else ""
-        except (RuntimeError, ValueError, TypeError, subprocess.SubprocessError):
+        except (RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as err:
+            unavailable += 1
+            print(f"pr-watch: UNAVAILABLE: deploy run lookup for {ref}: {err}", file=sys.stderr)
             continue
         try:
             if head:
