@@ -33,7 +33,8 @@ for cmd in ("cd work && rm file", "r''m -rf .", "r\\m -rf .", "r\\\nm -rf .",
             '"${x:-rm}" -rf .', "${x:-${y:-rm}} -rf .", "${x:-r{m,}} -rf .",
             "${x:-r''m} -rf .",
             "r$(true)m -rf .", "r`true`m -rf .", 'r"$(true)"m -rf .',
-            '"r$(true)m" -rf .', "/bin/r[m] -rf .", "/bin/r? -rf .", "/usr/bin/r[l-n] -rf ."):
+            '"r$(true)m" -rf .', "/bin/r[m] -rf .", "/bin/r? -rf .", "/usr/bin/r[l-n] -rf .",
+            "{r..r}m -rf .", "{q..s}m -rf .", "/bin/{r..r}m -rf ."):
     assert denied(dict(bypass, tool_input={"command":cmd})), cmd
 # bash joins a ${...} word to the text around it; the replacement of ${x/p/r} is a word too;
 # a brace expansion too large to check must not fuse its alternatives into a harmless word

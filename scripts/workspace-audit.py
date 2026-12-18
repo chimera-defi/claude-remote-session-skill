@@ -81,6 +81,9 @@ def stat_fields(d):  # /proc/PID/stat after the parenthesized comm, which may ho
 def prog(argv):
     return os.path.basename(argv[0]) if argv else ""
 
+def clean(s):
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", s)
+
 def workspace_repo(path):
     if WS in path.parents:
         return WS / path.relative_to(WS).parts[0]
@@ -516,7 +519,7 @@ for pr in prs or []:
         if now - created > 86400 and PRRE.search(pr["headRefName"]):
             nm = pr["repository"]["nameWithOwner"]
             owner = (owners(WS / nm.split("/")[1]) or [PTO])[0]
-            add(owner, f'PR {pr["url"]} "{pr["title"][:50]}" open over 24h with a scratch marker; its owner decides')
+            add(owner, f'PR {clean(pr["url"])} "{clean(pr["title"])[:50]}" open over 24h with a scratch marker; its owner decides')
     except (KeyError, TypeError, ValueError, IndexError, OverflowError):
         continue
 

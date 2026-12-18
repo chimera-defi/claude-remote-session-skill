@@ -580,7 +580,7 @@ idle_ctx() { # SESSION-ID
   f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true); [ -n "$f" ] || return 1
   IFS=$'\t' read -r t tok ttl < <(tail -n 400 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects] as $l
     | ($l | (map(.subtype? == "compact_boundary") | rindex(true) // -1) as $b | .[$b + 1:] | map(select(.type == "assistant" and .isSidechain != true and (.message | objects | .usage | objects)) | .message.usage) | last // {}) as $u
-    | [($l | map(real) | map(select(. != null)) | last | (.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // 0),
+    | [($l | map(real) | map((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // empty) | last // 0),
        ((($u.input_tokens | numbers) // 0) + (($u.cache_read_input_tokens | numbers) // 0) + (($u.cache_creation_input_tokens | numbers) // 0)),
        (if (($u.cache_creation | objects | .ephemeral_5m_input_tokens | numbers) // 0) > 0 and (($u.cache_creation | objects | .ephemeral_1h_input_tokens | numbers) // 0) == 0 then "5m" else "1h" end)] | @tsv' 2>/dev/null) || return 1
   [ "${t:-0}" != 0 ] || t=$(date -r "$f" +%s)

@@ -25,7 +25,7 @@ clean_name() { # NAME -> a crss session name
 }
 
 new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--task-type T] [--task-file F] [--dry-run]
-  local dry='' folder='' type=auto alias='' tier='' brief='' launcher='' dir name n0 k=1 taken m wt=() b=()
+  local dry='' folder='' type=auto alias='' tier='' brief='' launcher='' dir base name n0 k=1 taken m wt=() b=()
   while [ $# -gt 0 ]; do
     case $1 in
       --alias | --tier | --task-type | --task-file | --launcher | --tier-reason)
@@ -45,10 +45,11 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   done
   [ -n "$folder" ] || die "usage: new-session FOLDER [workspace|sessions|auto] [--alias A] [--task-file F]"
   local ws=${CRSS_WORKSPACE:-$HOME/workspace}/$folder ss=$HOME/.sessions/$folder
+  case "/$folder/" in */../*) die "folder escapes its root: $folder" ;; esac
   case $type in
-    workspace) dir=$ws ;;
-    sessions) dir=$ss ;;
-    auto) if [ -d "$ws" ]; then dir=$ws; else dir=$ss; fi ;;
+    workspace) dir=$ws; base=${CRSS_WORKSPACE:-$HOME/workspace} ;;
+    sessions) dir=$ss; base=$HOME/.sessions ;;
+    auto) if [ -d "$ws" ]; then dir=$ws; base=${CRSS_WORKSPACE:-$HOME/workspace}; else dir=$ss; base=$HOME/.sessions; fi ;;
     *) die "type must be workspace, sessions or auto" ;;
   esac
   name=$(clean_name "${alias:-$folder}")
@@ -61,6 +62,10 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   done
   if [ -n "$dry" ]; then echo "SESSION=ah_$name"; return; fi
   if [ "$dir" = "$ss" ]; then mkdir -p "$dir"; else [ -d "$dir" ] || die "no such folder: $dir"; fi
+  local root
+  root=$(cd -- "$base" && pwd -P) || die "no such folder: $dir"
+  dir=$(cd -- "$dir" && pwd -P) || die "no such folder: $dir"
+  case $dir in "$root" | "$root"/*) ;; *) die "folder escapes $root: $folder" ;; esac
   case $tier in
     light | review | mechanical) m=(--model haiku) ;;
     standard | build) m=(--model sonnet) ;;
