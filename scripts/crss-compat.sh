@@ -8,14 +8,26 @@ CRSS=${CRSS_BIN:-$(dirname "$(readlink -f "$0")")/crss}
 [ -x "$CRSS" ] || CRSS=$CRSS.sh
 die() { echo "$(basename "$0"): $*" >&2; exit 2; }
 base() { local n=${1#ah_}; echo "${n#ah-}"; } # tmux ah_NAME or phone ah-NAME -> NAME
-ls_field() { "$CRSS" ls --json | jq -r --arg n "$1" --arg f "$2" '.[] | select(.name == $n) | .[$f]'; } # NAME status|dir
+ls_json() { # print crss ls --json after checking it is a session array
+  local j; j=$("$CRSS" ls --json) || die "crss ls --json failed"
+  jq -e 'type == "array" and all(.[]; type == "object" and (.name | type) == "string")' >/dev/null 2>&1 <<<"$j"     || die "crss ls --json did not return a session array"
+  printf '%s' "$j"
+}
+ls_field() { ls_json | jq -r --arg n "$1" --arg f "$2" '.[] | select(.name == $n) | .[$f]'; } # NAME status|dir
+clean_name() { # NAME -> a crss session name
+  local x=$1; x=${x,,}; x=${x//[^a-z0-9-]/-}
+  while [[ $x == -* ]]; do x=${x#-}; done
+  while [[ $x == *- ]]; do x=${x%-}; done
+  printf '%s' "$x"
+}
 
 new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--task-type T] [--task-file F] [--dry-run]
   local dry='' folder='' type=auto alias='' tier='' brief='' launcher='' dir name n0 k=1 taken m wt=() b=()
   while [ $# -gt 0 ]; do
     case $1 in
       --alias | --tier | --task-type | --task-file | --launcher | --tier-reason)
-        [ $# -ge 2 ] || die "$1 needs a value" ;;
+        [ $# -ge 2 ] || die "$1 needs a value"
+        case $2 in --alias | --tier | --task-type | --task-file | --launcher | --tier-reason | --dry-run) die "$1 needs a value" ;; esac ;;
     esac
     case $1 in
       --dry-run) dry=1; shift ;;
@@ -36,8 +48,11 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
     auto) if [ -d "$ws" ]; then dir=$ws; else dir=$ss; fi ;;
     *) die "type must be workspace, sessions or auto" ;;
   esac
-  name=${alias:-$folder}; name=${name,,}; name=${name//[^a-z0-9-]/-}-$(date +%m%d-%H%M); n0=$name
-  taken=$'\n'$("$CRSS" ls --json | jq -r '.[].name')$'\n' # add -2, -3 if live, down or kept as a branch
+  name=$(clean_name "${alias:-$folder}")
+  [ -n "$name" ] || name=$(clean_name "$folder")
+  [ -n "$name" ] || name=session
+  name=$name-$(date +%m%d-%H%M); n0=$name
+  taken=$'\n'$(ls_json | jq -r '.[].name')$'\n' # add -2, -3 if live, down or kept as a branch
   while [[ $taken == *$'\n'$name$'\n'* ]] || git -C "$dir" rev-parse -q --verify "session/$name" >/dev/null 2>&1; do
     k=$((k + 1)); name=$n0-$k
   done
@@ -87,7 +102,8 @@ case $(basename "$0") in
     n=$(base "$1"); shift; exec "$CRSS" send "$n" "$@" ;;
   session-handoff) # outside callers poll this: exit 0 = safe to paste, else "reason=..."
     if [ "${1:-}" != ready ] || [ -z "${2:-}" ]; then die "only 'session-handoff ready SESSION' is kept; use crss send"; fi
-    case $(ls_field "$(base "$2")" status) in
+    st=$(ls_field "$(base "$2")" status) || exit 2
+    case $st in
       idle | parked) echo "ready: $2 SAFE"; exit 0 ;; # parked: turn over, a background command still runs; a paste starts a turn
       '') die "no such session: $2" ;;
       busy | shell) r=busy ;;

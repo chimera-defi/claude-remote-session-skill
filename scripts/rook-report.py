@@ -71,20 +71,14 @@ def sh(*a, env=None):
         return ""
     return p.stdout
 
-def lines(path):
-    try:
-        with open(path, errors="replace") as f:
-            return f.read().splitlines()
-    except OSError:
-        return []
-
-def need(path, key):
-    """Read a required ledger file; a missing or unreadable one is recorded as UNAVAILABLE under key."""
+def lines(path, key=None):
+    """Read lines; with key, a missing or unreadable file is recorded as UNAVAILABLE under key."""
     try:
         with open(path, errors="replace") as f:
             return f.read().splitlines()
     except OSError as e:
-        FAILED.setdefault(key, f"UNAVAILABLE: {path} {type(e).__name__}: {e.strerror or e}")
+        if key:
+            FAILED.setdefault(key, f"UNAVAILABLE: {path} {type(e).__name__}: {e.strerror or e}")
         return []
 
 def src(fn, n):
@@ -229,7 +223,7 @@ def owner_cluster(owner, names):
 
 def deadlines():
     out = []
-    for i, ln in enumerate(need(f"{LED}/DEADLINES.tsv", "DEADLINES.tsv"), 1):
+    for i, ln in enumerate(lines(f"{LED}/DEADLINES.tsv", key="DEADLINES.tsv"), 1):
         if not ln.strip() or ln.startswith("#"):
             continue
         p = ln.split("\t")
@@ -289,7 +283,7 @@ def timers(names):
 
 def todos():
     out = []
-    for i, ln in enumerate(need(f"{LED}/OPERATOR_TODO.md", "OPERATOR_TODO.md"), 1):
+    for i, ln in enumerate(lines(f"{LED}/OPERATOR_TODO.md", key="OPERATOR_TODO.md"), 1):
         if re.match(r"\s*[-*]\s*\[ \]", ln):
             out.append((i, re.sub(r"^\s*[-*]\s*\[ \]\s*", "", ln)))
     return out

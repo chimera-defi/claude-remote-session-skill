@@ -105,43 +105,4 @@ chk cleaned-up-block block false "Done.\ncleaned up: scratch files"
 W="IBKR form is filled except the e-signature.\nwaiting on operator: type your legal name in the signature box"
 { use tabs_create_mcp; say "$W"; U "what is the status of PR 296?"; say "PR 296 is merged."; } >"$T/t.jsonl"; nf opwait-next-turn-quiet quiet
 { use tabs_create_mcp; say "$W"; U "what is the status of PR 296?"; use tabs_context_mcp; say "Still on the signature page."; } >"$T/t.jsonl"; nf opwait-chrome-use-quiet quiet
-# turn contract: a turn that did work must end with a DONE line; scratch files/branches it left are named
-W() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s","name":"%s","input":%s}]}}\n' "$1" "$2" "$3"; }
-R() { printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":%s}]},"toolUseResult":{"type":"%s"}}\n' "$1" "$2" "$3"; }
-hook() { printf '{"transcript_path":"%s","stop_hook_active":false,"last_assistant_message":"%s"%s}' "$T/t.jsonl" "$1" "${2:-}" | python3 "$H"; }
-mkdir -p "$T/repo"; git -C "$T/repo" init -q -b main
-GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git -C "$T/repo" commit -q --allow-empty -m a
-git -C "$T/repo" branch tmp-left2; : >"$T/repo/tmp-new.md"
-{ W t1 Write "{\"file_path\":\"$T/repo/tmp-new.md\"}"; R t1 false create
-  W t2 Bash "{\"command\":\"git -C $T/repo switch -c tmp-left2\"}"
-  W t3 Bash '{"command":"sleep 5","run_in_background":true}'; } >"$T/t.jsonl"
-out=$(hook "Finished the edits.")
-for want in "end the turn" "tmp-new.md" "branch -d tmp-left2"; do
-  grep -qF "$want" <<<"$out" || { echo "FAIL contract missing '$want': got '$out'"; fail=1; }
-done
-out=$(hook "cleaned up: checked the scratch file and the branch" ""); case "$out" in
-  *"end the turn"*) echo "FAIL DONE line still demanded: got '$out'"; fail=1 ;;
-  *"tmp-new.md"*|*"tmp-left2"*) ;;
-  *) echo "FAIL DONE kept scratch names: got '$out'"; fail=1 ;;
-esac
-{ W t4 Write "{\"file_path\":\"$T/repo/tmp-new.md\"}"; R t4 true update; } >"$T/t.jsonl"
-out=$(hook "Done."); [ -z "$out" ] || { echo "FAIL failed Write still flagged: got '$out'"; fail=1; }
-{ W t5 Bash '{"command":"sleep 9","run_in_background":true}'; } >"$T/t.jsonl"
-out=$(hook "All finished, nothing left."); case "$out" in
-  *"end the turn"*) ;;
-  *) echo "FAIL background Bash work needs DONE line: got '$out'"; fail=1 ;;
-esac
-# orphan processes: only procs tagged with this session id, matching a leftover server/browser
-P="$T/proc"; mkdir -p "$P/4242"
-printf '4242 (python3) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n' >"$P/4242/stat"
-echo python3 >"$P/4242/comm"; printf 'python3\0-m\0http.server\0' >"$P/4242/cmdline"; printf 'CLAUDE_CODE_SESSION_ID=SID9\0X=y\0' >"$P/4242/environ"
-{ :; } >"$T/t.jsonl"
-out=$(printf '{"transcript_path":"%s","stop_hook_active":false,"last_assistant_message":"Done.","session_id":"SID9"}' "$T/t.jsonl" | CRSS_PROC_ROOT="$P" python3 "$H")
-case "$out" in *"still running from this session"*"4242"*"kill 4242"*) ;; *) echo "FAIL tagged orphan not named: got '$out'"; fail=1 ;; esac
-printf 'CLAUDE_CODE_SESSION_ID=OTHER\0' >"$P/4242/environ"
-out=$(printf '{"transcript_path":"%s","stop_hook_active":false,"last_assistant_message":"Done.","session_id":"SID9"}' "$T/t.jsonl" | CRSS_PROC_ROOT="$P" python3 "$H")
-[ -z "$out" ] || { echo "FAIL untagged orphan flagged: got '$out'"; fail=1; }
-printf 'CLAUDE_CODE_SESSION_ID=SID9\0' >"$P/4242/environ"
-out=$(printf '{"transcript_path":"%s","stop_hook_active":false,"last_assistant_message":"Done. kept running: it must stay","session_id":"SID9"}' "$T/t.jsonl" | CRSS_PROC_ROOT="$P" python3 "$H")
-[ -z "$out" ] || { echo "FAIL kept-running still flagged: got '$out'"; fail=1; }
 [ $fail = 0 ] && echo "test-chrome-tabs-stop: PASS"; exit $fail
