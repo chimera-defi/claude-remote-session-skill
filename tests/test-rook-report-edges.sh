@@ -10,12 +10,17 @@ mkdir -p "$T/bin" "$T/led" "$T/st" "$T/proj"
 : >"$T/led/DEADLINES.tsv"
 cat >"$T/bin/crss" <<'X'
 #!/bin/sh
-echo '[]'
+printf '%s\n' "${FAKE_LS:-[]}"
 X
 cat >"$T/bin/systemctl" <<'X'
 #!/bin/sh
 if [ "$2" = list-timers ]; then printf '%s\n' "$FAKE_TIMERS"; exit 0; fi
-exit 0
+[ "$2" = cat ] || exit 0
+shift 2; rc=0  # like systemctl cat: print the units it has, fail when one has no file
+for u in "$@"; do
+  if [ -f "$FAKE_UNITS/$u" ]; then echo "# /units/$u"; cat "$FAKE_UNITS/$u"; else echo "No files found for $u." >&2; rc=1; fi
+done
+exit $rc
 X
 cat >"$T/bin/gh" <<'X'
 #!/bin/sh
@@ -28,7 +33,7 @@ X
 chmod +x "$T/bin/"*
 run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" \
   ROOK_REPORT_NOW=2027-01-02T00:00Z FAKE_GH_SEARCH="$T/search.json" FAKE_GH_VIEW="$T/view.json" \
-  FAKE_TIMERS="$1" python3 "$S" "$2"; }
+  FAKE_TIMERS="$1" FAKE_UNITS="$T/units" python3 "$S" "$2"; }
 has() { grep -qF -- "$2" <<<"$1" || { echo "FAIL $3: missing '$2' in '$1'"; fail=1; }; }
 
 echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":"APPROVED","mergeable":"MERGEABLE"}' >"$T/view.json"
@@ -75,5 +80,14 @@ out=$(run '[]' prs 2>&1); rc=$?
 has "$out" 'UNAVAILABLE: gh pr view malformed output' "prs malformed rollup reports UNAVAILABLE"
 grep -q Traceback <<<"$out" && { echo "FAIL prs malformed rollup traceback: $out"; fail=1; }
 
+# idle comes from the transcript under Claude's project slug, where every non-alphanumeric is "-"
+mkdir -p "$T/proj/-w-wf-1-x"; touch -d 2026-12-30T00:00Z "$T/proj/-w-wf-1-x/s9.jsonl"
+out=$(FAKE_LS='[{"name":"wf-1","status":"idle","sid":"s9","dir":"/w/wf_1.x","title":"t"}]' run '[]' fleet 2>&1)
+grep -qE 'wf-1 +parked .* 3d ' <<<"$out" || { echo "FAIL fleet: a dir with _ lost its transcript idle time: $out"; fail=1; }
+# a timer whose Unit= names another service: read that service, not NAME.service
+mkdir -p "$T/units"; echo 'OnCalendar=*-*-* 06:00' >"$T/units/rook-a.timer"; echo 'ExecStart=crss send wf-1 wake' >"$T/units/rook-b.service"
+out=$(run '[{"unit":"rook-a.timer","next":1798848000000000,"activates":"rook-b.service"}]' timers 2>&1); rc=$?
+[ "$rc" = 0 ] || { echo "FAIL timers with Unit= elsewhere exit $rc, want 0: $out"; fail=1; }
+grep -qE 'rook-a.timer +-> wf-1 ' <<<"$out" || { echo "FAIL timers with Unit= elsewhere lost its send target: $out"; fail=1; }
 [ "$fail" = 0 ] && { echo "test-rook-report-edges: PASS"; exit 0; }
 echo "test-rook-report-edges: FAIL"; exit 1
