@@ -306,11 +306,7 @@ def terminate(p, signalled_pids=None):
         p["skip_post"] = True
         return f"skipped ({e})"
 
-def proc_audit():
-    root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
-    min_age, pmax = env_num("CRSS_AUDIT_PROC_MIN_AGE", 1800, int), env_num("CRSS_AUDIT_PYTEST_MAX", 6, int)
-    chrome_age = 60 * env_num("CRSS_AUDIT_CHROME_MIN", 20.0, float)
-    up = float((rd(root / "uptime").split() or ["0"])[0] or 0)
+def proc_table(root):
     ps = {}
     for d in root.iterdir():
         if not d.name.isdigit(): continue
@@ -323,6 +319,14 @@ def proc_audit():
         ps[d.name] = dict(raw=raw, pid=d.name, ppid=ppid, start=start, ticks=ticks, d=d,
                           argv=[a for a in raw.decode(errors="replace").split("\0") if a])
         if len(ps[d.name]["argv"]) == 1: ps[d.name]["argv"] = ps[d.name]["argv"][0].split()  # Chrome rewrites argv into one string
+    return ps
+
+def proc_audit():
+    root = Path(os.environ.get("CRSS_AUDIT_PROC", "/proc"))
+    min_age, pmax = env_num("CRSS_AUDIT_PROC_MIN_AGE", 1800, int), env_num("CRSS_AUDIT_PYTEST_MAX", 6, int)
+    chrome_age = 60 * env_num("CRSS_AUDIT_CHROME_MIN", 20.0, float)
+    up = float((rd(root / "uptime").split() or ["0"])[0] or 0)
+    ps = proc_table(root)
     cand, pytest = [], 0
     for p in ps.values():
         a0 = prog(p["argv"])

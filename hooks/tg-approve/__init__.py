@@ -132,8 +132,8 @@ def dollar_paren(cmd, i):
     return normalize_command(cmd[i + 2:j]), (j + 1 if j < n else n)
 
 
-def param_expand(cmd, i):
-    """(normalized default/alternate word of a ${...} expansion, index after its closing brace)."""
+def param_expand(cmd, i, join=False):
+    """(normalized default/alternate/replacement word of a ${...} expansion, index after its brace)."""
     n, j, depth = len(cmd), i + 2, 1
     while j < n:
         c = cmd[j]
@@ -171,7 +171,10 @@ def param_expand(cmd, i):
             word = body[k + 1:]; break
         if c == ":" and k + 1 < len(body) and body[k + 1] in "-=+":
             word = body[k + 2:]; break
-    return normalize_command(word), (j + 1 if j < n else n)
+        if c == "/" and k > 0:
+            rest = body[k + 2:] if body[k + 1:k + 2] == "/" else body[k + 1:]
+            word = rest.split("/", 1)[1] if "/" in rest else ""; break
+    return normalize_command(word, join, join), (j + 1 if j < n else n)
 
 
 def brace_group(s):
@@ -213,8 +216,7 @@ def brace_expand(cmd, limit=256):
     results, queue = [], [cmd]
     while queue:
         if len(results) + len(queue) > limit:
-            results.append(" ".join(queue).replace("{", "").replace("}", "").replace(",", ""))
-            break
+            raise ValueError  # too many to check: fusing the alternatives could hide an rm
         s = queue.pop(0)
         group = brace_group(s)
         if group is None:
@@ -228,7 +230,8 @@ def brace_expand(cmd, limit=256):
     return " ".join(results)
 
 
-def normalize_command(cmd, drop_subs=False):
+def normalize_command(cmd, drop_subs=False, join_params=False):
+    """Words bash would run. join_params inlines ${...} words with no padding, as bash joins them."""
     cmd = brace_expand(cmd)
     out, i, n = [], 0, len(cmd)
     while i < n:
@@ -247,8 +250,9 @@ def normalize_command(cmd, drop_subs=False):
                         buf.append(cmd[i + 1])
                     i += 2; continue
                 if cmd.startswith("${", i):
-                    seg, i = param_expand(cmd, i)
-                    if not drop_subs: buf.append(" " + seg + " ")
+                    seg, i = param_expand(cmd, i, join_params)
+                    if join_params: buf.append(seg)
+                    elif not drop_subs: buf.append(" " + seg + " ")
                     continue
                 if cmd.startswith("$(", i):
                     seg, i = dollar_paren(cmd, i)
@@ -280,8 +284,9 @@ def normalize_command(cmd, drop_subs=False):
             if j < n and cmd[j] == "'":
                 out.append(ansi_decode("".join(buf))); i = j + 1; continue
         if cmd.startswith("${", i):
-            seg, i = param_expand(cmd, i)
-            if not drop_subs: out.append(" " + seg + " ")
+            seg, i = param_expand(cmd, i, join_params)
+            if join_params: out.append(seg)
+            elif not drop_subs: out.append(" " + seg + " ")
             continue
         if cmd.startswith("$(", i):
             seg, i = dollar_paren(cmd, i)
@@ -307,8 +312,8 @@ def prompt(event):
         if not isinstance(cmd, str) or not cmd.strip():
             raise ValueError
         if event["permission_mode"] == "bypassPermissions" and any(re.search(
-                r"(?<![\w.-])rm(?![\w.-])", normalize_command(cmd, drop))
-                for drop in (False, True)):
+                r"(?<![\w.-])rm(?![\w.-])", normalize_command(cmd, drop, join))
+                for drop, join in ((False, False), (True, False), (True, True))):
             raise ValueError  # preserve rm-prompt-deny even if hooks race
     return json.dumps({"tool": tool, "session": sid, "cwd": event["cwd"], "input": args}, indent=2)
 
