@@ -200,6 +200,14 @@ check "spawn: trust written for the main repo root" wait_for 10 "jq -e '.project
 check "spawn: trust keeps .claude.json mode 600" [ "$(stat -c %a "$HOME/.claude.json")" = 600 ]
 check "spawn: trust does not follow a pre-made temp symlink" [ "$(cat "$T/victim")" = victim ]
 rm -f "$HOME/.claude.json.crss"
+cp -p "$HOME/.claude.json" "$T/claude.json.good"
+printf '[]\n' >"$HOME/.claude.json"
+"$C" spawn tr1 "$T/work" >/dev/null; idle tr1
+pane=$(tmux -L "$SOCK" capture-pane -p -S - -t "=ah_tr1:")
+check "spawn: trust on a non-object config does not traceback" bash -c '! grep -q Traceback <<<"$1"' _ "$pane"
+check "spawn: trust on a non-object config leaves it unchanged" [ "$(cat "$HOME/.claude.json")" = '[]' ]
+cp -p "$T/claude.json.good" "$HOME/.claude.json"
+"$C" reap tr1 --force >/dev/null
 "$C" reap r1 >/dev/null
 check "reap untracked: worktree kept, env gone" bash -c "[ -d '$(wt r1)' ] && [ ! -e '$CRSS_STATE/r1.env' ]"
 "$C" spawn r2 "$T/repo" --worktree >/dev/null; git -C "$(wt r2)" commit -q --allow-empty -m local
@@ -401,6 +409,11 @@ f=$(compgen -G "$HOME/.claude/projects/p/$(sidf h1).jsonl"); head -c -1 "$f" >"$
 check "ls: a transcript still being written (no final newline) is shell, not parked" [ "$(st1 h1)" = shell ]
 echo 'garbage (' >>"$CRSS_STATE/n1.env"; out=$("$C" send n1 hi 2>/dev/null); check "send: a broken env file does not turn a delivered send into a refusal" [ "$?/$out" = 0/delivered ]
 out=$("$C" ls n1 2>&1); check "ls NAME: a broken env file is not also called no such session" bash -c '[[ $1 == *"n1: bad env file, skipped"* && $1 != *"no such session"* ]]' _ "$out"
+printf 'DIR=%s\nSID=11111111-1111-4111-8111-111111111111\nARGS=()\nENVS=()\n' "$T/work" >"$T/sym-source.env"
+ln -s "$T/sym-source.env" "$CRSS_STATE/sym.env"
+out=$("$C" ls sym 2>&1); rc=$?
+check "ls NAME: a symlinked state file is no session, exit 2" [ "$rc/$out" = "2/crss: no such session: sym" ]
+rm -f "$CRSS_STATE/sym.env" "$T/sym-source.env"
 # 8. ls --all and adopt: transcripts no crss session has. Fixture folders are made-up paths outside any temp dir.
 Q=$HOME/.claude/projects/q; X=-0000-4000-8000-000000000001; mkdir -p "$Q/e0000001$X/subagents"
 tx() { # SID8 WHEN CWD ENTRYPOINT MESSAGE-JSON [FILE]: append one message
@@ -417,6 +430,7 @@ tx a0000001 '-5 hours' /srv/demo claude-desktop "$END"; echo '{"pid":'"$LP"',"se
 tx d0000001 '-5 hours' /srv/demo cli "$END"; echo '{"pid":'"$DP"',"sessionId":"d0000001'"$X"'","status":"idle"}' >"$HOME/.claude/sessions/$DP.json"
 tx a0000002 '-10 seconds' /srv/demo cli "$USR"; tx f0000001 '-40 hours' /srv/demo cli "$END"
 tx b0000001 '-2 hours' /srv/demo/scratchpad/x cli "$END"; tx b0000002 '-2 hours' /tmp/x cli "$END"; tx b0000003 '-2 hours' /srv/demo sdk-cli "$END"
+tx b0000004 '-10 seconds' /tmp/x cli "$END"; tx b0000005 '-10 seconds' /srv/demo sdk-cli "$END"
 all() { "$C" ls --all "$@" 2>/dev/null | grep '^- '; }
 row() { all "${@:2}" | awk -v s="$1" '$4 == s { print $2 }'; } # SID8 [ls options]: the STATE column
 out=$(all)
@@ -428,6 +442,8 @@ check "ls --all: a message under 2 minutes old is live" [ "$(row a0000002)" = li
 check "ls --all: a record whose process is gone is not live" [ "$(row d0000001)" = ended ]
 check "ls --all: sub-agent files, temp and scratchpad folders, headless runs and old transcripts are left out" bash -c '! grep -qE "/srv/sub|b000000[123]|f0000001" <<<"$1"' _ "$out"
 check "ls --all --tmp: temp, scratchpad and headless rows show; sub-agent files never" [ "$(row b0000001 --tmp)$(row b0000002 --tmp)$(row b0000003 --tmp)$(all --tmp | grep -c /srv/sub)" = endedendedended0 ]
+check "ls --all: live temp and headless runs are left out until --tmp" [ -z "$(row b0000004)$(row b0000005)" ]
+check "ls --all --tmp: live temp and headless runs show" [ "$(row b0000004 --tmp)$(row b0000005 --tmp)" = "livelive" ]
 check "ls --all --hours: a wider window shows the older one" [ "$(row f0000001 --hours 48)" = ended ]
 check "ls --all: a crss session's transcript is not listed twice" [ -z "$(row "$(sidf p1 | cut -c1-8)" --tmp)" ]
 check "ls: without --all there are no extra rows or keys" bash -c "[ \"\$('$C' ls 2>/dev/null | grep -c '^- ')\" = 0 ] && '$C' ls --json 2>/dev/null | jq -e 'all(.[]; has(\"age\") | not)' >/dev/null"
