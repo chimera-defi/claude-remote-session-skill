@@ -178,6 +178,21 @@ def param_expand(cmd, i, join=False):
     return normalize_command(word, join, join), (j + 1 if j < n else n)
 
 
+def brace_seq(body, limit=256):
+    """Alternatives of a bash character sequence {x..y[..step]}, or None when not one."""
+    m = re.fullmatch(r"(.)\.\.(.)(?:\.\.([+-]?\d+))?", body, re.S)
+    if not m:
+        return None
+    a, b = ord(m[1]), ord(m[2])
+    step = abs(int(m[3])) if m[3] else 1
+    step = step or 1
+    count = abs(b - a) // step + 1
+    if count > limit:
+        raise ValueError
+    rng = range(a, b + 1, step) if a <= b else range(a, b - 1, -step)
+    return [chr(x) for x in rng]
+
+
 def brace_group(s):
     stack, i, n = [], 0, len(s)
     while i < n:
@@ -208,7 +223,10 @@ def brace_group(s):
         elif c == "}" and stack:
             start, commas = stack.pop()
             if commas:
-                return start, i, commas
+                return start, i, commas, None
+            seq = brace_seq(s[start + 1:i])
+            if seq is not None:
+                return start, i, None, seq
         i += 1
     return None
 
@@ -223,11 +241,15 @@ def brace_expand(cmd, limit=256):
         if group is None:
             results.append(s)
             continue
-        start, end, commas = group
-        cuts = [start] + commas + [end]
+        start, end, commas, seq = group
+        if seq is not None:
+            alts = seq
+        else:
+            cuts = [start] + commas + [end]
+            alts = [s[a + 1:b] for a, b in zip(cuts, cuts[1:])]
         prefix, suffix = s[:start], s[end + 1:]
-        for a, b in zip(cuts, cuts[1:]):
-            queue.append(prefix + s[a + 1:b] + suffix)
+        for alt in alts:
+            queue.append(prefix + alt + suffix)
     return " ".join(results)
 
 
