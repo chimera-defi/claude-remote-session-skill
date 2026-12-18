@@ -196,7 +196,7 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
     [ "$t" != 0 ] || t=$(date -r "$f" +%s) # no timestamp on the message: the file's
     age=$((now - t)); [ "$age" -le $(($1 * 3600)) ] || continue
     p=${lp[$s]:-}; if [ -n "$p" ] || [ "$age" -lt 120 ]; then st=live; fi
-    if [ "$st" != live ] && [ -z "$2" ]; then # headless runs and temp folders are noise unless asked for
+    if [ -z "$2" ]; then # headless runs and temp folders are noise unless asked for
       [ "$e" != sdk-cli ] || continue
       case $d in /tmp | /tmp/* | /var/tmp/* | /private/tmp/* | */scratchpad | */scratchpad/*) continue ;; esac
     fi
@@ -314,15 +314,27 @@ if g.endswith("/.git"):
     keys.add(os.path.dirname(g))
 for _ in range(6):
     try:
-        j = json.load(open(p))
+        with open(p) as fh:
+            j = json.load(fh)
+        if not isinstance(j, dict):
+            raise ValueError
+        projs = j.setdefault("projects", {})
+        if not isinstance(projs, dict):
+            raise ValueError
+        todo = []
+        for k in keys:
+            e = projs.get(k, {})
+            if not isinstance(e, dict):
+                raise ValueError
+            if not e.get("hasTrustDialogAccepted"):
+                todo.append(k)
     except (OSError, ValueError):  # missing, or caught mid-write: never overwrite what we can't read
         time.sleep(0.5)
         continue
-    todo = [k for k in keys if not j.setdefault("projects", {}).get(k, {}).get("hasTrustDialogAccepted")]
     if not todo:
         sys.exit(0)
     for k in todo:
-        j["projects"].setdefault(k, {})["hasTrustDialogAccepted"] = True
+        projs.setdefault(k, {})["hasTrustDialogAccepted"] = True
     try:
         mode = os.stat(p).st_mode & 0o777
     except OSError:
