@@ -150,7 +150,7 @@ def ask_cells():
         try:
             with open(path, encoding="utf-8") as f:
                 records = json.load(f)
-        except (FileNotFoundError, ValueError):
+        except (OSError, ValueError):
             return None
         if not isinstance(records, list):
             return None
@@ -182,8 +182,9 @@ def ask_cells():
         if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
             return None
         try:  # rows sidecar: a row edited in the JSON alone (say flipped to CLOSED) is stale, not intact
-            side = open(path[:-5] + ".sha256", encoding="utf-8").read().split()
-        except OSError:
+            with open(path[:-5] + ".sha256", encoding="utf-8") as f:
+                side = f.read().split()
+        except (OSError, ValueError):
             side = []
         if side != ["rows_sha256", hashlib.sha256(raw.encode()).hexdigest()]:
             return None
@@ -265,8 +266,8 @@ def timers(names):
     cat = sh("systemctl", "--user", "cat", *[u for t in units for u in (t, t.replace(".timer", ".service"))]) if units else ""
     blocks, cur = {}, None
     for ln in cat.splitlines():
-        m = re.match(r"# (\S+)", ln)
-        if m and ln.rstrip().endswith((".timer", ".service")):
+        m = re.match(r"# (/\S+\.(?:timer|service))\s*$", ln)
+        if m:
             cur = os.path.basename(m.group(1)); blocks[cur] = []
         elif cur:
             blocks[cur].append(ln)
@@ -276,7 +277,7 @@ def timers(names):
         if not nx or not isinstance(nx, (int, float)): continue
         tb, sb = "\n".join(blocks.get(u, [])), "\n".join(blocks.get(u.replace(".timer", ".service"), []))
         dated = re.search(r"^OnCalendar=\d{4}-\d\d-\d\d\b", tb, re.M)
-        sends = re.search(r'crss"?\s+"?send"?\s+"?([\w.-]+)', sb)
+        sends = re.search(r'^ExecStart=.*?\bcrss"?\s+"?send"?\s+"?([\w.-]+)', sb, re.M)
         if not (dated or sends or re.match(r"(rook|kestrel-wake|crypto-dir-wake)-", u)):
             continue
         tgt = sends.group(1) if sends else "(script)"
@@ -469,7 +470,7 @@ def sec_forgotten(S, A, D):
             n += 1; print(f"  stale ask #{r['id']} (last dated mention {age(NOW - r['last'])} ago) {trunc(r['words'], 45)}  [{src('ASKS.md', r['line'])}]")
     for r in A:
         if not is_open(r): continue
-        for tok in set(re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)+", r["owner"].lower())):
+        for tok in set(re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", r["owner"].lower())):
             s = byc.get(tok)
             if s and not working(s) and s["idle"] and s["idle"] > 86400:
                 n += 1; print(f"  idle {age(s['idle'])} owner {tok} holds OPEN ask #{r['id']}  [{src('ASKS.md', r['line'])}]")
