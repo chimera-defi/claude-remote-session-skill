@@ -3,8 +3,9 @@
 Call pre_wake_filter() before any wake. dry_run defaults ON: it returns the planned
 Decision/wakes without calling send or touching state. Pass dry_run=False and
 send=<callable(Wake)->bool> to apply state only after each send succeeds.
-State: last_seq[mailbox], seen_branch[owner][branch]=sig, seen_task[session]=[id],
-last_wake_ts[session], pending[session]=[entry], wakes_last_hour[session]=[ts]."""
+State: last_seq[mailbox], delivered[mailbox]=[seq], seen_branch[owner][branch]=sig,
+seen_task[session]=[id], last_wake_ts[session], pending[session]=[entry],
+wakes_last_hour[session]=[ts]."""
 import copy
 import time
 from dataclasses import dataclass, field
@@ -16,7 +17,7 @@ CAPS = ("wake_cap", "usage_limit", "plan_usage_high")
 BLOCKS = ("BLOCKER", "ESCALATION", "USAGE_LIMIT", "USAGE_BLOCK", "PLAN_USAGE", "PLAN_BLOCK",
           "METER_BLOCK", "METER BLOCK", "STALLED_BUS", "STALLED-BUS", "DEAD_OWNER", "DEAD-OWNER",
           "FAILED_GATE", "FAILED-GATE", "GATE_FAIL")
-KEYS = ("last_seq", "seen_branch", "seen_task", "last_wake_ts", "pending", "wakes_last_hour")
+KEYS = ("last_seq", "delivered", "seen_branch", "seen_task", "last_wake_ts", "pending", "wakes_last_hour")
 WINDOW, MAX_PENDING, MAX_HOUR = 600, 20, 2
 
 
@@ -128,8 +129,11 @@ def _mcommit(work, session, mailbox, sent_rows, now):
     left = [s for e in work["pending"].get(session, []) if e.get("wake_kind") == "mailbox"
             and e.get("mailbox") == mailbox for r in e.get("rows", []) for s in [_seq(r)] if s is not None]
     sent = [s for r in sent_rows for s in [_seq(r)] if s is not None]
+    delivered = set(work["delivered"].get(mailbox) or ()) | set(sent)
     if sent and not any(s <= max(sent) for s in left):
         work["last_seq"][mailbox] = max(work["last_seq"].get(mailbox, 0), max(sent))
+    floor = work["last_seq"].get(mailbox, 0)
+    work["delivered"][mailbox] = sorted(s for s in delivered if s > floor)
     _record(work, session, now)
 
 
@@ -155,9 +159,10 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
     if not rows and _seq(req) is not None: rows = [dict(req)]
     open_asks = set(open_asks or req.get("open_asks") or work.get("open_asks") or ())
     last_seq = work["last_seq"].get(box, 0)
+    delivered = set(work["delivered"].get(box) or ())
     live = [r for r in rows if not _acked(r, now)]
     if rows and not live: return _skip("all_acked", dry_run)
-    fresh = [r for r in live if _seq(r) is None or _seq(r) > last_seq]
+    fresh = [r for r in live if _seq(r) is None or (_seq(r) > last_seq and _seq(r) not in delivered)]
     if rows and not fresh: return _skip("already_delivered", dry_run)
     urgent = [(r, why) for r, why in ((r, _urgent(r, open_asks)) for r in fresh) if why]
     normal = [r for r in fresh if not _urgent(r, open_asks)]
@@ -200,10 +205,11 @@ def _task(req, work, now, dry_run, send, caps, launcher):
         return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
     if task_id is not None and task_id in work["seen_task"].get(session, []): return _skip("duplicate_task_id", dry_run)
     entry = _entry(work, session, "task")
-    if entry and task_id is not None and task_id in entry["task_ids"]: return _skip("duplicate_task_id", dry_run)
+    queued = bool(entry and task_id is not None and task_id in entry["task_ids"])
     if entry is None: entry = _new(work, session, {"wake_kind": "task", "owner": owner, "task_ids": [], "rows": []})
-    if task_id is not None: entry["task_ids"].append(task_id)
-    entry["rows"].append(dict(req))
+    if not queued:
+        if task_id is not None: entry["task_ids"].append(task_id)
+        entry["rows"].append(dict(req))
     last = work["last_wake_ts"].get(session)
     if last is not None and now - last < WINDOW and len(entry["rows"]) <= MAX_PENDING: return _pend("coalesced", dry_run)
     blocked = _block(caps, work, session, now)
