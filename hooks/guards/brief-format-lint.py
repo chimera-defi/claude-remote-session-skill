@@ -11,12 +11,33 @@ def brief_path(fp):
     return "/swarm/queue/" in fp or "/briefs/" in fp or fp.endswith(".brief")
 
 
+def edited(name, fp, args):
+    if name == "Write":
+        text = args.get("content")
+        return text if isinstance(text, str) else None
+    edits = [args] if name == "Edit" else args.get("edits")
+    if not isinstance(edits, list):
+        return None
+    try:
+        with open(fp, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    for e in edits:
+        if not isinstance(e, dict):
+            return None
+        old, new = e.get("old_string"), e.get("new_string")
+        if not isinstance(old, str) or not isinstance(new, str):
+            return None
+        text = text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1)
+    return text
+
+
 def read_brief(name, args):
     if name in ("Write", "Edit", "MultiEdit"):
         fp = args.get("file_path") or args.get("path") or ""
         if isinstance(fp, str) and brief_path(fp):
-            text = args.get("content") if name == "Write" else args.get("new_string")
-            return text if isinstance(text, str) else None
+            return edited(name, fp, args)
         return None
     if name in ("Bash", "bash", "Shell", ""):
         m = SWARM_ADD.search(command(args))

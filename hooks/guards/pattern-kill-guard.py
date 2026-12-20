@@ -15,7 +15,7 @@ def main():
     name, args = tool(p)
     if name and name not in ("Bash", "bash", "Shell"):
         return
-    cmd = command(args)
+    cmd = command(args).replace('"', "").replace("'", "")
     if any(r.search(cmd) for r in (PKILL, KILLALL, PIPE, SUBST)):
         deny(MSG)
 

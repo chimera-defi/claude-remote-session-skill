@@ -4,10 +4,9 @@ import re
 from _hook import command, deny, payload, tool
 
 QUEUE = re.compile(
-    r"(?:\.sessions/launcher-ledger/swarm/queue|(?:^|[\s'\"=:])swarm/queue)(?:/|\b)"
+    r"(?:\.sessions/launcher-ledger/swarm/queue|(?:^|[\s'\"=:/])swarm/queue)(?:/|\b)"
 )
-OPENCODE_RUN = re.compile(r"(?:^|[;&|(\s])(?:\S*/)?opencode\s+run\b")
-SWARM_ADD = re.compile(r"(?:^|[;&|(\s])swarm\s+add\b")
+OPENCODE_RUN = re.compile(r"(?:^|[;&|(\s\"'])(?:\S*/)?opencode\s+run\b")
 REDIR = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s*['\"]?[^\s;&|]*queue")
 WRITE_OPEN = re.compile(r"\bopen\s*\([^\n;]*queue[^\n;]*['\"](?:w|a|wb|ab)['\"]")
 COPY = re.compile(r"\b(?:cp|mv|install|touch|truncate|ln)\b([^\n;&|]*)")
@@ -37,8 +36,6 @@ def main():
     cmd = command(args)
     if OPENCODE_RUN.search(cmd):
         deny(MSG)
-    if SWARM_ADD.search(cmd):
-        return
     if QUEUE.search(cmd) and writes_queue(cmd):
         deny(MSG)
 
