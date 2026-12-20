@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""PreToolUse guard: lint swarm briefs written to brief paths or passed to `swarm add FILE`."""
+import os
+import re
+from _hook import command, deny, payload, tool
+
+SWARM_ADD = re.compile(r"(?:^|[;&|(\s])swarm\s+add\s+([^\s;&|]+)")
+
+
+def brief_path(fp):
+    return "/swarm/queue/" in fp or "/briefs/" in fp or fp.endswith(".brief")
+
+
+def read_brief(name, args):
+    if name in ("Write", "Edit", "MultiEdit"):
+        fp = args.get("file_path") or args.get("path") or ""
+        if isinstance(fp, str) and brief_path(fp):
+            text = args.get("content") if name == "Write" else args.get("new_string")
+            return text if isinstance(text, str) else None
+        return None
+    if name in ("Bash", "bash", "Shell", ""):
+        m = SWARM_ADD.search(command(args))
+        if not m:
+            return None
+        path = os.path.expanduser(m.group(1).strip("'\""))
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return None
+    return None
+
+
+def lint(text):
+    lines = text.splitlines()
+    if len(lines) > 15:
+        return "brief is %d lines; max 15" % len(lines)
+    if len(lines) < 2:
+        return "line 1 must be `cwd: /abs/path` and line 2 `lane: any`"
+    m = re.match(r"^cwd:\s*(\S.*?)\s*$", lines[0])
+    if not m or not m.group(1).startswith("/"):
+        return "line 1 must be `cwd:` with an absolute path"
+    if not re.match(r"^lane:\s*any\s*$", lines[1], re.I):
+        return "line 2 must be `lane: any` (no pinned lane)"
+    if not any(l.strip() for l in lines[2:]):
+        return "brief needs a task body after line 2"
+    if not any(re.match(r"^\s*Line budget\s*:", l, re.I) for l in lines[2:]):
+        return "brief needs a `Line budget:` line"
+    if not any(re.match(r"^\s*Test\s*:", l, re.I) for l in lines[2:]):
+        return "brief needs a `Test:` line"
+    return None
+
+
+def main():
+    p = payload()
+    name, args = tool(p)
+    text = read_brief(name, args)
+    if text is None:
+        return
+    why = lint(text)
+    if why:
+        deny("brief format: " + why)
+
+
+main()
