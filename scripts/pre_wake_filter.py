@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Pre-wake filter for mailbox rows, task notifications and swarm nudges (stdlib only).
+Call pre_wake_filter() before any wake. dry_run defaults ON: it returns the planned
+Decision/wakes without calling send or touching state. Pass dry_run=False and
+send=<callable(Wake)->bool> to apply state only after each send succeeds.
+State: last_seq[mailbox], seen_branch[owner][branch]=sig, seen_task[session]=[id],
+last_wake_ts[session], pending[session]=[entry], wakes_last_hour[session]=[ts]."""
+import copy
+import time
+from dataclasses import dataclass, field
+
+LAUNCHER = "claude-launcher"
+HUMAN = {"operator", "human", "user"}
+RECEIPTS = {"RECEIPT", "COMPLETED", "DONE"}
+CAPS = ("wake_cap", "usage_limit", "plan_usage_high")
+BLOCKS = ("BLOCKER", "ESCALATION", "USAGE_LIMIT", "USAGE_BLOCK", "PLAN_USAGE", "PLAN_BLOCK",
+          "METER_BLOCK", "METER BLOCK", "STALLED_BUS", "STALLED-BUS", "DEAD_OWNER", "DEAD-OWNER",
+          "FAILED_GATE", "FAILED-GATE", "GATE_FAIL")
+KEYS = ("last_seq", "seen_branch", "seen_task", "last_wake_ts", "pending", "wakes_last_hour")
+WINDOW, MAX_PENDING, MAX_HOUR = 600, 20, 2
+
+
+@dataclass
+class Wake:
+    kind: str
+    session: str
+    owner: str | None = None
+    rows: list = field(default_factory=list)
+    branches: list = field(default_factory=list)
+    task_ids: list = field(default_factory=list)
+    cursor_to: int | None = None
+    reason: str = ""
+    dry_run: bool = True
+
+
+@dataclass
+class Decision:
+    action: str
+    reason: str = ""
+    wakes: list = field(default_factory=list)
+    report_to: str | None = None
+    dry_run: bool = True
+    pending: bool = False
+
+
+def new_state(): return {k: {} for k in KEYS}
+def _state(s):
+    for k in KEYS: s.setdefault(k, {})
+    return s
+def _seq(row): return row.get("sequence", row.get("seq"))
+def _kind(row): return str(row.get("kind", "")).strip().upper()
+def _skip(why, dry_run): return Decision("skip", why, [], dry_run=dry_run)
+def _pend(why, dry_run): return Decision("pending", why, [], dry_run=dry_run, pending=True)
+
+
+def _acked(row, now):
+    if isinstance(row.get("acked"), bool): return row["acked"]
+    vals = [row.get(k) for k in ("acked_at", "acknowledged_at")]
+    stamps = [v for v in vals if isinstance(v, (int, float)) or (isinstance(v, str) and v.replace(".", "", 1).isdigit())]
+    if stamps: return float(min(stamps, key=float)) <= now
+    return any(v is True for v in vals) or bool(row.get("acknowledged"))
+
+
+def _urgent(row, open_asks):
+    kind, sender = _kind(row), str(row.get("sender", "")).strip().lower()
+    human = sender in HUMAN or row.get("operator") or row.get("direct_human")
+    if row.get("direct_human") or kind in ("HUMAN", "DIRECT", "USER"): return "human_turn"
+    if human and kind in ("QUESTION", "ASK", "ASKS"): return "operator_question"
+    if row.get("needs_verdict") or (kind in ("ASK", "ASKS") and row.get("needs_verdict", True)): return "ask_verdict"
+    blob = " ".join([kind] + [str(row.get(k, "")).upper() for k in ("alert_type", "reason", "category", "summary", "text")]
+                    + [str(t).upper() for t in (row.get("tags") or ())])
+    if any(w in blob for w in BLOCKS) or row.get("blocker") or row.get("escalation"): return "blocker"
+    if row.get("failed_gate") or row.get("gate_failed"): return "failed_gate"
+    closes = any(row.get(k) for k in ("closes_ask", "closes", "ack_closes", "closes_row", "ack_would_close"))
+    if kind in RECEIPTS or kind.startswith("RECEIPT"):
+        refs = {row.get(k) for k in ("ask_id", "open_ask_id", "fleet_task_id", "references", "closes_ask") if row.get(k)}
+        if open_asks: refs = {r for r in refs if str(r) in {str(a) for a in open_asks}}
+        if refs or closes: return "closing_receipt"
+    return "closing_receipt" if closes else None
+
+
+def _owner_err(req, registry):
+    owner, session, mailbox = req.get("owner"), req.get("session"), req.get("mailbox")
+    expected = req.get("registry_owner")
+    if expected is None and registry and mailbox in registry: expected = registry[mailbox]
+    if not owner or not session: return "no_live_owner_wake_only"
+    if expected and expected != owner: return "owner_mismatch"
+    if req.get("recipient") and req["recipient"] not in (session, owner, mailbox): return "owner_mismatch"
+    return None
+
+
+def _caps(req, hard_caps): return sorted((set(req.get("hard_caps") or ()) | set(hard_caps or ())) & set(CAPS))
+def _entry(work, session, wake_kind, **match):
+    return next((e for e in work["pending"].get(session, []) if e.get("wake_kind") == wake_kind
+                 and all(e.get(k) == v for k, v in match.items())), None)
+def _new(work, session, entry):
+    work["pending"].setdefault(session, []).append(entry)
+    return entry
+def _drop(work, session, entry):
+    items = work["pending"].get(session, [])
+    if entry in items: items.remove(entry)
+    if session in work["pending"] and not items: work["pending"].pop(session, None)
+def _add_row(work, session, mailbox, owner, row):
+    entry = _entry(work, session, "mailbox", mailbox=mailbox) or _new(
+        work, session, {"wake_kind": "mailbox", "mailbox": mailbox, "owner": owner, "rows": []})
+    if _seq(row) not in {_seq(r) for r in entry["rows"]}: entry["rows"].append(row)
+    return entry
+def _block(caps, work, session, now):
+    if caps: return caps[0]
+    recent = [t for t in work["wakes_last_hour"].get(session, []) if t > now - 3600]
+    work["wakes_last_hour"][session] = recent
+    return "wake_cap" if len(recent) >= MAX_HOUR else None
+def _record(work, session, now):
+    work["last_wake_ts"][session] = now
+    work["wakes_last_hour"].setdefault(session, []).append(now)
+def _finish(wake, dry_run, send, commit):
+    wake.dry_run = bool(dry_run)
+    if not dry_run and not send(wake): return False
+    commit()
+    return True
+
+
+def _mcommit(work, session, mailbox, sent_rows, now):
+    for e in list(work["pending"].get(session, [])):
+        if e.get("wake_kind") == "mailbox" and e.get("mailbox") == mailbox:
+            e["rows"] = [r for r in e.get("rows", []) if r not in sent_rows]
+            if not e["rows"]: _drop(work, session, e)
+    left = [s for e in work["pending"].get(session, []) if e.get("wake_kind") == "mailbox"
+            and e.get("mailbox") == mailbox for r in e.get("rows", []) for s in [_seq(r)] if s is not None]
+    sent = [s for r in sent_rows for s in [_seq(r)] if s is not None]
+    if sent and not any(s <= max(sent) for s in left):
+        work["last_seq"][mailbox] = max(work["last_seq"].get(mailbox, 0), max(sent))
+    _record(work, session, now)
+
+
+def pre_wake_filter(request, state=None, *, now=None, dry_run=True, send=None, landed=(),
+                    registry=None, open_asks=None, hard_caps=()):
+    now = time.time() if now is None else now
+    if not dry_run and send is None: raise ValueError("send callback required when dry_run=False")
+    work = _state(copy.deepcopy(new_state() if state is None else state) if dry_run else (new_state() if state is None else state))
+    req = request or {}
+    kind = str(req.get("kind") or req.get("type") or "mailbox").lower().replace("_", "-")
+    caps, launcher = _caps(req, hard_caps), req.get("launcher", LAUNCHER)
+    if kind in ("human", "direct-human", "direct"): return _human(req, work, now, dry_run, send, caps, launcher)
+    if kind == "nudge": return _nudge(req, work, now, dry_run, send, caps, landed, registry, launcher)
+    if kind in ("task", "task-notification"): return _task(req, work, now, dry_run, send, caps, launcher)
+    return _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
+
+
+def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher):
+    err = _owner_err(req, registry)
+    if err: return Decision("report", err, [], launcher, dry_run)
+    box, owner, session = req["mailbox"], req["owner"], req["session"]
+    rows = list(req.get("rows") or [])
+    if not rows and _seq(req) is not None: rows = [dict(req)]
+    open_asks = set(open_asks or req.get("open_asks") or work.get("open_asks") or ())
+    last_seq = work["last_seq"].get(box, 0)
+    live = [r for r in rows if not _acked(r, now)]
+    if rows and not live: return _skip("all_acked", dry_run)
+    fresh = [r for r in live if _seq(r) is None or _seq(r) > last_seq]
+    if rows and not fresh: return _skip("already_delivered", dry_run)
+    urgent = [(r, why) for r, why in ((r, _urgent(r, open_asks)) for r in fresh) if why]
+    normal = [r for r in fresh if not _urgent(r, open_asks)]
+    if normal:
+        entry = _entry(work, session, "mailbox", mailbox=box)
+        seen = {_seq(r) for r in (entry or {}).get("rows", []) if _seq(r) is not None}
+        for r in normal:
+            if _seq(r) not in seen: _add_row(work, session, box, owner, r)
+    wakes = []
+    for r, why in urgent:
+        if _block(caps, work, session, now):
+            _add_row(work, session, box, owner, r)
+            continue
+        wake = Wake("mailbox", session, owner=owner, rows=[r], cursor_to=_seq(r), reason=why)
+        if _finish(wake, dry_run, send, lambda r=r: _mcommit(work, session, box, [r], now)): wakes.append(wake)
+        else: _add_row(work, session, box, owner, r)
+    entry = _entry(work, session, "mailbox", mailbox=box)
+    pending_rows = sorted(entry["rows"], key=lambda r: (_seq(r) is None, _seq(r))) if entry else []
+    if entry and not pending_rows: _drop(work, session, entry)
+    if not pending_rows:
+        return Decision("wake", "", wakes, dry_run=dry_run) if wakes else _skip("nothing_to_send", dry_run)
+    last = work["last_wake_ts"].get(session)
+    if last is not None and now - last < WINDOW and len(pending_rows) <= MAX_PENDING:
+        return Decision("wake", "", wakes, dry_run=dry_run, pending=True) if wakes else _pend("coalesced", dry_run)
+    blocked = _block(caps, work, session, now)
+    if blocked:
+        return (Decision("wake", "", wakes, dry_run=dry_run, pending=True) if wakes
+                else Decision("suppressed", blocked, [], dry_run=dry_run, pending=True))
+    seqs = [_seq(r) for r in pending_rows if _seq(r) is not None]
+    wake = Wake("mailbox", session, owner=owner, rows=pending_rows, cursor_to=max(seqs) if seqs else None, reason="mailbox_batch")
+    if not _finish(wake, dry_run, send, lambda: _mcommit(work, session, box, pending_rows, now)):
+        return Decision("pending", "send_failed", wakes, dry_run=dry_run, pending=True)
+    wakes.append(wake)
+    return Decision("wake", "", wakes, dry_run=dry_run, pending=bool(wakes[:-1]))
+
+
+def _task(req, work, now, dry_run, send, caps, launcher):
+    session, owner, task_id = req.get("session"), req.get("owner"), req.get("task_id")
+    if not session or (req.get("registry_owner") and owner and req["registry_owner"] != owner):
+        return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
+    if task_id is not None and task_id in work["seen_task"].get(session, []): return _skip("duplicate_task_id", dry_run)
+    entry = _entry(work, session, "task")
+    if entry and task_id is not None and task_id in entry["task_ids"]: return _skip("duplicate_task_id", dry_run)
+    if entry is None: entry = _new(work, session, {"wake_kind": "task", "owner": owner, "task_ids": [], "rows": []})
+    if task_id is not None: entry["task_ids"].append(task_id)
+    entry["rows"].append(dict(req))
+    last = work["last_wake_ts"].get(session)
+    if last is not None and now - last < WINDOW and len(entry["rows"]) <= MAX_PENDING: return _pend("coalesced", dry_run)
+    blocked = _block(caps, work, session, now)
+    if blocked: return Decision("suppressed", blocked, [], dry_run=dry_run, pending=True)
+    wake = Wake("task", session, owner=owner, rows=list(entry["rows"]), task_ids=list(entry["task_ids"]), reason="task_notification")
+    ids = list(entry["task_ids"])
+    def commit():
+        for tid in ids:
+            if tid not in work["seen_task"].setdefault(session, []): work["seen_task"][session].append(tid)
+        _drop(work, session, entry)
+        _record(work, session, now)
+    return Decision("wake", "", [wake], dry_run=dry_run) if _finish(wake, dry_run, send, commit) else _pend("send_failed", dry_run)
+
+
+def _seen(work, owner, branch, signature):
+    seen = work["seen_branch"].get(owner)
+    if seen is None: return False
+    return (branch in seen and seen[branch] == signature) if isinstance(seen, dict) else branch in seen
+
+
+def _nudge(req, work, now, dry_run, send, caps, landed, registry, launcher):
+    owner, session = req.get("owner"), req.get("session") or req.get("owner")
+    if not owner or not session: return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
+    expected = req.get("registry_owner") or (registry or {}).get(owner)
+    if expected and expected != owner: return Decision("report", "owner_mismatch", [], launcher, dry_run)
+    landed_set = set(landed or ()) | set(req.get("landed") or ()) | set(work.get("landed") or ())
+    entry = _entry(work, session, "nudge", owner=owner)
+    candidates = {b["branch"]: b["signature"] for b in (entry or {}).get("branches", [])}
+    for item in req.get("branches") or []:
+        if isinstance(item, dict): name, sig = item.get("branch") or item.get("name"), item.get("signature", item.get("sig", ""))
+        else: name, sig = item, ""
+        if name: candidates[name] = sig
+    kept = {b: s for b, s in candidates.items() if b not in landed_set and not _seen(work, owner, b, s)}
+    branches = [{"branch": b, "signature": s} for b, s in kept.items()]
+    if entry:
+        entry["branches"] = branches
+        if not branches: _drop(work, session, entry)
+    if not branches:
+        reason = "all_landed" if req.get("branches") and all(
+            (b.get("branch") if isinstance(b, dict) else b) in landed_set for b in req["branches"]) else "already_nudged"
+        return _skip(reason, dry_run)
+    if entry is None: entry = _new(work, session, {"wake_kind": "nudge", "owner": owner, "branches": branches})
+    blocked = _block(caps, work, session, now)
+    if blocked: return Decision("suppressed", blocked, [], dry_run=dry_run, pending=True)
+    wake = Wake("nudge", session, owner=owner, branches=branches, reason="nudge")
+    def commit():
+        seen = work["seen_branch"].get(owner)
+        if not isinstance(seen, dict): seen = work["seen_branch"][owner] = {}
+        for item in branches: seen[item["branch"]] = item["signature"]
+        _drop(work, session, entry)
+        _record(work, session, now)
+    return Decision("wake", "", [wake], dry_run=dry_run) if _finish(wake, dry_run, send, commit) else _pend("send_failed", dry_run)
+
+
+def _human(req, work, now, dry_run, send, caps, launcher):
+    session, owner = req.get("session"), req.get("owner")
+    if not session: return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
+    entry = _entry(work, session, "human") or _new(work, session, {"wake_kind": "human", "owner": owner, "rows": []})
+    entry["rows"].extend(list(req.get("rows") or [req]))
+    blocked = _block(caps, work, session, now)
+    if blocked: return Decision("suppressed", blocked, [], dry_run=dry_run, pending=True)
+    wake = Wake("human", session, owner=owner, rows=list(entry["rows"]), reason="direct_human")
+    def commit():
+        _drop(work, session, entry)
+        _record(work, session, now)
+    return Decision("wake", "", [wake], dry_run=dry_run) if _finish(wake, dry_run, send, commit) else _pend("send_failed", dry_run)
