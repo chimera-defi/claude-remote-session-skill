@@ -470,15 +470,13 @@ PY
 
 # runs inside the pane
 cmd_loop() {
-  local n=$1 t0 a rc first p
+  local n=$1 t0 a rc first live
   set -m # claude gets its own foreground process group, so the pane reports "claude", not "bash"
   while [ -f "$(envf "$n")" ]; do
     load "$n"; t0=$SECONDS
     # claude for this id still runs outside this pane (another tmux server): wait, never start a twin
-    p=''
-    if [ ${#CMD[@]} -eq 0 ]; then p=$(live_sid "$SID"); fi
-    if [ -n "$p" ]; then
-      echo "crss: $n: session $SID is live as pid $p outside this pane; not starting a second copy"
+    if [ ${#CMD[@]} -eq 0 ] && live=$(live_sid "$SID") && [ -n "$live" ]; then
+      echo "crss: $n: session $SID is live as pid $live outside this pane; not starting a second copy"
       sleep "${CRSS_PAUSE:-5}"; continue
     fi
     if [ ${#CMD[@]} -gt 0 ]; then
