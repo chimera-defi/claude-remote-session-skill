@@ -123,8 +123,11 @@ def sessions():
         model = (m.group(1) if m else "default").replace("claude-", "")
         d = s.get("dir") if isinstance(s.get("dir"), str) else ""
         slug = re.sub(r"[^A-Za-z0-9]", "-", d)  # Claude's project dir name: every non-alphanumeric becomes "-"
+        sid = s.get("sid")
         try:
-            idle = NOW - os.path.getmtime(f"{PROJ}/{slug}/{s['sid']}.jsonl")
+            if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", sid):
+                raise KeyError("sid")
+            idle = NOW - os.path.getmtime(f"{PROJ}/{slug}/{sid}.jsonl")
         except (OSError, KeyError, TypeError):
             idle = None
         out.append(dict(name=n, dir=d, status=s.get("status") if isinstance(s.get("status"), str) else "?", model=model, idle=idle,
