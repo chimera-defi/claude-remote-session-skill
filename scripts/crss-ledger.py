@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""crss ledger queries: print the few rows a session needs, not a whole ledger.
+
+Subcommands (all stdlib, read each ledger once):
+  tasks   --open [--owner X] [--limit N]   open rows from launcher-ledger/TASKS.md
+  asks    --open [--id N|6xx] [--limit N]  open asks from launcher-ledger/ASKS_OPEN.json
+  fleet   --mine [--owner X] [--limit N]   open fleet tasks owned by this session
+  repeats --desk P [--limit N]             repeated operator rules for a desk (P/K/S/F)
+  tool    NAME                             rows of tool-index.md matching NAME
+
+Env: LAUNCHER_LEDGER, CRSS_HOME, CRSS_TOOL_INDEX, CRSS_REPEATS, CRSS_STATE, CRSS_NAME.
+"""
+import argparse, json, os, re, subprocess, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+H = os.path.expanduser("~")
+LEDGER = Path(os.environ.get("LAUNCHER_LEDGER") or f"{H}/.sessions/launcher-ledger")
+CRSS_HOME = Path(os.environ.get("CRSS_HOME") or f"{os.environ.get('XDG_CONFIG_HOME') or H + '/.config'}/crss")
+TOOL_INDEX = Path(os.environ.get("CRSS_TOOL_INDEX") or CRSS_HOME / "tool-index.md")
+STATE = Path(os.environ.get("CRSS_STATE") or f"{os.environ.get('XDG_STATE_HOME') or H + '/.local/state'}/crss")
+REPEATS = Path(os.environ.get("CRSS_REPEATS") or CRSS_HOME / "operator-repeats.md")
+DEFAULT_REPEATS = Path(f"{H}/agent-memory/agents/claude/public/operator-repeats.md")
+
+CLOSED = re.compile(r"^\W*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED|VERIFIED)\b", re.I)
+OPEN = re.compile(r"\b(OPEN|PARTIAL|PARTLY|REOPENED|PENDING|BLOCKED|TODO|STILL DUE|WAITING|IN PROGRESS)\b", re.I)
+
+
+def flat(s):
+    return re.sub(r"\s+", " ", str(s).replace("\t", " ")).strip()
+
+
+def cut(s, n):
+    s = flat(s)
+    return s if len(s) <= n else s[: n - 1].rstrip() + "…"
+
+
+def owner_match(cell, who):
+    if not who:
+        return True
+    norm = str(cell).lower()
+    while "(" in norm:
+        nxt = re.sub(r"\([^()]*\)", " ", norm)
+        if nxt == norm:
+            break
+        norm = nxt
+    toks = [t.strip(".:;") for t in re.split(r"[\s;,+/]+", norm) if t.strip(".:;")]
+    w = who.lower()
+    return any(t == w or t.startswith(w + "-") for t in toks)
+
+
+def table_rows(text):
+    """Yield (line-no, cells) for markdown pipe tables and tab-separated rows, once."""
+    header = None
+    for n, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("|"):
+            cells = [x.strip() for x in s.strip("|").split("|")]
+            if all(re.fullmatch(r":?-+:?", x.replace(" ", "")) for x in cells):
+                continue
+        elif "\t" in s:
+            cells = [x.strip() for x in s.split("\t")]
+        else:
+            continue
+        if header is None and not re.match(r"^\d", cells[0]):
+            header = [x.lower() for x in cells]
+            continue
+        yield n, cells, header
+
+
+def col(header, cells, names, default):
+    if header:
+        for i, h in enumerate(header):
+            if h in names and i < len(cells):
+                return cells[i]
+    return cells[default] if default < len(cells) else ""
+
+
+def cmd_tasks(args):
+    path = LEDGER / "TASKS.tsv"
+    if not path.is_file():
+        path = LEDGER / "TASKS.md"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        print(f"crss tasks: {path}: {e.strerror or e}", file=sys.stderr)
+        return 1
+    rows = []
+    for _, cells, header in table_rows(text):
+        rid = col(header, cells, {"id", "#", "row"}, 0)
+        status = col(header, cells, {"status", "state"}, 4)
+        owner = col(header, cells, {"owner", "owner session"}, 2)
+        item = col(header, cells, {"item", "task"}, 1)
+        if not rid or not re.match(r"^\d", rid):
+            continue
+        is_open = bool(OPEN.search(status)) and not CLOSED.match(status)
+        if args.open and not is_open:
+            continue
+        if not owner_match(owner, args.owner):
+            continue
+        rows.append((rid, owner, status, item))
+    limit = args.limit if args.limit is not None else 20
+    print(f"{path.name}: {len(rows)} matching rows" + (f" (showing {limit})" if limit and len(rows) > limit else ""))
+    for rid, owner, status, item in rows[:limit or None]:
+        print(f"- {cut(rid, 12)} | {cut(owner, 32)} | {cut(status, 70)} | {cut(item, 140)}")
+    if not rows:
+        print("  (no open rows for this owner)")
+    return 0
+
+
+def id_match(cell, query):
+    cell = cell.strip()
+    for q in query.split(","):
+        q = q.strip()
+        m = re.fullmatch(r"(\d*)([xX*]+)", q)
+        if m:
+            if re.fullmatch(re.escape(m.group(1)) + r"[0-9A-Za-z]{" + str(len(m.group(2))) + r"}", cell):
+                return True
+        elif cell == q:
+            return True
+    return False
+
+
+def cmd_asks(args):
+    path = LEDGER / "ASKS_OPEN.json"
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as e:
+        print(f"crss asks: {path}: {e.strerror or e} (run asks-open)", file=sys.stderr)
+        return 1
+    except ValueError as e:
+        print(f"crss asks: {path}: bad JSON: {e}", file=sys.stderr)
+        return 1
+    if not isinstance(records, list):
+        print(f"crss asks: {path}: expected a JSON array", file=sys.stderr)
+        return 1
+    rows = []
+    for r in records:
+        if not isinstance(r, dict) or not r.get("open_status"):
+            continue
+        cells = r.get("cells")
+        if not isinstance(cells, list) or not cells:
+            continue
+        cells = [flat(c) for c in cells] + [""] * 8
+        rid = cells[0]
+        if args.id and not id_match(rid, args.id):
+            continue
+        rows.append((rid, cells[1], cells[3], r["open_status"], cells[2]))
+
+    def key(row):
+        m = re.match(r"(\d+)", row[0])
+        return (int(m.group(1)) if m else 0, row[0])
+
+    rows.sort(key=key, reverse=True)
+    total = sum(1 for r in records if isinstance(r, dict) and r.get("open_status"))
+    limit = args.limit if args.limit is not None else 15
+    shown = rows[: limit or None]
+    print(f"ASKS_OPEN.json: {len(rows)} matching of {total} open ({len(shown)} shown, newest first)")
+    for rid, date, owner, status, ask in shown:
+        print(f"- {cut(rid, 12)} | {cut(date, 18)} | {cut(owner, 24)} | {cut(status, 46)} | {cut(ask, 100)}")
+    if not rows:
+        print("  (no open ask matches)")
+    return 0
+
+
+def current_name():
+    for var in ("CRSS_NAME", "CRSS_SESSION", "CRSS_OWNER"):
+        v = os.environ.get(var)
+        if v:
+            return v
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if sid:
+        try:
+            for f in sorted(STATE.glob("*.env")):
+                body = f"\n{f.read_text(encoding='utf-8', errors='replace')}\n"
+                if f"\nSID={sid}\n" in body:
+                    return f.stem
+        except OSError:
+            pass
+    try:
+        out = subprocess.run(["tmux", "display-message", "-p", "#S"], capture_output=True, text=True, timeout=2).stdout.strip()
+        if out:
+            return out[3:] if out.startswith("ah_") else out
+    except Exception:
+        pass
+    return ""
+
+
+def fleet_cells(text):
+    rows = []
+    for _, cells, header in table_rows(text):
+        if header and "task" not in header and "owner" not in header:
+            continue
+        if not header and len(cells) < 5:
+            continue
+        rid = col(header, cells, {"id", "#"}, 0)
+        task = col(header, cells, {"task", "item"}, 1)
+        owner = col(header, cells, {"owner"}, 2)
+        status = col(header, cells, {"status", "state"}, 3)
+        source = col(header, cells, {"source"}, 4)
+        if not rid or re.fullmatch(r"-+", rid):
+            continue
+        rows.append((rid, task, owner, status, source))
+    return rows
+
+
+def fleet_from_raw(text):
+    """Same open-row test as the FLEET_TASKS_OPEN.md generator, for hosts without the snapshot."""
+    rows = []
+    for n, line in enumerate(text.splitlines(), 1):
+        m = re.match(r"^- \[(.)\]\s+([^|\s]+)", line)
+        if not m:
+            continue
+        c = [x.strip() for x in line.rstrip().removesuffix("|").split("|", 5)]
+        state = c[-1] if len(c) >= 6 else ""
+        checked = m.group(1).lower() == "x"
+        opened = re.search(r"\b(OPEN|PARTIAL|PARTLY|REOPENED|PENDING|BLOCKED|STILL DUE|NOT (?:YET )?(?:DONE|CLOSED|VERIFIED|MERGED|COMPLETED))\b", state, re.I)
+        if checked and not opened and re.search(r"\b(DONE|CLOSED|VERIFIED|MERGED|COMPLETED)\b", state, re.I):
+            continue
+        label = "TWO STATES" if (checked and opened) or re.search(r"\b(DONE|CLOSED|VERIFIED|MERGED|COMPLETED)\b", state, re.I) else "OPEN" if m.group(1) == " " else "AMBIGUOUS"
+        rows.append((m.group(2), cut(c[2], 120) if len(c) > 2 else "—", c[3] if len(c) > 3 else "unassigned", label, f"[L{n}](FLEET_TASKS.md#L{n})"))
+    return rows
+
+
+def cmd_fleet(args):
+    view = LEDGER / "FLEET_TASKS_OPEN.md"
+    raw = LEDGER / "FLEET_TASKS.md"
+    try:
+        if view.is_file():
+            source = view
+            rows = fleet_cells(view.read_text(encoding="utf-8", errors="replace"))
+        else:
+            source = raw
+            rows = fleet_from_raw(raw.read_text(encoding="utf-8", errors="replace"))
+    except OSError as e:
+        print(f"crss fleet: {e.strerror or e}", file=sys.stderr)
+        return 1
+    who = args.owner
+    if args.mine or not who:
+        who = current_name()
+    if not who:
+        print("crss fleet: cannot tell which session is mine; set CRSS_NAME or pass --owner X", file=sys.stderr)
+        return 2
+    mine = [r for r in rows if owner_match(r[2], who)]
+    limit = args.limit if args.limit is not None else 20
+    shown = mine[: limit or None]
+    print(f"{source.name}: {len(mine)} open rows for {who} ({len(shown)} shown" + (f", {len(rows)} open total)" if not args.mine and args.owner else ")"))
+    for rid, task, owner, status, src in shown:
+        print(f"- {cut(rid, 14)} | {cut(owner, 34)} | {cut(status, 18)} | {cut(task, 110)} | {cut(src, 31)}")
+    if not mine:
+        print(f"  (no open fleet rows owned by {who})")
+    return 0
+
+
+def parse_date(s):
+    m = re.match(r"(?:(\d{4})-)?(\d\d)-(\d\d)", s.strip())
+    if not m:
+        return None
+    year = int(m.group(1) or datetime.now(timezone.utc).year)
+    return (year, int(m.group(2)), int(m.group(3)))
+
+
+def cmd_repeats(args):
+    desk = (args.desk or "F").upper()
+    if desk not in "PKSF" or len(desk) != 1:
+        print("crss repeats: --desk must be one of P (perp-paper), K (kestrel), S (sterling), F (fleet)", file=sys.stderr)
+        return 2
+    path = REPEATS if REPEATS.is_file() or os.environ.get("CRSS_REPEATS") else DEFAULT_REPEATS
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        print(f"crss repeats: {path}: {e.strerror or e}", file=sys.stderr)
+        return 1
+    rows = []
+    for line in text.splitlines():
+        parts = line.split("|")
+        if len(parts) < 11 or parts[0].strip() or not parts[1].strip().isdigit():
+            continue
+        c = [x.strip() for x in parts]
+        if not c[9].startswith("RECURRED"):
+            continue
+        m = re.search(rf"\b{desk} ([\d,-]+)", c[10])
+        if not m:
+            continue
+        dates = [d for raw in m.group(1).split(",") if (d := parse_date(raw))]
+        if not dates:
+            continue
+        shown_dates = ",".join(re.sub(r"^\d{4}-", "", x.strip()) for x in m.group(1).split(",") if x.strip())
+        rows.append((max(dates), c[1], c[9], desk + " " + shown_dates, c[2]))
+    rows.sort(key=lambda r: r[0], reverse=True)
+    limit = args.limit if args.limit is not None else 12
+    shown = rows[: limit or None]
+    print(f"{path.name}: {len(rows)} repeated rules for desk {desk} ({len(shown)} shown, newest repeat first)")
+    for _, num, status, repeats, rule in shown:
+        print(f"- #{cut(num, 4)} {cut(status, 20)} | {cut(repeats, 80)} | {cut(rule, 120)}")
+    if not rows:
+        print(f"  (no RECURRED rows name desk {desk})")
+    return 0
+
+
+def cmd_tool(args):
+    name = flat(" ".join(args.name))
+    if not name:
+        print("crss tool: usage: crss tool NAME", file=sys.stderr)
+        return 2
+    path = TOOL_INDEX
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        print(f"crss tool: {path}: {e.strerror or e}", file=sys.stderr)
+        return 1
+    pattern = re.compile(re.escape(name), re.I)
+    matches = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s.startswith("|") or re.fullmatch(r"\|?[:\s|-]+\|?", s):
+            continue
+        if pattern.search(s):
+            matches.append(cut(s, 260))
+    print(f"{path.name}: {len(matches)} row(s) matching {name}")
+    for row in matches[:12]:
+        print(row)
+    if len(matches) > 12:
+        print(f"  ({len(matches) - 12} more; narrow the name)")
+    if not matches:
+        print(f"  (no tool-index row names or mentions {name})")
+        return 1
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="crss", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    t = sub.add_parser("tasks", help="open rows from TASKS.md")
+    t.add_argument("--open", action="store_true", help="only rows whose status is open")
+    t.add_argument("--owner", help="match rows assigned to this owner")
+    t.add_argument("--limit", type=int, help="max rows (default 20; 0 = all)")
+    t.set_defaults(fn=cmd_tasks)
+
+    a = sub.add_parser("asks", help="open asks from ASKS_OPEN.json")
+    a.add_argument("--open", action="store_true", help="only open asks (ASKS_OPEN.json open_status)")
+    a.add_argument("--id", help="ask id, comma list, or prefix wildcard like 6xx")
+    a.add_argument("--limit", type=int, help="max rows (default 15; 0 = all)")
+    a.set_defaults(fn=cmd_asks)
+
+    f = sub.add_parser("fleet", help="open fleet tasks for this session or an owner")
+    f.add_argument("--mine", action="store_true", help="mine = CRSS_NAME, session id, or tmux session name")
+    f.add_argument("--owner", help="owner to match instead of mine")
+    f.add_argument("--limit", type=int, default=20, help="max rows (default 20; 0 = all)")
+    f.set_defaults(fn=cmd_fleet)
+
+    r = sub.add_parser("repeats", help="repeated operator rules for a desk")
+    r.add_argument("--desk", default="F", help="P perp-paper, K kestrel, S sterling, F rest of fleet")
+    r.add_argument("--limit", type=int, default=12, help="max rows (default 12; 0 = all)")
+    r.set_defaults(fn=cmd_repeats)
+
+    o = sub.add_parser("tool", help="rows of tool-index.md matching NAME")
+    o.add_argument("name", nargs="+")
+    o.set_defaults(fn=cmd_tool)
+
+    args = p.parse_args(argv)
+    for key in ("limit",):
+        if getattr(args, key, None) is not None and getattr(args, key) < 0:
+            print(f"crss {args.cmd}: --{key} must be >= 0", file=sys.stderr)
+            return 2
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

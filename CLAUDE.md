@@ -100,6 +100,7 @@ After merge, run `scripts/install.sh` (check only: diffs every row below, exit 1
 | Repo source | Deployed to | How |
 |---|---|---|
 | `scripts/crss.sh` | `~/.local/bin/crss` | `diff` first, then `install -m 755` |
+| `scripts/crss-ledger.py` | `~/.local/bin/crss-ledger` | `diff` first, then `install -m 755` |
 | `scripts/crss-compat.sh` | `~/.local/bin/crss-compat`, plus symlinks `new-session`, `session-send`, `session-handoff`, `session-doctor`, `session-preserve` → `crss-compat` | `diff` first, then `install -m 755` |
 | `systemd/crss-up.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
 | `hooks/chrome-tabs-stop.py` | `~/.claude/hooks/chrome-tabs-stop/stop.py`, registered as a `Stop` hook in `~/.claude/settings.json` (back it up first) | `diff` first, then `install -m 755` |

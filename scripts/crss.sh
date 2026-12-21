@@ -26,6 +26,11 @@ crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same 
 crss reap NAME [--force]          drop the env file, kill tmux, remove a clean pushed worktree
 crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
+crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
+crss asks --open [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
+crss fleet --mine [--owner X] [--limit N]   open fleet tasks assigned to this session
+crss repeats --desk P [--limit N]           repeated operator rules for a desk (P/K/S/F)
+crss tool NAME                              rows of tool-index.md matching NAME
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
 ~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
@@ -443,6 +448,17 @@ cmd_loop() {
   done
 }
 
+# resuming a huge transcript costs a large slice of the weekly quota: say so once, then carry on
+big_transcript_note() { # SID
+  local f bytes mb
+  f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true)
+  [ -n "$f" ] || return 0
+  bytes=$(wc -c <"$f")
+  [ "$bytes" -gt $((50 * 1024 * 1024)) ] || return 0
+  mb=$(((bytes + 524288) / 1048576))
+  echo "transcript $mb MB: a HANDOFF + fresh session is cheaper"
+}
+
 cmd_up() {
   local n ns cmd scope=() p
   # own scope: stopping a unit must not kill the shared tmux server
@@ -460,6 +476,7 @@ cmd_up() {
     if [ -n "$p" ]; then
       echo "$n: not started, claude $p already runs session $SID outside tmux ah_$n" >&2; continue
     fi
+    big_transcript_note "$SID"
     cmd="env CRSS_STATE=$(printf %q "$CRSS_STATE") ${CRSS_CONFIG:+CRSS_CONFIG=$(printf %q "$CRSS_CONFIG")} $(printf %q "$SELF") _loop $n"
     # shellcheck disable=SC2086
     # CRSS_TMUX may carry words (default: env -u TMUX tmux)
@@ -946,6 +963,14 @@ PY
 
 c=${1:-help}; [ $# -gt 0 ] && shift
 if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then if [ "$c" != _loop ]; then usage; exit 0; fi; fi
+ledger_helper() {
+  local h
+  if [ -n "${CRSS_LEDGER_HELPER:-}" ]; then [ -r "$CRSS_LEDGER_HELPER" ] || return 1; printf '%s\n' "$CRSS_LEDGER_HELPER"; return 0; fi
+  for h in "$(dirname "$SELF")/crss-ledger" "$(dirname "$SELF")/crss-ledger.py"; do
+    if [ -r "$h" ]; then printf '%s\n' "$h"; return 0; fi
+  done
+  return 1
+}
 case $c in
   spawn) cmd_spawn "$@" ;;
   _loop) cmd_loop "$@" ;;
@@ -960,6 +985,10 @@ case $c in
   reap) cmd_reap "$@" ;;
   fable) cmd_fable "$@" ;;
   handoff) cmd_handoff "$@" ;;
+  tasks | asks | fleet | repeats | tool)
+    lhp=$(ledger_helper) || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"
+    exec python3 "$lhp" "$c" "$@"
+    ;;
   help | -h | --help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Guard hooks: one block and one allow case per PreToolUse guard (plus the named brief patterns).
+set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+G="$ROOT/hooks/guards"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+fail=0
+run() { # name want(block|allow) script json
+  local name=$1 want=$2 script=$3 json=$4 err rc
+  err=$(printf '%s' "$json" | python3 "$G/$script" 2>&1 >/dev/null); rc=$?
+  if [ "$want" = block ]; then
+    case "$err" in
+      "") echo "FAIL $name: block had no reason (rc=$rc)"; fail=1 ;;
+      *$'\n'*) echo "FAIL $name: block reason is not one line: $err"; fail=1 ;;
+      *) [ "$rc" -eq 2 ] || { echo "FAIL $name: block rc=$rc, want 2"; fail=1; } ;;
+    esac
+  elif [ "$rc" -ne 0 ] || [ -n "$err" ]; then
+    echo "FAIL $name: want allow, got rc=$rc err='$err'"; fail=1
+  fi
+}
+jcmd() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1"; }
+jwrite() { printf '{"tool_name":"Write","tool_input":{"file_path":"%s","content":"%s"}}' "$1" "$2"; }
+
+# pattern-kill-guard
+run pkill-f block pattern-kill-guard.py "$(jcmd 'pkill -f until')"
+run killall block pattern-kill-guard.py "$(jcmd 'killall python')"
+run pgrep-xargs block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | xargs kill')"
+run kill-pid allow pattern-kill-guard.py "$(jcmd 'kill 12345')"
+run pgrep-read allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo')"
+
+# commit-trailer-guard
+run commit-clean allow commit-trailer-guard.py "$(jcmd "git commit -m 'Co-Authored-By: model'")"
+run commit-session block commit-trailer-guard.py "$(jcmd "git commit -m 'Claude-Session: abc'")"
+run commit-link block commit-trailer-guard.py "$(jcmd "git commit -m 'see https://claude.ai/code/session_abc'")"
+run pr-footer allow commit-trailer-guard.py "$(jcmd "gh pr create --body 'Co-Authored-By: model'")"
+
+# private-repo-guard
+run repo-bare block private-repo-guard.py "$(jcmd 'gh repo create org/name')"
+run repo-public block private-repo-guard.py "$(jcmd 'gh repo create --public org/name')"
+run repo-private allow private-repo-guard.py "$(jcmd 'gh repo create --private org/name')"
+run repo-view allow private-repo-guard.py "$(jcmd 'gh pr view 1')"
+
+# ibkr-order-guard
+run ibkr-submit block ibkr-order-guard.py "$(jcmd 'python broker.py place_order AAPL 1')"
+run ibkr-stage block ibkr-order-guard.py "$(jcmd 'python broker.py stage_order AAPL')"
+run ibkr-cancel block ibkr-order-guard.py "$(jcmd 'python broker.py cancel_order 7')"
+run ibkr-whatif block ibkr-order-guard.py "$(jcmd 'python broker.py what_if AAPL')"
+run ibkr-tool block ibkr-order-guard.py '{"tool_name":"mcp__ibkr__place_order","tool_input":{}}'
+run ibkr-approval block ibkr-order-guard.py "$(jcmd 'python trade.py --approval EXECUTION_APPROVED_HUMAN')"
+run ibkr-quote allow ibkr-order-guard.py "$(jcmd 'python broker.py quote AAPL')"
+run ibkr-status allow ibkr-order-guard.py "$(jcmd 'python broker.py account_status')"
+run ibkr-positions allow ibkr-order-guard.py "$(jcmd 'python broker.py positions')"
+
+# swarm-queue-guard
+run swarm-opencode block swarm-queue-guard.py "$(jcmd 'opencode run brief.md')"
+run swarm-add allow swarm-queue-guard.py "$(jcmd 'swarm add /tmp/brief.md')"
+run swarm-queue-write block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md /tmp/x/.sessions/launcher-ledger/swarm/queue/x.md')"
+run swarm-queue-write2 block swarm-queue-guard.py "$(jcmd 'echo x > swarm/queue/x.md')"
+run swarm-queue-wtool block swarm-queue-guard.py "$(jwrite '/tmp/x/.sessions/launcher-ledger/swarm/queue/x.md' 'x')"
+run swarm-queue-read allow swarm-queue-guard.py "$(jcmd 'cat /tmp/x/.sessions/launcher-ledger/swarm/queue/x.md')"
+
+# brief-format-lint
+printf 'cwd: /tmp/work\nlane: any\nTask: do a small thing.\nLine budget: 20 lines.\nTest: bash tests/test-x.sh\n' >"$T/good.md"
+printf 'cwd: /tmp/work\nlane: deepseek\nTask: x\nLine budget: 5\nTest: true\n' >"$T/pinned.md"
+printf 'cwd: /tmp/work\nlane: any\nTask: x\nTest: true\n' >"$T/nobudget.md"
+printf 'cwd: /tmp/work\nlane: any\nTask: x\nLine budget: 5\n' >"$T/notest.md"
+printf 'cwd: tmp/work\nlane: any\nTask: x\nLine budget: 5\nTest: true\n' >"$T/rel.md"
+{ printf 'cwd: /tmp/work\nlane: any\nTask: x\nLine budget: 5\nTest: true\n'; for i in 1 2 3 4 5 6 7 8 9 10 11; do printf 'line %s\n' "$i"; done; } >"$T/long.md"
+run brief-good allow brief-format-lint.py "$(jcmd "swarm add $T/good.md")"
+run brief-pinned block brief-format-lint.py "$(jcmd "swarm add $T/pinned.md")"
+run brief-nobudget block brief-format-lint.py "$(jcmd "swarm add $T/nobudget.md")"
+run brief-notest block brief-format-lint.py "$(jcmd "swarm add $T/notest.md")"
+run brief-rel block brief-format-lint.py "$(jcmd "swarm add $T/rel.md")"
+run brief-long block brief-format-lint.py "$(jcmd "swarm add $T/long.md")"
+
+if [ "$fail" -eq 0 ]; then echo "test-guards: PASS"; else echo "test-guards: FAIL"; exit 1; fi

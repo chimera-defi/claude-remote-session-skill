@@ -8,8 +8,8 @@ running `claude --remote-control` in a restart loop that resumes the same conver
 crash, restart or reboot. State is one env file per session in `~/.local/state/crss/`;
 `crss-up.timer` runs `crss up` at boot and every 5 minutes, which starts any session that should
 run and isn't and compacts a big idle one once before its cache expires. The repo also ships a
-compatibility shim (`scripts/crss-compat.sh`), launcher and audit tools (`scripts/rook-report.py`,
-`scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/reap-idle-report.sh`), a Stop hook
+compatibility shim (`scripts/crss-compat.sh`), ledger row queries (`scripts/crss-ledger.py`), launcher and
+audit tools (`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/reap-idle-report.sh`), a Stop hook
 (`hooks/`), systemd units and an example host overlay (`examples/`).
 
 ```bash

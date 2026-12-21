@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""15 unit tests for the pre-wake filter (stdlib only)."""
+import inspect, pathlib, sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+import pre_wake_filter as pwf
+
+NOW = 1000.0
+def row(seq, **kw): return {"sequence": seq, **kw}
+def req(rows, **kw): return {"kind": "mailbox", "mailbox": "box", "owner": "owner-a", "session": "s1", "rows": rows, **kw}
+def nudge(*names, sig="r1"): return {"kind": "nudge", "owner": "owner-a", "session": "s1",
+                                     "branches": [{"branch": n, "signature": sig} for n in names]}
+def tick(state, request, now, ok=True, **kw):
+    sent = []
+    def send(wake):
+        sent.append(wake)
+        return ok() if callable(ok) else ok
+    return pwf.pre_wake_filter(request, state, now=now, dry_run=False, send=send, **kw), sent
+def test_01_ten_rows_one_wake():
+    state = pwf.new_state()
+    dec, sent = tick(state, req([row(i) for i in range(1, 11)]), NOW)
+    assert dec.action == "wake" and len(dec.wakes) == 1 and len(dec.wakes[0].rows) == 10 and len(sent) == 1
+    assert inspect.signature(pwf.pre_wake_filter).parameters["dry_run"].default is True
+    shadow = pwf.new_state()
+    dry = pwf.pre_wake_filter(req([row(1)]), shadow, now=NOW)
+    assert dry.dry_run and dry.wakes[0].dry_run and shadow["last_seq"] == {} and shadow["pending"] == {}
+def test_02_acked_before_tick_no_wake_no_cursor():
+    state = pwf.new_state(); state["last_seq"]["box"] = 2
+    dec, sent = tick(state, req([row(5, acked_at=900)]), NOW)
+    assert dec.action == "skip" and not dec.wakes and not sent and state["last_seq"]["box"] == 2
+def test_03_seq_inside_last_seq_no_wakes():
+    state = pwf.new_state(); state["last_seq"]["box"] = 10
+    dec, sent = tick(state, req([row(i) for i in range(6, 11)]), NOW)
+    assert dec.action == "skip" and not dec.wakes and not sent and state["last_seq"]["box"] == 10
+def test_04_same_task_id_once():
+    state = pwf.new_state(); task = {"kind": "task", "session": "s1", "owner": "owner-a", "task_id": "T-1"}
+    dec1, sent1 = tick(state, task, NOW); dec2, sent2 = tick(state, task, NOW)
+    assert dec1.action == "wake" and len(sent1) == 1 and dec2.reason == "duplicate_task_id" and not sent2
+def test_05_nudge_same_branches_twice():
+    state = pwf.new_state(); dec1, sent1 = tick(state, nudge("a", "b"), NOW); dec2, sent2 = tick(state, nudge("a", "b"), NOW)
+    assert dec1.action == "wake" and {b["branch"] for b in sent1[0].branches} == {"a", "b"} and not dec2.wakes and not sent2
+def test_06_nudge_names_only_new_branch():
+    state = pwf.new_state(); _, sent1 = tick(state, nudge("a"), NOW); dec2, sent2 = tick(state, nudge("a", "b"), NOW)
+    assert len(sent1) == 1 and dec2.action == "wake" and [b["branch"] for b in sent2[0].branches] == ["b"]
+def test_07_branch_in_landed_no_nudge():
+    dec, sent = tick(pwf.new_state(), nudge("landed-one"), NOW, landed={"landed-one"})
+    assert dec.action == "skip" and dec.reason == "all_landed" and not dec.wakes and not sent
+def test_08_operator_question_in_window_immediate():
+    state = pwf.new_state(); state["last_wake_ts"]["s1"] = NOW - 100
+    dec, sent = tick(state, req([row(5, kind="QUESTION", sender="operator")]), NOW)
+    assert dec.action == "wake" and len(sent) == 1 and sent[0].reason == "operator_question"
+    assert [r["sequence"] for r in sent[0].rows] == [5]
+def test_09_blocker_escalation_in_window_immediate():
+    for kind in ("BLOCKER", "ESCALATION"):
+        state = pwf.new_state(); state["last_wake_ts"]["s1"] = NOW - 100
+        dec, sent = tick(state, req([row(5, kind=kind)]), NOW)
+        assert dec.action == "wake" and len(sent) == 1 and sent[0].reason == "blocker"
+def test_10_closing_receipts_one_wake_per_row():
+    state = pwf.new_state(); state["last_wake_ts"]["s1"] = NOW - 100
+    rows = [row(5, kind="RECEIPT", ask_id="ASK-1"), row(6, kind="COMPLETED", ask_id="ASK-2")]
+    dec, sent = tick(state, req(rows, open_asks={"ASK-1", "ASK-2"}), NOW)
+    assert dec.action == "wake" and len(sent) == 2 and all(w.reason == "closing_receipt" and len(w.rows) == 1 for w in sent)
+    assert sorted(w.rows[0]["sequence"] for w in sent) == [5, 6]
+def test_11_mailbox_no_live_owner_reports_only():
+    dec, sent = tick(pwf.new_state(), req([row(5)], owner=None, session=None), NOW)
+    assert dec.action == "report" and dec.reason == "no_live_owner_wake_only" and dec.report_to == "claude-launcher"
+    assert not dec.wakes and not sent
+    dec2, sent2 = tick(pwf.new_state(), req([row(5)], owner="stranger"), NOW, registry={"box": "owner-a"})
+    assert dec2.action == "report" and dec2.reason == "owner_mismatch" and not sent2
+def test_12_third_wake_in_hour_suppressed_to_pending():
+    state = pwf.new_state(); _, s1 = tick(state, req([row(1)]), 1000); _, s2 = tick(state, req([row(2)]), 1700)
+    dec3, s3 = tick(state, req([row(3)]), 2400)
+    assert len(s1) == 1 and len(s2) == 1 and not s3 and dec3.action == "suppressed" and dec3.reason == "wake_cap"
+    assert [r["sequence"] for e in state["pending"]["s1"] for r in e["rows"]] == [3]
+    dec4, s4 = tick(state, req([row(3)]), 4800)
+    assert dec4.action == "wake" and [r["sequence"] for r in s4[0].rows] == [3] and state["last_seq"]["box"] == 3
+    capstate = pwf.new_state()
+    dec5, s5 = tick(capstate, req([row(9)]), 9000, hard_caps=("usage_limit",))
+    assert dec5.action == "suppressed" and dec5.reason == "usage_limit" and not s5 and capstate["pending"]["s1"][0]["rows"][0]["sequence"] == 9
+def test_13_coalesced_no_gap_cursor_after_success():
+    state = pwf.new_state(); state["last_wake_ts"]["s1"] = 1000; state["last_seq"]["box"] = 4
+    d1, s1 = tick(state, req([row(5)]), 1100); d2, s2 = tick(state, req([row(6), row(7)]), 1200)
+    assert d1.action == "pending" and d2.action == "pending" and not s1 and not s2
+    d3, s3 = tick(state, req([row(8)]), 1601, ok=False)
+    assert d3.action == "pending" and not d3.wakes and state["last_seq"]["box"] == 4
+    d4, s4 = tick(state, req([]), 1602)
+    assert d4.action == "wake" and [r["sequence"] for r in s4[0].rows] == [5, 6, 7, 8]
+    assert state["last_seq"]["box"] == 8 and "s1" not in state["pending"]
+def test_14_replay_same_tick_idempotent():
+    state = pwf.new_state(); request = req([row(10), row(11)])
+    d1, s1 = tick(state, request, 2000); d2, s2 = tick(state, request, 2000)
+    assert d1.action == "wake" and len(s1) == 1 and d2.action == "skip" and not s2
+    tstate = pwf.new_state(); task = {"kind": "task", "session": "s1", "owner": "owner-a", "task_id": "T-9"}
+    assert len(tick(tstate, task, 2000)[1]) == 1 and not tick(tstate, task, 2000)[1]
+    nstate = pwf.new_state()
+    assert len(tick(nstate, nudge("c"), 2000)[1]) == 1 and not tick(nstate, nudge("c"), 2000)[1]
+def test_15_partial_ack_only_unacked_rows():
+    rows = [row(1, acked=True), row(2), row(3, acknowledged_at=900), row(4)]
+    dec, sent = tick(pwf.new_state(), req(rows), NOW)
+    assert dec.action == "wake" and len(sent) == 1 and [r["sequence"] for r in sent[0].rows] == [2, 4]
+
+TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
+if __name__ == "__main__":
+    failed = 0
+    for test in TESTS:
+        try:
+            test()
+        except Exception as exc:
+            failed += 1; print(f"FAIL {test.__name__}: {exc!r}")
+    if failed: raise SystemExit(f"pre-wake filter: FAIL ({failed}/{len(TESTS)})")
+    print(f"pre-wake filter: PASS ({len(TESTS)}/{len(TESTS)} tests)")
