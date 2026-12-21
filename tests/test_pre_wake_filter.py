@@ -109,6 +109,14 @@ def test_16_acked_while_pending_not_woken():
     assert dec3.action == "wake" and [[r["sequence"] for r in w.rows] for w in sent3] == [[3]]
 
 
+def test_17_decision_request_and_session_rows_always_pass():
+    state = pwf.new_state(); state["wakes_last_hour"]["s1"] = [NOW - 1, NOW - 2]
+    dec, sent = tick(state, req([row(5, kind="decision_request"), row(6, session="s-other")]), NOW,
+                     hard_caps=("usage_limit",))
+    assert dec.action == "wake" and len(sent) == 1
+    assert [r["sequence"] for r in sent[0].rows] == [5, 6] and sent[0].reason == "always_pass"
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0

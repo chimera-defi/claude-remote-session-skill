@@ -84,6 +84,12 @@ def _urgent(row, open_asks):
     return "closing_receipt" if closes else None
 
 
+def _pass_row(row):
+    kind = str(row.get("kind", "")).strip().upper().replace("-", "_")
+    if kind == "DECISION_REQUEST": return True
+    return any("SESSION" in str(k).upper() and row.get(k) for k in row)
+
+
 def _owner_err(req, registry):
     owner, session, mailbox = req.get("owner"), req.get("session"), req.get("mailbox")
     expected = req.get("registry_owner")
@@ -186,8 +192,10 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
     if rows and not live: return _skip("all_acked", dry_run)
     fresh = [r for r in live if _seq(r) is None or (_seq(r) > last_seq and _seq(r) not in delivered)]
     if rows and not fresh: return _skip("already_delivered", dry_run)
-    urgent = [(r, why) for r, why in ((r, _urgent(r, open_asks)) for r in fresh) if why]
-    normal = [r for r in fresh if not _urgent(r, open_asks)]
+    pass_rows = [r for r in fresh if _pass_row(r)]
+    urgent = [(r, why) for r, why in ((r, _urgent(r, open_asks)) for r in fresh
+                                      if r not in pass_rows) if why]
+    normal = [r for r in fresh if r not in pass_rows and not _urgent(r, open_asks)]
     if normal:
         entry = _entry(work, session, "mailbox", mailbox=box)
         seen = {_seq(r) for r in (entry or {}).get("rows", []) if _seq(r) is not None}
@@ -201,6 +209,13 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
         wake = Wake("mailbox", session, owner=owner, rows=[r], cursor_to=_seq(r), reason=why)
         if _finish(wake, dry_run, send, lambda r=r: _mcommit(work, session, box, [r], now)): wakes.append(wake)
         else: _add_row(work, session, box, owner, r)
+    if pass_rows:
+        seqs = [_seq(r) for r in pass_rows if _seq(r) is not None]
+        wake = Wake("mailbox", session, owner=owner, rows=pass_rows, cursor_to=max(seqs) if seqs else None,
+                    reason="always_pass")
+        if _finish(wake, dry_run, send, lambda: _mcommit(work, session, box, pass_rows, now)): wakes.append(wake)
+        else:
+            for r in pass_rows: _add_row(work, session, box, owner, r)
     entry = _entry(work, session, "mailbox", mailbox=box)
     pending_rows = sorted(entry["rows"], key=lambda r: (_seq(r) is None, _seq(r))) if entry else []
     if entry and not pending_rows: _drop(work, session, entry)
