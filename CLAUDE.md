@@ -5,7 +5,7 @@ This repo is the session tool `crss` (`scripts/crss.sh`; the old names `new-sess
 `scripts/crss-compat.sh`). A deployed copy (for example in `~/.local/bin`) may be what every live
 session runs, so a bad change can break the whole fleet. Skill docs: `SKILL.md`, `handoff/`,
 `references/`, `agents/`, `.claude/commands/create-session.md`; other tools: `scripts/rook-report.py`,
-`scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/reap-idle-report.sh`, `hooks/`.
+`scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/reap-idle-report.sh`, `hooks/`.
 
 ## What "done" means for a change here
 
@@ -109,6 +109,7 @@ After merge, run `scripts/install.sh` (check only: diffs every row below, exit 1
 | `scripts/pr-watch.py` | `~/.local/bin/crss-pr-watch` | `diff` first, then `install -m 755` |
 | `systemd/pr-watch.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
 | `scripts/rook-report.py` | `~/.local/bin/rook-report` | `diff` first, then `install -m 755` |
+| `scripts/cf2.py` | `~/.local/bin/cf2` | `diff` first, then `install -m 755` |
 | `agents/<name>.md` | `~/.claude/agents/<name>.md` | `diff` first, then `install -m 644` |
 | `.claude/commands/create-session.md` | `~/.claude/commands/create-session.md` | `mkdir -p ~/.claude/commands`, then `ln -sT "$PWD/.claude/commands/create-session.md" ~/.claude/commands/create-session.md` |
 | `SKILL.md`, `handoff/`, `references/` | symlinked from the canonical checkout | canonical checkout must be on `origin/main` |
