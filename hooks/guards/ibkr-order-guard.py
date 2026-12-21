@@ -5,7 +5,8 @@ import re
 from _hook import command, deny, payload, tool
 
 ACTION = re.compile(
-    r"(?i)(?:(?:place|submit|stage|cancel|modify|replace)[_-]?(?:[a-z]+[_-]?)?orders?(?:_|\b)"
+    r"(?i)(?:(?:place|submit|stage|cancel|modify|replace)[a-z0-9_-]*orders?(?:_|\b)"
+    r"|(?:place|submit|stage|cancel|modify|replace)[a-z0-9_-]*order"
     r"|orders?[_-]?(?:place|submit|stage|cancel|modify|replace)\b"
     r"|what[_-]?if)"
 )

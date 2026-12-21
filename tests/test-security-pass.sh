@@ -32,8 +32,28 @@ def rc(cmd):
                        text=True, capture_output=True)
     return p.returncode
 assert all(rc(c) == 2 for c in ("gh repo new foo --public", "gh repo create foo --description --private",
-                                "gh repo create foo -d --private"))
+                                "gh repo create foo -d --private", "G=gh; $G repo create org/name --public",
+                                "$(command -v gh) repo create org/name --public"))
 assert rc("gh repo new --private org/name") == 0
+PY
+
+check "guards: quoted briefs, camelCase orders, escaped kills and git flag forms are blocked" python3 -IB - "$ROOT" <<'PY'
+import json, os, subprocess, sys, tempfile
+root = sys.argv[1]
+def rc(script, cmd):
+    p = subprocess.run([sys.executable, root + "/hooks/guards/" + script],
+        input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), text=True, capture_output=True)
+    return p.returncode
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "bad brief.md")
+    open(path, "w").write("cwd: /tmp\nlane: any\nTask: x\nTest: true\n")
+    assert rc("brief-format-lint.py", f'swarm add "{path}"') == 2
+    assert rc("brief-format-lint.py", f'swarm add --id j1 "{path}"') == 2
+for cmd in ("python broker.py placeOrderAsync AAPL", "python broker.py placeOrderById 7"):
+    assert rc("ibkr-order-guard.py", cmd) == 2
+for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\ill"):
+    assert rc("pattern-kill-guard.py", cmd) == 2
+assert rc("commit-trailer-guard.py", "git --no-pager commit -m 'Claude-Session: abc'") == 2
 PY
 
 export HOME=$T/home CRSS_STATE=$T/state CRSS_CONFIG=$T/none CRSS_NO_SYSTEMD=1
@@ -61,4 +81,12 @@ EOF
 chmod +x "$T/bin/crss"
 out=$(PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/ledger" python3 "$ROOT/scripts/rook-report.py" fleet)
 check "rook-report: sid with traversal is not used as a transcript path" bash -c '[ "$1" != *5d* ] && [[ $1 == *evil* ]]' _ "$out"
+cat >"$T/bin/crss" <<'EOF'
+#!/bin/sh
+printf '%s\n' '[{"name":"../secret","status":"idle","version":"-","sid":"x","dir":"/srv/demo","by":"","title":"x"}]'
+EOF
+chmod +x "$T/bin/crss"
+printf '%s\n' '--model SECRET_MODEL' >"$T/secret.env"
+out=$(PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/ledger" python3 "$ROOT/scripts/rook-report.py" fleet)
+check "rook-report: a session name with traversal is not used as an env path" bash -c '[ "$1" != *SECRET_MODEL* ] && [[ $1 == *UNAVAILABLE* ]]' _ "$out"
 exit $fail

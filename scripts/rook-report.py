@@ -112,7 +112,9 @@ def sessions():
     try:
         raw = sh("crss", "ls", "--json")
         data = json.loads(raw) if "crss" not in FAILED else []
-        if not isinstance(data, list) or not all(isinstance(s, dict) and isinstance(s.get("name"), str) for s in data):
+        if not isinstance(data, list) or not all(
+                isinstance(s, dict) and isinstance(s.get("name"), str)
+                and re.fullmatch(r"[a-z0-9][a-z0-9-]*", s["name"]) for s in data):
             raise ValueError("malformed session rows")
     except (ValueError, TypeError, RecursionError) as e:
         FAILED.setdefault("crss", f"UNAVAILABLE: crss ls --json malformed output: {e}")

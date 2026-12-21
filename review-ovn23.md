@@ -11,6 +11,6 @@ merged into ovn2 in a scratch worktree, conflict resolved, `bash -n` + both new 
 
 ## Other findings
 
-- No hard-coded `/home/agents` paths and no secrets/tokens in either diff; path defaults use `$HOME`/`$XDG_CONFIG_HOME`.
+- No hard-coded `/home/youruser` paths and no secrets/tokens in either diff; path defaults use `$HOME`/`$XDG_CONFIG_HOME`.
 - Duplicated code: `cmd_review` repeats the `command -v` + `swarm_cli notify add ... --to "$by"` wake block from `spawn_via_swarm` (base `scripts/crss.sh:233-236`); non-blocking, a shared queue+wake helper would remove it. `cmd_lint_brief`/`cmd_notify` also repeat the `command -v` check already inside `swarm_cli`.
 - Minor (non-blocking): `cmd_lanes`'s Python catches `OSError`/`ValueError` but a routing JSON with a non-object root or `"lanes"` list raises `AttributeError` (traceback, exit 1); ovn3 adds no README/SKILL entry for `crss review`.

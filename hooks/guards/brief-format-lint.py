@@ -2,9 +2,10 @@
 """PreToolUse guard: lint swarm briefs written to brief paths or passed to `swarm add FILE`."""
 import os
 import re
+import shlex
 from _hook import command, deny, payload, tool
 
-SWARM_ADD = re.compile(r"(?:^|[;&|(\s])swarm\s+add\s+([^\s;&|]+)")
+SEPARATORS = (";", "&&", "||", "|", "&", "(", ")")
 
 
 def brief_path(fp):
@@ -40,15 +41,26 @@ def read_brief(name, args):
             return edited(name, fp, args)
         return None
     if name in ("Bash", "bash", "Shell", ""):
-        m = SWARM_ADD.search(command(args))
-        if not m:
-            return None
-        path = os.path.expanduser(m.group(1).strip("'\""))
         try:
-            with open(path, encoding="utf-8") as f:
-                return f.read()
-        except OSError:
-            return None
+            lex = shlex.shlex(command(args), posix=True, punctuation_chars=True)
+            lex.whitespace_split = True
+            toks = list(lex)
+        except ValueError:
+            toks = []
+        for i, tok in enumerate(toks):
+            if os.path.basename(tok) != "swarm" or i + 1 >= len(toks) or toks[i + 1] != "add":
+                continue
+            for a in toks[i + 2:]:
+                if a in SEPARATORS:
+                    break
+                if a.startswith("-"):
+                    continue
+                try:
+                    with open(os.path.expanduser(a), encoding="utf-8") as f:
+                        return f.read()
+                except OSError:
+                    continue
+        return None
     return None
 
 
