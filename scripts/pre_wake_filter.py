@@ -212,12 +212,15 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
     _prune_acked(work, session, box, rows, now)
     open_asks = set(_items(open_asks) or _items(req.get("open_asks")) or _items(work.get("open_asks")))
     last_seq = work["last_seq"].get(box, 0)
+    acked_seqs = {_seq(r) for r in rows if _acked(r, now) and _seq(r) is not None}
+    if acked_seqs:
+        work["delivered"][box] = sorted(s for s in set(work["delivered"].get(box) or ()) | acked_seqs
+                                        if s > last_seq)
     delivered = set(work["delivered"].get(box) or ())
     live = [r for r in rows if not _acked(r, now)]
     if rows and not live: return _skip("all_acked", dry_run)
     fresh = [r for r in live if _seq(r) is None or (_seq(r) > last_seq and _seq(r) not in delivered)]
     if rows and not fresh: return _skip("already_delivered", dry_run)
-    acked_seqs = {_seq(r) for r in rows if _acked(r, now) and _seq(r) is not None}
     classified = [(r, _urgent(r, open_asks), _pass_row(r)) for r in fresh]
     normal = [r for r, why, bypass in classified if not why and not bypass]
     immediate = [(r, why, bypass) for r, why, bypass in classified if why]

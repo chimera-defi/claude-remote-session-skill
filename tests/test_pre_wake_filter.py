@@ -174,6 +174,16 @@ def test_22_pass_rows_do_not_advance_cursor_over_skipped_row():
     assert state["last_seq"]["box"] == 3 and "s1" not in state["pending"]
 
 
+def test_23_acked_row_leaving_request_does_not_stall_cursor():
+    state = pwf.new_state()
+    tick(state, req([row(1)]), NOW)
+    dec, sent = tick(state, req([row(2, acked=True)]), NOW + 50)
+    assert dec.action == "skip" and not sent
+    dec2, sent2 = tick(state, req([row(3), row(4), row(5)]), NOW + 700)
+    assert len(sent2) == 1 and [r["sequence"] for r in sent2[0].rows] == [3, 4, 5]
+    assert state["last_seq"]["box"] == 5 and state["delivered"]["box"] == []
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0
