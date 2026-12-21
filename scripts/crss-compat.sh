@@ -29,8 +29,7 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   while [ $# -gt 0 ]; do
     case $1 in
       --alias | --tier | --task-type | --task-file | --launcher | --tier-reason)
-        [ $# -ge 2 ] || die "$1 needs a value"
-        case $2 in --alias | --tier | --task-type | --task-file | --launcher | --tier-reason | --dry-run) die "$1 needs a value" ;; esac ;;
+        [ $# -ge 2 ] && [[ $2 != -* ]] || die "$1 needs a value" ;;
     esac
     case $1 in
       --dry-run) dry=1; shift ;;
@@ -92,13 +91,17 @@ import errno, os, sys
 path, line = sys.argv[1], sys.argv[2] + "\n"
 flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
 try:
-    fd = os.open(path, flags, 0o600)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as e:
+        if e.errno != errno.ELOOP: raise
+        os.unlink(path)
+        fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "a") as f:
+        f.write(line)
 except OSError as e:
-    if e.errno != errno.ELOOP: raise
-    os.unlink(path)
-    fd = os.open(path, flags, 0o600)
-with os.fdopen(fd, "a") as f:
-    f.write(line)
+    print(f"new-session: cannot write {path}: {e}", file=sys.stderr)
+    sys.exit(1)
 PY
   echo "SESSION=ah_$name"; echo "RUNDIR=$dir"
 }

@@ -293,6 +293,7 @@ cmd_spawn() {
   shift 2
   while [ $# -gt 0 ]; do
     case $1 in --model | --effort | --title | --brief) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
+    case $1 in --model | --effort | --brief) [[ $2 != -* ]] || die "$1 needs a value" ;; esac
     case $1 in
       --model) model=$2; shift 2 ;;
       --effort) effort=$2; shift 2 ;;
@@ -768,6 +769,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     esac
   done
   [ -n "$f" ] || [ $# -gt 0 ] || { echo "crss: usage: crss send NAME (TEXT... | --file F)" >&2; return 2; }
+  [ -z "$f" ] || [ $# -eq 0 ] || { echo "crss: send: --file takes no TEXT" >&2; return 2; }
   [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "crss: cannot read $f" >&2; return 2; }
   tm has-session -t "=ah_$n" 2>/dev/null || { echo "crss: $n is down (crss up $n)" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
