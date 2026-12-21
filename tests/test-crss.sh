@@ -189,6 +189,15 @@ check "up: back up on same sid" idle a1
 check "up: relaunched with --resume" grep -qF "\"--resume\", \"$S0\"" <(tail -1 "$FAKE_LOG.args")
 check "up: sid unchanged" [ "$(sid a1)" = "$S0" ]
 
+# 2b. a huge transcript on resume: one line pointing at a HANDOFF, then start as usual
+BSID=$(cat /proc/sys/kernel/random/uuid)
+printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$BSID" >"$CRSS_STATE/big1.env"
+truncate -s 60M "$HOME/.claude/projects/p/$BSID.jsonl"
+out=$("$C" up big1)
+check "up: a transcript over 50 MB prints the HANDOFF hint once" bash -c '[ "$(grep -c "transcript 60 MB: a HANDOFF + fresh session is cheaper" <<<"$1")" = 1 ]' _ "$out"
+check "up: the big session still starts on the same sid" wait_for 20 '[ "$(st big1)" = idle ] && [ "$(sid big1)" = "'"$BSID"'" ]'
+tmux -L "$SOCK" kill-session -t =ah_big1 2>/dev/null; rm -f "$HOME/.claude/projects/p/$BSID.jsonl" "$CRSS_STATE/big1.env"
+
 # 3. reap
 mkdir -p "$T/rem.git" && git -c init.defaultBranch=main init -q --bare "$T/rem.git"
 git clone -q "$T/rem.git" "$T/repo" 2>/dev/null

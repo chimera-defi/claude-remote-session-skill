@@ -441,6 +441,17 @@ cmd_loop() {
   done
 }
 
+# resuming a huge transcript costs a large slice of the weekly quota: say so once, then carry on
+big_transcript_note() { # SID
+  local f bytes mb
+  f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true)
+  [ -n "$f" ] || return 0
+  bytes=$(wc -c <"$f")
+  [ "$bytes" -gt $((50 * 1024 * 1024)) ] || return 0
+  mb=$(((bytes + 524288) / 1048576))
+  echo "transcript $mb MB: a HANDOFF + fresh session is cheaper"
+}
+
 cmd_up() {
   local n ns cmd scope=() p
   # own scope: stopping a unit must not kill the shared tmux server
@@ -458,6 +469,7 @@ cmd_up() {
     if [ -n "$p" ]; then
       echo "$n: not started, claude $p already runs session $SID outside tmux ah_$n" >&2; continue
     fi
+    big_transcript_note "$SID"
     cmd="env CRSS_STATE=$(printf %q "$CRSS_STATE") ${CRSS_CONFIG:+CRSS_CONFIG=$(printf %q "$CRSS_CONFIG")} $(printf %q "$SELF") _loop $n"
     # shellcheck disable=SC2086
     # CRSS_TMUX may carry words (default: env -u TMUX tmux)
