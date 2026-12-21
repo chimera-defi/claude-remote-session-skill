@@ -20,7 +20,7 @@ session doesn't, and compacts a big idle session once just before its 1-hour cac
 crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [--via-swarm [--lane L] [--wait]] [-- extra claude args]
 crss send NAME "text"            # or: crss send NAME --file brief.md
 crss ls [NAME...] [--json]       # name, status (idle|busy|shell|parked|waiting|down|?), version, conversation id, folder, title; exit 2 if a NAME is no session. `--json` adds `by`: who spawned it (a session NAME or title, else the raw id; empty if unknown)
-crss ls --all [--hours N] [--tmp]  # also conversations no crss session has: "- STATE AGE ID FOLDER TITLE [entrypoint, pid]"
+crss ls --all [--hours N] [--tmp]  # also conversations no crss session has: "- STATE AGE SID DIR TITLE [entrypoint, pid]"
 crss adopt SID NAME [DIR]        # run one of those as crss session NAME (SID: the id or its first 8+ characters)
 crss peek NAME [LINES]           # "NAME STATUS TITLE" line + last LINES (30) non-blank pane lines; exit 2 if no such session
 crss wait NAME... [--timeout S]  # until each is idle or parked, on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other (a NAME that is no session is refused at once)
@@ -31,7 +31,7 @@ crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min id
 crss reap NAME [--force]
 crss fable --uses [--since D] [--file F]  # fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]      # print one section of a HANDOFF.md (default ./HANDOFF.md)
-crss tasks --open [--owner X] [--limit N]   # open rows from launcher-ledger/TASKS.md (~3 KB, not the whole file)
+crss tasks --open [--owner X] [--limit N]   # open rows from launcher-ledger/TASKS.tsv or TASKS.md (~3 KB, not the whole file)
 crss asks --open [--id N|6xx] [--limit N]   # open asks from ASKS_OPEN.json
 crss fleet --mine [--owner X] [--limit N]   # open FLEET_TASKS rows assigned to this session
 crss repeats --desk P [--limit N]           # repeated operator rules for a desk (P/K/S/F)
@@ -131,6 +131,8 @@ From the checkout root, add `~/.local/bin` to your PATH and install the files.
 export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc so new shells find crss
 mkdir -p ~/.local/bin ~/.config/systemd/user
 install -m 755 scripts/crss.sh ~/.local/bin/crss
+install -m 755 scripts/crss-ledger.py ~/.local/bin/crss-ledger   # for crss tasks/asks/fleet/repeats/tool
+install -m 755 scripts/cf2.py ~/.local/bin/cf2
 install -m 644 systemd/crss-up.service systemd/crss-up.timer ~/.config/systemd/user/
 ```
 
