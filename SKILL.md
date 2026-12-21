@@ -28,6 +28,11 @@ crss restart NAME... | --all [--wait-idle]
 crss up [NAME...]                # start what should be running and isn't
 crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it)
 crss reap NAME [--force]
+crss tasks --open [--owner X] [--limit N]   # open rows from launcher-ledger/TASKS.md (~3 KB, not the whole file)
+crss asks --open [--id N|6xx] [--limit N]   # open asks from ASKS_OPEN.json
+crss fleet --mine [--owner X] [--limit N]   # open FLEET_TASKS rows assigned to this session
+crss repeats --desk P [--limit N]           # repeated operator rules for a desk (P/K/S/F)
+crss tool NAME                              # rows of tool-index.md matching NAME
 ```
 
 **Code Mode:** `--code-mode` starts the session with Claude Code's experimental Code Mode

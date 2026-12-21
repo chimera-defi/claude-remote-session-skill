@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# crss ledger queries (tasks, asks, fleet, repeats, tool) against fixture ledgers; no live state.
+set -u
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/no-live-model.sh"
+ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/home" "$T/led" "$T/config" "$T/state"
+export HOME=$T/home CRSS_CONFIG=$T/none CRSS_STATE=$T/state CRSS_HOME=$T/config
+export LAUNCHER_LEDGER=$T/led CRSS_REPEATS=$T/repeats.md CRSS_TOOL_INDEX=$T/config/tool-index.md
+unset CRSS_NAME CRSS_SESSION CRSS_OWNER CRSS_BY CLAUDE_CODE_SESSION_ID CRSS_LEDGER_HELPER
+fail=0
+chk() { # name rc want-text (substring)
+  local name=$1 rc=$2 want=$3
+  [ "$RC" = "$rc" ] || { echo "FAIL $name: exit $RC, want $rc"; fail=1; }
+  grep -qF -- "$want" <<<"$OUT" || { echo "FAIL $name: missing '$want' in: $OUT"; fail=1; }
+}
+no() { # name text
+  grep -qF -- "$2" <<<"$OUT" && { echo "FAIL $1: unexpected '$2'"; fail=1; }
+}
+run() { OUT=$("$C" "$@" 2>&1); RC=$?; }
+
+# --- tasks: markdown rows, --open --owner filter ---
+cat >"$T/led/TASKS.md" <<'X'
+# sweep log
+| # | Item | Owner session | Done check (run it) | Status |
+|---|---|---|---|---|
+| 1 | open thing | rook | check one | OPEN: due soon |
+| 2 | closed thing | rook | check two | CLOSED (done) |
+| 3 | half thing | bravo | check three | PARTIAL: half done |
+| 4 | stale open | rook | check four | CLOSED (was OPEN) |
+| 5 | fleet thing | rook-lane | check five | OPEN: waiting |
+X
+run tasks --open --owner rook
+chk "tasks open rook exits 0" 0 "TASKS.md: 2 matching rows"
+chk "tasks lists row 1" 0 "open thing"
+chk "tasks lists owner-prefix row 5" 0 "fleet thing"
+chk "tasks includes status" 0 "OPEN: due soon"
+no "tasks hides closed" "closed thing"
+no "tasks hides closed-was-open" "stale open"
+no "tasks hides other owner" "half thing"
+run tasks --open --owner rook --limit 1
+chk "tasks --limit 1 shows one" 0 "(showing 1)"
+chk "tasks --limit 1 keeps newest row" 0 "open thing"
+no "tasks --limit 1 drops second" "fleet thing"
+run tasks --open --owner nobody
+chk "tasks no owner exits 0" 0 "0 matching rows"
+
+# --- tasks: TSV source preferred when present ---
+printf 'id\titem\towner\tcheck\tstatus\n7\ttsv open row\trook\tc\tOPEN\n' >"$T/led/TASKS.tsv"
+run tasks --open --owner rook
+chk "tasks reads TSV" 0 "tsv open row"
+chk "tasks TSV exits 0" 0 "TASKS.tsv: 1 matching rows"
+rm -f "$T/led/TASKS.tsv"
+
+# --- asks: open only from ASKS_OPEN.json, id exact and wildcard ---
+cat >"$T/led/ASKS_OPEN.json" <<'X'
+[
+ {"line":1,"cells":["599","12-01","closed ask","alpha","CLOSED"],"open_status":null},
+ {"line":2,"cells":["600","12-02","first open ask","alpha","OPEN"],"open_status":"OPEN"},
+ {"line":3,"cells":["601","12-03","second open ask","bravo","PARTIAL"],"open_status":"PARTIAL ask"},
+ {"line":4,"cells":["625","12-04","late open ask","rook","OPEN"],"open_status":"OPEN: now"}
+]
+X
+run asks --open --id 6xx
+chk "asks wildcard exits 0" 0 "3 matching of 3 open"
+chk "asks lists 600" 0 "first open ask"
+chk "asks lists 625" 0 "late open ask"
+chk "asks shows open status" 0 "PARTIAL ask"
+no "asks hides closed 599" "closed ask"
+run asks --open --id 601
+chk "asks exact id exits 0" 0 "1 matching"
+chk "asks exact id row" 0 "second open ask"
+no "asks exact id hides others" "first open ask"
+run asks --open --id 60x
+chk "asks x wildcard length" 0 "2 matching"
+chk "asks x wildcard includes 600" 0 "first open ask"
+no "asks x wildcard excludes 625" "late open ask"
+run asks --open --id 999
+chk "asks no id exits 0" 0 "0 matching"
+mv "$T/led/ASKS_OPEN.json" "$T/led/ASKS_OPEN.good"
+run asks --open
+chk "asks missing snapshot exits 1" 1 "run asks-open"
+mv "$T/led/ASKS_OPEN.good" "$T/led/ASKS_OPEN.json"
+
+# --- fleet: open view filtered by --mine and --owner ---
+cat >"$T/led/FLEET_TASKS_OPEN.md" <<'X'
+# Open fleet tasks
+| ID | task | owner | status | source |
+|---|---|---|---|---|
+| F1 | mine open | Rook | OPEN | [L1](FLEET_TASKS.md#L1) |
+| F2 | mine other | Rook | AMBIGUOUS | [L2](FLEET_TASKS.md#L2) |
+| F3 | bravo work | bravo | TWO STATES | [L3](FLEET_TASKS.md#L3) |
+| F4 | shared work | Rook (was bravo) | OPEN | [L4](FLEET_TASKS.md#L4) |
+X
+OUT=$(CRSS_NAME=rook "$C" fleet --mine 2>&1); RC=$?
+chk "fleet --mine exits 0" 0 "3 open rows for rook"
+chk "fleet --mine lists F1" 0 "mine open"
+chk "fleet --mine lists shared" 0 "shared work"
+no "fleet --mine hides bravo only" "bravo work"
+run fleet --owner bravo
+chk "fleet --owner exits 0" 0 "1 open rows for bravo"
+chk "fleet --owner lists bravo" 0 "bravo work"
+no "fleet --owner hides mine" "mine open"
+run fleet --owner nobody
+chk "fleet nobody exits 0" 0 "0 open rows for nobody"
+# fallback: no snapshot, derive open rows from FLEET_TASKS.md with the generator's rule
+mv "$T/led/FLEET_TASKS_OPEN.md" "$T/led/FLEET_TASKS_OPEN.good"
+cat >"$T/led/FLEET_TASKS.md" <<'X'
+# FLEET_TASKS
+- [ ] A1 | proj | raw open task | rook | check | OPEN
+- [x] A2 | proj | raw closed task | rook | check | CLOSED 12-01
+X
+run fleet --owner rook
+chk "fleet fallback reads raw ledger" 0 "raw open task"
+no "fleet fallback skips closed" "raw closed task"
+rm -f "$T/led/FLEET_TASKS.md"; mv "$T/led/FLEET_TASKS_OPEN.good" "$T/led/FLEET_TASKS_OPEN.md"
+
+# --- repeats: desk filter, RECURRED only, limit and order ---
+cat >"$T/repeats.md" <<'X'
+# repeated rules
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | First rule for perp. | 2 | perp | card | code | 01-01->01-02 | - | RECURRED | P 01-02,01-05; K 01-03 |
+| 2 | Second rule for kestrel only. | 2 | kestrel | card | code | 01-01 | - | RECURRED | K 01-04 |
+| 3 | Third rule also perp. | 3 | all | card | code | 01-01 | - | RECURRED-REGRESSION | P 01-06; F 01-07 |
+| 4 | Fixed rule not repeated. | 1 | perp | card | code | 01-01 | - | FIXED-CODE | P 01-08 |
+X
+run repeats --desk P --limit 12
+chk "repeats desk P exits 0" 0 "2 repeated rules for desk P"
+chk "repeats lists newest first" 0 "#3 RECURRED-REGRESSION"
+first=$(sed -n '2p' <<<"$OUT"); [[ $first == *'#3 RECURRED-REGRESSION'* ]] || { echo "FAIL repeats order: #3 is not first row"; fail=1; }
+chk "repeats lists rule 1" 0 "First rule for perp."
+chk "repeats names desk dates" 0 "P 01-06"
+no "repeats hides K-only" "Second rule for kestrel"
+no "repeats hides FIXED-CODE" "Fixed rule not repeated"
+run repeats --desk P --limit 1
+chk "repeats --limit 1" 0 "(1 shown, newest repeat first)"
+no "repeats --limit 1 drops older" "First rule for perp."
+run repeats --desk Z
+chk "repeats bad desk exits 2" 2 "--desk must be one of P"
+mv "$T/repeats.md" "$T/repeats.good"
+run repeats --desk F
+chk "repeats missing ledger exits 1" 1 "crss repeats:"
+mv "$T/repeats.good" "$T/repeats.md"
+
+# --- tool: case-insensitive rows from tool-index.md ---
+cat >"$T/config/tool-index.md" <<'X'
+# Tool index
+| tool | path | owner | does |
+|---|---|---|---|
+| crss | scripts/crss.sh | owner | Claude session manager |
+| crss-ledger | scripts/crss-ledger.py | owner | Ledger row queries |
+| bus | scripts/bus | owner | Coordination bus |
+X
+run tool CRSS-LEDGER
+chk "tool match exits 0" 0 "1 row(s) matching CRSS-LEDGER"
+chk "tool prints row" 0 "Ledger row queries"
+no "tool hides other rows" "Coordination bus"
+run tool crss
+chk "tool substring matches rows" 0 "2 row(s) matching crss"
+chk "tool includes manager row" 0 "Claude session manager"
+chk "tool includes ledger row" 0 "Ledger row queries"
+run tool nonexistent-tool
+chk "tool no match exits 1" 1 "0 row(s) matching nonexistent-tool"
+mv "$T/config/tool-index.md" "$T/config/tool-index.good"
+run tool crss
+chk "tool missing index exits 1" 1 "crss tool:"
+mv "$T/config/tool-index.good" "$T/config/tool-index.md"
+
+# --- usage and helper wiring ---
+run tasks --help
+chk "tasks --help exits 0" 0 "crss tasks --open"
+run help
+chk "help lists tasks" 0 "crss tasks --open"
+chk "help lists asks" 0 "crss asks --open"
+chk "help lists fleet" 0 "crss fleet --mine"
+chk "help lists repeats" 0 "crss repeats --desk P"
+chk "help lists tool" 0 "crss tool NAME"
+OUT=$(CRSS_LEDGER_HELPER=$T/missing "$C" tool crss 2>&1); RC=$?
+chk "missing helper is refused" 1 "crss-ledger helper not found"
+
+[ "$fail" = 0 ] && { echo "test-crss-ledger: PASS"; exit 0; }
+echo "test-crss-ledger: FAIL"; exit 1
