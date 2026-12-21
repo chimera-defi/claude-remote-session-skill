@@ -32,6 +32,9 @@ crss asks --open [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
 crss fleet --mine [--owner X] [--limit N]   open fleet tasks assigned to this session
 crss repeats --desk P [--limit N]           repeated operator rules for a desk (P/K/S/F)
 crss tool NAME                              rows of tool-index.md matching NAME
+crss lanes                                  lanes, caps and meters from routing.json and swarm METERS.md, one line per lane
+crss lint-brief FILE                        run swarm lint-brief and card-lint --limits on a brief, print hits
+crss notify add PREFIX [--to MAILBOX] | ls | rm PREFIX   swarm notify watches (landed_notify)
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
 ~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
@@ -846,6 +849,53 @@ cmd_reap() {
   git -C "$gd" worktree remove -- "$WT" && echo "removed $WT (branch kept)"
 }
 
+cmd_lanes() {
+  local routing=${CRSS_ROUTING:-${SWARM_ROUTING:-${XDG_CONFIG_HOME:-$HOME/.config}/crss/routing.json}}
+  local meters=${CRSS_METERS:-$HOME/.sessions/launcher-ledger/swarm/METERS.md}
+  [ $# -eq 0 ] || die "lanes: unexpected argument: $1"
+  [ -r "$routing" ] || die "lanes: no routing file at $routing"
+  python3 - "$routing" "$meters" <<'PY'
+import json, sys
+routing, meters = sys.argv[1], sys.argv[2]
+try:
+    lanes = json.load(open(routing)).get("lanes", {})
+except (OSError, ValueError) as e:
+    print(f"crss: lanes: cannot read {routing}: {e}", file=sys.stderr); sys.exit(1)
+latest = {}
+try:
+    lines = open(meters, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    lines = []
+for line in lines:
+    s = line.strip()
+    if not s or s.startswith("#"):
+        continue
+    lane, _, rest = s.partition(" ")
+    latest[lane] = rest.strip() or "-"
+for name, cfg in lanes.items():
+    cap = cfg.get("cap", "-") if isinstance(cfg, dict) else "-"
+    print(f"{name:<14} cap={str(cap):<3} meters={latest.get(name, '-')}")
+PY
+}
+cmd_lint_brief() {
+  local f=${1:-} cl rc=0
+  [ $# -eq 1 ] || die "lint-brief: usage: crss lint-brief FILE"
+  [ -r "$f" ] && [ ! -d "$f" ] || die "lint-brief: cannot read $f"
+  command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "lint-brief: swarm CLI not found (set CRSS_SWARM)"
+  swarm_cli lint-brief "$f" || rc=$?
+  if [ -n "${CRSS_CARD_LINT:-}" ]; then cl=$CRSS_CARD_LINT
+  elif [ -r "$HOME/.claude/skills/card-audit/card-lint.py" ]; then cl=$HOME/.claude/skills/card-audit/card-lint.py
+  else cl=$(command -v card-lint || true); fi
+  if [ -n "$cl" ]; then
+    if [ -x "$cl" ]; then "$cl" --limits "$f" || rc=1; else python3 "$cl" --limits "$f" || rc=1; fi
+  else echo "crss: lint-brief: card-lint not found (set CRSS_CARD_LINT)" >&2; fi
+  return "$rc"
+}
+cmd_notify() {
+  command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "notify: swarm CLI not found (set CRSS_SWARM)"
+  swarm_cli notify "$@"
+}
+
 cmd_fable() {
   local uses=0 since='' file=''
   while [ $# -gt 0 ]; do
@@ -1020,6 +1070,9 @@ case $c in
   restart) cmd_restart "$@" ;;
   reap) cmd_reap "$@" ;;
   fable) cmd_fable "$@" ;;
+  lanes) cmd_lanes "$@" ;;
+  lint-brief) cmd_lint_brief "$@" ;;
+  notify) cmd_notify "$@" ;;
   handoff) cmd_handoff "$@" ;;
   tasks | asks | fleet | repeats | tool)
     lhp=$(ledger_helper) || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"

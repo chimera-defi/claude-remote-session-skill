@@ -36,6 +36,9 @@ crss asks --open [--id N|6xx] [--limit N]   # open asks from ASKS_OPEN.json
 crss fleet --mine [--owner X] [--limit N]   # open FLEET_TASKS rows assigned to this session
 crss repeats --desk P [--limit N]           # repeated operator rules for a desk (P/K/S/F)
 crss tool NAME                              # rows of tool-index.md matching NAME
+crss lanes                                  # lanes, caps and meters from routing.json and the swarm METERS.md, one line per lane
+crss lint-brief FILE                        # run swarm lint-brief and card-lint --limits on a brief, print hits
+crss notify add PREFIX [--to MAILBOX] | ls | rm PREFIX   # thin wrapper over swarm notify (landed_notify watches)
 ```
 
 **Code Mode:** `--code-mode` starts the session with Claude Code's experimental Code Mode
@@ -170,4 +173,4 @@ directly (the socket is `messagingSocketPath` in `~/.claude/sessions/<pid>.json`
 
 ## Ledger queries
 
-`crss fable --uses [--since D] [--file F]` prints matching dated rows of the fable ledger next to `CRSS_CONFIG` (or `F`). `crss handoff show --section S [FILE]` prints one HANDOFF.md section, including its subsections. `cf2 now --claims [--limit N] [--file F]` prints a compact claim index of claudefolio-2 `NOW.md` (line, section, label, gist). Tests: `tests/test-crss-query.sh`.
+`crss fable --uses [--since D] [--file F]` prints matching dated rows of the fable ledger next to `CRSS_CONFIG` (or `F`). `crss handoff show --section S [FILE]` prints one HANDOFF.md section, including its subsections. `crss lanes` reads `routing.json` (`CRSS_ROUTING`) and the swarm `METERS.md` (`CRSS_METERS`); `crss lint-brief FILE` runs `swarm lint-brief` (`CRSS_SWARM`) and `card-lint.py --limits` (`CRSS_CARD_LINT`); `crss notify` passes add/ls/rm to `swarm notify`. `cf2 now --claims [--limit N] [--file F]` prints a compact claim index of claudefolio-2 `NOW.md` (line, section, label, gist). Tests: `tests/test-crss-query.sh`.
