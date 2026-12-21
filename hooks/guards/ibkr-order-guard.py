@@ -22,10 +22,9 @@ def main():
     name_l = name.lower()
     if ACTION.search(name_l) or (("ibkr" in name_l or "broker" in name_l) and "order" in name_l and re.search(r"(?:place|submit|stage|cancel|modify|replace|what)", name_l)):
         deny(MSG)
-    blob = command(args) + "\n" + json.dumps(args, sort_keys=True)
-    if APPROVAL.search(blob) or ACTION.search(command(args)) or ORDER_HTTP.search(command(args)):
-        deny(MSG)
-    if ACTION.search(json.dumps(args, sort_keys=True)):
+    cmd = command(args)
+    blob = cmd + "\n" + json.dumps(args, sort_keys=True)
+    if APPROVAL.search(blob) or ACTION.search(blob) or ORDER_HTTP.search(cmd):
         deny(MSG)
 
 
