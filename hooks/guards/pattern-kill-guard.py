@@ -3,7 +3,7 @@
 import re
 from _hook import command, deny, payload, tool
 
-PKILL = re.compile(r"\bpkill\b[^|;&\n]*(?:\s|^)(?:-f|--full|-[A-Za-z0-9]*f[A-Za-z0-9]*)\b")
+PKILL = re.compile(r"\bpkill\b")
 KILLALL = re.compile(r"\bkillall\b")
 PIPE = re.compile(r"\bpgrep\b[^\n;]*\|[^\n;]*\bxargs\b[^\n;]*\bkill\b")
 SUBST = re.compile(r"\bkill\b[^\n;]*(?:\$\(|`)\s*pgrep\b")
