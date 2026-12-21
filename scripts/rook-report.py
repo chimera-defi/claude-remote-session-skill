@@ -9,9 +9,11 @@ CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g.
 ROOK_REPORT_CLUSTERS (extra name prefixes, "Cluster=prefix,Cluster=prefix"; default none). A failed read prints
 UNAVAILABLE for its section and the exit code is 1. Every item ends with its source file:line.
 """
-import hashlib, json, os, re, subprocess, sys, time
+import hashlib, json, os, re, signal, subprocess, sys, time
 from datetime import datetime, timezone
 from io import StringIO
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 H = os.path.expanduser("~")
 LED = os.environ.get("LAUNCHER_LEDGER", f"{H}/.sessions/launcher-ledger")
@@ -112,7 +114,7 @@ def sessions():
         data = json.loads(raw) if "crss" not in FAILED else []
         if not isinstance(data, list) or not all(isinstance(s, dict) and isinstance(s.get("name"), str) for s in data):
             raise ValueError("malformed session rows")
-    except (ValueError, TypeError) as e:
+    except (ValueError, TypeError, RecursionError) as e:
         FAILED.setdefault("crss", f"UNAVAILABLE: crss ls --json malformed output: {e}")
         data = []
     out = []
@@ -148,7 +150,7 @@ def ask_cells():
         try:
             with open(path, encoding="utf-8") as f:
                 records = json.load(f)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
         if not isinstance(records, list):
             return None
@@ -199,7 +201,7 @@ def ask_cells():
             if records is None:
                 raise ValueError("asks-open did not refresh ASKS_OPEN.json")
         return [(r["line"], r["cells"]) for r in records if re.fullmatch(r"\d+[\w-]*", r["cells"][0])]
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
 
@@ -256,7 +258,7 @@ def timers(names):
                 and good_next(t.get("next"))
                 for t in tl):
             raise ValueError("malformed timers")
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         if raw:
             FAILED.setdefault("systemctl", "UNAVAILABLE: systemctl --user list-timers malformed output")
         tl = []
@@ -318,6 +320,8 @@ def prs(cap=25, fetch=200):
             raise ValueError("malformed rows")
     except ValueError:
         FAILED.setdefault("gh", "UNAVAILABLE: gh search prs malformed output"); return []
+    except RecursionError:
+        FAILED.setdefault("gh", "UNAVAILABLE: gh search prs malformed output"); return []
     out = []
     PRS_TOTAL[0] = f"{len(found)}+" if len(found) >= fetch else len(found)
     for p in found[:cap]:
@@ -337,6 +341,9 @@ def prs(cap=25, fetch=200):
             if rev is not None and not isinstance(rev, str):
                 raise ValueError("bad reviewDecision")
         except ValueError as e:
+            FAILED.setdefault("gh", f"UNAVAILABLE: gh pr view malformed output: {e}")
+            v = {}
+        except RecursionError as e:
             FAILED.setdefault("gh", f"UNAVAILABLE: gh pr view malformed output: {e}")
             v = {}
         try:

@@ -14,10 +14,13 @@ COSTATE_LAND_READY (default swarm/land_ready.py).
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 H = os.path.expanduser("~")
 DB = Path(os.environ.get("COORD_DB") or f"{H}/agent-host-chat-control/state/state.sqlite")
@@ -55,7 +58,7 @@ def unacked(name):
 def open_asks():
     try:
         records = json.loads((LEDGER / "ASKS_OPEN.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(records, list):
         return None
@@ -73,10 +76,12 @@ def ready_count():
     if not os.path.exists(LAND_READY):
         return None
     try:
-        out = subprocess.run([sys.executable, LAND_READY], capture_output=True, text=True, timeout=60).stdout
+        p = subprocess.run([sys.executable, LAND_READY], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
-    return sum(1 for line in out.splitlines() if re.search(r"\bREADY\b", line))
+    if p.returncode:
+        return None
+    return sum(1 for line in p.stdout.splitlines() if re.search(r"\bREADY\b", line))
 
 
 def main(argv):
@@ -93,7 +98,8 @@ def main(argv):
     else:
         def key(x):
             m = re.match(r"(\d+)", x)
-            return int(m.group(1)) if m else 0
+            d = (m.group(1).lstrip("0") or "0") if m else "0"
+            return (len(d), d)
         newest = max(ids, key=key) if ids else ""
         print(f"asks: {len(ids)} open" + (f" (newest {newest})" if newest else ""))
 
