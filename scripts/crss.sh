@@ -45,24 +45,47 @@ die() { echo "crss: $*" >&2; exit 1; }
 tm() { $CRSS_TMUX "$@"; }
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
-env_ok() { [ -f "$(envf "$1")" ] && [ ! -L "$(envf "$1")" ]; } # regular state files only: never source or edit through a symlink
+env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
 need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1"; }
 known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
 load() { need "$1"; DIR='' WT='' SID='' BRIEF='' CODE_MODE='' NAMES='' TITLE='' BY=''; CMD=() ARGS=() ENVS=(); . "$(envf "$1")"; }
 names() {
   if [ $# -gt 0 ]; then local n; for n; do valid_name "$n" || die "bad name: '$n'"; done; printf '%s\n' "$@"; return; fi
-  local f b; for f in "$CRSS_STATE"/*.env; do env_ok "$(basename "$f" .env)" || continue; b=$(basename "$f" .env); valid_name "$b" && printf '%s\n' "$b"; done; return 0
+  local f b; for f in "$CRSS_STATE"/*.env; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    b=${f##*/}; b=${b%.env}
+    valid_name "$b" && printf '%s\n' "$b"
+  done; return 0
 }
 
 # claude pid: the pane process or a descendant that has a session record
+declare -A PCH=()
+load_ptree() {
+  local p k
+  PCH=()
+  while IFS=$'\t' read -r p k; do [ -n "$p" ] && PCH[$p]=$k; done < <(ps -eo pid=,ppid= 2>/dev/null | awk '{ch[$2]=ch[$2] " " $1} END{for (p in ch) print p "\t" ch[p]}')
+}
 cpid() {
   local pp c g kids
   pp=$(tm display-message -p -t "=ah_$1:" '#{pane_pid}' 2>/dev/null) || return 0
   [ -n "$pp" ] || return 0
-  kids=$(pgrep -P "$pp" || true)
-  for c in "$pp" $kids $(for g in $kids; do pgrep -P "$g" || true; done); do
+  [ ! -f "$HOME/.claude/sessions/$pp.json" ] || { echo "$pp"; return 0; }
+  if [ ${#PCH[@]} -gt 0 ]; then
+    kids=${PCH[$pp]:-}
+    for c in $kids; do
+      if [ -f "$HOME/.claude/sessions/$c.json" ]; then echo "$c"; return 0; fi
+    done
+    for g in $kids; do
+      for c in ${PCH[$g]:-}; do
+        if [ -f "$HOME/.claude/sessions/$c.json" ]; then echo "$c"; return 0; fi
+      done
+    done
+    return 0
+  fi
+  while read -r c; do
+    [ -n "$c" ] || continue
     if [ -f "$HOME/.claude/sessions/$c.json" ]; then echo "$c"; return 0; fi
-  done
+  done < <(ps -eo pid=,ppid= 2>/dev/null | awk -v pp="$pp" '{ch[$2]=ch[$2] " " $1} END{k=ch[pp]; n=split(k,a," "); for(i=1;i<=n;i++) print a[i]; for(i=1;i<=n;i++){m=split(ch[a[i]],b," "); for(j=1;j<=m;j++) print b[j]}}')
   return 0
 }
 rec() { local p; p=$(cpid "$1"); if [ -n "$p" ]; then cat "$HOME/.claude/sessions/$p.json" 2>/dev/null || true; fi; }
@@ -82,11 +105,137 @@ num_env() { # NAME VALUE: validated decimal value without leading zeros, or 2 wi
 # a real message: not metadata, a sub-agent's (sidechain) message or a local command's lines
 UUID='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 REAL='def real_cond: (type == "object") and (.type == "assistant" or (.type == "user" and .isMeta != true)) and (.isSidechain != true) and (((.message.content? // null) | type == "string" and (startswith("<command-name>") or startswith("<local-command-stdout>"))) | not); def real: select(real_cond);'
-status_of() { # NAME [record json]
-  local r=${2-$(rec "$1")} st f
-  st=$(jf "$r" status)
+declare -A TPATHS=() TTITLE=() BYNAMES=()
+TPIDX=''
+tpath_of() { # SID
+  [ -n "$1" ] || return 0
+  if [ -n "$TPIDX" ]; then printf '%s\n' "${TPATHS[$1]:-}"; return 0; fi
+  transcript_of "$1"
+}
+title_for_sid() { # SID [fallback]
+  local t='' f=${2:-}
+  if [ -n "$1" ]; then t=${TTITLE[$1]:-}; fi
+  if [ -z "$t" ]; then f=${f//[$'\t\n']/ }; t=${f//[[:cntrl:]]/ }; fi
+  printf '%s\n' "$t"
+}
+index_paths() { # SID...
+  local k s v
+  TPATHS=(); TTITLE=(); BYNAMES=(); TPIDX=1
+  [ $# -gt 0 ] || return 0
+  while IFS=$'\x1f' read -r k s v; do
+    case $k in
+      P) TPATHS[$s]=$v ;;
+      T) TTITLE[$s]=$v ;;
+      B) BYNAMES[$s]=$v ;;
+    esac
+  done < <(
+    python3 - "$HOME/.claude/projects" "$CRSS_STATE" "$@" <<'PY'
+import json, os, re, sys
+proj, state = sys.argv[1:3]
+wanted = {s for s in sys.argv[3:] if s}
+byname = {}
+try:
+    for name in sorted(os.listdir(state)):
+        if not name.endswith(".env"):
+            continue
+        try:
+            with open(os.path.join(state, name), errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if line.startswith("SID=") and len(line) > 4:
+                sid = line[4:]
+                wanted.add(sid)
+                if sid not in byname:
+                    byname[sid] = name[:-4]
+except OSError:
+    pass
+for sid, name in byname.items():
+    print("B\x1f" + sid + "\x1f" + name)
+matches = {}
+if wanted:
+    names = {s + ".jsonl": s for s in wanted}
+    try:
+        dirs = sorted(os.listdir(proj))
+    except OSError:
+        dirs = []
+    for d in dirs:
+        p = os.path.join(proj, d)
+        try:
+            entries = os.listdir(p)
+        except OSError:
+            continue
+        for e in entries:
+            sid = names.get(e)
+            if sid is not None and sid not in matches:
+                matches[sid] = os.path.join(p, e)
+for sid, path in matches.items():
+    print("P\x1f" + sid + "\x1f" + path)
+
+def tail_lines(path, n=400):
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            pos = fh.tell()
+            data = b""
+            while pos > 0 and data.count(b"\n") <= n:
+                step = min(65536, pos)
+                pos -= step
+                fh.seek(pos)
+                data = fh.read(step) + data
+    except OSError:
+        return []
+    lines = data.split(b"\n")
+    if lines and not lines[-1]:
+        lines.pop()
+    return lines[-n:]
+
+def tostring(v):
+    if isinstance(v, str):
+        return v
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    if v is None:
+        return ""
+    if isinstance(v, (int, float)):
+        return str(v)
+    return json.dumps(v, separators=(",", ":"))
+
+def title_of(path):
+    ct = at = None
+    for raw in tail_lines(path):
+        if not (raw.startswith(b'{"type":"custom-title"') or raw.startswith(b'{"type":"ai-title"')):
+            continue
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(obj, dict):
+            continue
+        v = obj.get("customTitle")
+        if v is not None and v is not False:
+            ct = tostring(v)
+        v = obj.get("aiTitle")
+        if v is not None and v is not False:
+            at = tostring(v)
+    t = ct if ct is not None else (at if at is not None else "")
+    return re.sub(r"[\x00-\x1f\x7f]", " ", t)
+
+for sid, path in matches.items():
+    t = title_of(path)
+    if t:
+        print("T\x1f" + sid + "\x1f" + t)
+PY
+  )
+}
+status_of() { # NAME [record json] [status] [session id]
+  local r st f
+  r=${2-$(rec "$1")}; st=${3-$(jf "$r" status)}
   if [ "$st" = shell ]; then
-    f=$(transcript_of "$(jf "$r" sessionId)")
+    f=$(tpath_of "${4-$(jf "$r" sessionId)}")
     # a half-written last line is dropped by fromjson?, so an older message could be read: stay shell
     [ -z "$f" ] || [ -n "$(tail -c1 "$f")" ] || [ "$(tail -n 200 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects | real] | last | .message.stop_reason? // empty' 2>/dev/null || true)" != end_turn ] || st=parked
   fi
@@ -119,11 +268,18 @@ title_file() { # FILE [FALLBACK]
 title_of() { # NAME [session id]; with or without an env file
   local SID='' TITLE='' f=''
   if [ -f "$(envf "$1")" ]; then load "$1"; else SID=${2-$(field "$1" sessionId)}; fi
-  [ -z "$SID" ] || f=$(transcript_of "$SID")
+  if [ -n "$TPIDX" ]; then title_for_sid "$SID" "$TITLE"; return 0; fi
+  [ -z "$SID" ] || f=$(tpath_of "$SID")
   title_file "$f" "$TITLE"
 }
 by_of() { # recorded caller: a crss session's NAME, else a transcript title, else the raw value
-  local f t; [ -n "$1" ] || return 0; f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
+  local f t; [ -n "$1" ] || return 0
+  if [ -n "$TPIDX" ]; then
+    t=${BYNAMES[$1]:-}
+    if [ -n "$t" ]; then printf '%s\n' "$t"; return 0; fi
+    t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; return 0
+  fi
+  f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
   if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
 }
 flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; s=${s//$'\r'/ }; printf '%s' "${s//[[:cntrl:]]/ }"; }
@@ -551,6 +707,8 @@ cmd_adopt() { # SID NAME [DIR]
 
 cmd_ls() {
   local n r st v x json='' filt=() rows='' rc=0 a b c d e f g all='' hrs=30 tmp='' orows='' orig=("$@")
+  local -a rn=() rst=() rv=() rsid=() rpath=() rdir=() rby=() rfall=() rmark=() rloose=() rrec=() qsids=()
+  local i sid byraw fall mark rdirv
   while [ $# -gt 0 ]; do
     case $1 in
       --json) json=1 ;; --all) all=1 ;; --tmp) all=1 tmp=1 ;;
@@ -563,24 +721,44 @@ cmd_ls() {
   [ -z "$all" ] || [ ${#filt[@]} -eq 0 ] || die "ls: --all takes no NAME"
   if [ ${#filt[@]} -gt 0 ] && swarm_only "${filt[@]}"; then swarm_cli ls "${orig[@]}"; return; fi
   want() { [ ${#filt[@]} -eq 0 ] || [[ " ${filt[*]} " == *" $1 "* ]]; }
+  load_ptree
   for n in $(names); do
     want "$n" || continue
     ( load "$n" ) || { echo "$n: bad env file, skipped" >&2; continue; }
     load "$n"
+    r=''
     if tm has-session -t "=ah_$n" 2>/dev/null; then
-      r=$(rec "$n"); st=$(status_of "$n" "$r"); v=$(jf "$r" version) # one record lookup per row: it walks the process tree
-      sync_sid "$n" "$(jf "$r" sessionId)"
-    else st=down v=; fi
-    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "$SID")	$(flat "$DIR")	@$(flat "$(by_of "$BY")")	$(flat "$(title_of "$n")")	${CODE_MODE:+ [code-mode]}"$'\n'
+      r=$(rec "$n")
+      st='' v='' x=''
+      [ -z "$r" ] || IFS=$'\x1f' read -r st v x < <(jq -r '[((.status // "")|tostring), ((.version // "")|tostring), ((.sessionId // "")|tostring)] | map(gsub("[[:cntrl:]]"; " ")) | join("\u001f")' <<<"$r" 2>/dev/null || true)
+      if [[ $x =~ $UUID ]] && [ "$x" != "$SID" ]; then sync_sid "$n" "$x"; SID=$x; fi
+    else st=down v='' x=''; fi
+    rn+=("$n"); rst+=("$st"); rv+=("$v"); rsid+=("$SID"); rpath+=("$SID"); rdir+=("$DIR"); rby+=("$BY"); rfall+=("$TITLE"); rmark+=("${CODE_MODE:+ [code-mode]}"); rloose+=(''); rrec+=("$r")
+    [ -z "$SID" ] || qsids+=("$SID")
+    [ -z "$BY" ] || qsids+=("$BY")
+    [ -z "$x" ] || qsids+=("$x")
   done
   while IFS= read -r n; do # no env file: send reaches it, restart and reap don't
     valid_name "$n" || continue
     tm has-session -t "=ah_$n" 2>/dev/null || continue
     [ -e "$(envf "$n")" ] && continue
     want "$n" || continue
-    r=$(rec "$n"); st=$(status_of "$n" "$r"); v=$(jf "$r" version); x=$(jf "$r" sessionId)
-    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "${x:--}")	$(flat "$(tm display-message -p -t "=ah_$n:" '#{pane_current_path}')")	@	$(flat "$(title_of "$n" "$x")")"$'\n'
+    r=$(rec "$n")
+    st='' v='' x=''
+    [ -z "$r" ] || IFS=$'\x1f' read -r st v x < <(jq -r '[((.status // "")|tostring), ((.version // "")|tostring), ((.sessionId // "")|tostring)] | map(gsub("[[:cntrl:]]"; " ")) | join("\u001f")' <<<"$r" 2>/dev/null || true)
+    rn+=("$n"); rst+=("$st"); rv+=("$v"); rsid+=("${x:--}"); rpath+=("$x"); rdir+=("$(tm display-message -p -t "=ah_$n:" '#{pane_current_path}')"); rby+=(''); rfall+=(''); rmark+=(''); rloose+=('1'); rrec+=("$r")
+    [ -z "$x" ] || qsids+=("$x")
   done < <(tm list-sessions -F '#S' 2>/dev/null | sed -n 's/^ah_//p')
+  index_paths ${qsids[@]+"${qsids[@]}"}
+  for i in "${!rn[@]}"; do
+    n=${rn[$i]} st=${rst[$i]} v=${rv[$i]} sid=${rsid[$i]} rdirv=${rdir[$i]} byraw=${rby[$i]} fall=${rfall[$i]} mark=${rmark[$i]}
+    if [ "$st" = shell ]; then st=$(status_of "$n" "${rrec[$i]}" "$st" "${rpath[$i]}"); fi
+    if [ -n "${rloose[$i]}" ]; then
+      rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "$sid")	$(flat "$rdirv")	@	$(flat "$(title_for_sid "${rpath[$i]}" "")")"$'\n'
+    else
+      rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "$sid")	$(flat "$rdirv")	@$(flat "$(by_of "$byraw")")	$(flat "$(title_for_sid "$sid" "$fall")")	${mark}"$'\n'
+    fi
+  done
   [ -z "$all" ] || orows=$(others "$hrs" "$tmp" "$(cut -f4 <<<"$rows" | tr '\n' ' ')")
   if [ -n "$json" ]; then
     printf '%s' "$rows" | jq -R -s --rawfile o <(printf '%s' "$orows") '(split("\n")[:-1] | map(split("\t") | {name:.[0], status:.[1], version:.[2], sid:.[3], dir:.[4], by:.[5][1:], title:(.[6] // "")}))
