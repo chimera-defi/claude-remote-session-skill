@@ -13,7 +13,7 @@ No `main` ref exists in this snapshot; reviewed against `refs/swarm/head` (both 
 
 ### coland (blocking)
 
-- `scripts/coland:22,23,38` and `tests/test-coland.sh:19` hardcode `/home/agents/...`. This is a public repo: `test-no-host-leaks.sh` fails with 5 hits. Fix: `os.path.expanduser("~/...")`, and `CRSS_HOME` (default `~/.config/crss`) for `routing.json` per `docs/SWARM_ARCHITECTURE.md:88`.
+- `scripts/coland:22,23,38` and `tests/test-coland.sh:19` hardcode `/home/youruser/...`. This is a public repo: `test-no-host-leaks.sh` fails with 5 hits. Fix: `os.path.expanduser("~/...")`, and `CRSS_HOME` (default `~/.config/crss`) for `routing.json` per `docs/SWARM_ARCHITECTURE.md:88`.
 - `scripts/coland:148` (`git merge --ff-only sha`) merges into whatever branch is checked out, not `a.base`. Reproduced: repo on `lane1`, base `main` -> exit 0 and a receipt saying "landed ... on main", but `main` stayed at `210dc60` while `lane1` was fast-forwarded to the merge. Fix: `git checkout <base>` (or refuse unless `HEAD == a.base`) before the ff, then re-check `rev-parse <base>`.
 - `tests/test-coland.sh:19` copies `land_ready.py` from the host. When it is missing (CI, this host) the `cp` fails, the test still PASSes through `mark_landed`'s ImportError fallback, so the real `land_ready` integration is never exercised. Fix: write a stub `land_ready.py` into `$S` (as `tests/test-costate.sh` does) and assert both paths; add a wrong-branch case and a failing-test case.
 - `scripts/coland:141` merges the PR immediately after creating it, without waiting for CI; the whole `--pr` path is untested (no test at all). Fix: wait for checks (`gh pr checks --watch`) or `gh pr merge --auto`.
