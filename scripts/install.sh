@@ -54,6 +54,7 @@ link() {  # name -> crss-compat
 one "$ROOT/scripts/crss.sh" "$BIN/crss" 755
 one "$ROOT/scripts/crss-ledger.py" "$BIN/crss-ledger" 755
 one "$ROOT/scripts/costate" "$BIN/costate" 755
+one "$ROOT/scripts/coland" "$BIN/coland" 755
 one "$ROOT/scripts/crss-compat.sh" "$BIN/crss-compat" 755
 for n in new-session session-send session-handoff session-doctor session-preserve; do link "$n"; done
 one "$ROOT/scripts/workspace-audit.py" "$BIN/crss-workspace-audit" 755
