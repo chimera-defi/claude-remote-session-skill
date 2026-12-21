@@ -48,6 +48,10 @@ def new_state(): return {k: {} for k in KEYS}
 def _state(s):
     for k in KEYS: s.setdefault(k, {})
     return s
+def _items(v):
+    if isinstance(v, (str, bytes, dict)) or v is None: return []
+    try: return list(v)
+    except TypeError: return []
 def _seq(row): return row.get("sequence", row.get("seq"))
 def _kind(row): return str(row.get("kind", "")).strip().upper()
 def _skip(why, dry_run): return Decision("skip", why, [], dry_run=dry_run)
@@ -69,7 +73,7 @@ def _urgent(row, open_asks):
     if human and kind in ("QUESTION", "ASK", "ASKS"): return "operator_question"
     if row.get("needs_verdict") or (kind in ("ASK", "ASKS") and row.get("needs_verdict", True)): return "ask_verdict"
     blob = " ".join([kind] + [str(row.get(k, "")).upper() for k in ("alert_type", "reason", "category", "summary", "text")]
-                    + [str(t).upper() for t in (row.get("tags") or ())])
+                    + [str(t).upper() for t in _items(row.get("tags"))])
     if any(w in blob for w in BLOCKS) or row.get("blocker") or row.get("escalation"): return "blocker"
     if row.get("failed_gate") or row.get("gate_failed"): return "failed_gate"
     closes = any(row.get(k) for k in ("closes_ask", "closes", "ack_closes", "closes_row", "ack_would_close"))
@@ -90,7 +94,7 @@ def _owner_err(req, registry):
     return None
 
 
-def _caps(req, hard_caps): return sorted((set(req.get("hard_caps") or ()) | set(hard_caps or ())) & set(CAPS))
+def _caps(req, hard_caps): return sorted((set(_items(req.get("hard_caps"))) | set(_items(hard_caps))) & set(CAPS))
 def _entry(work, session, wake_kind, **match):
     return next((e for e in work["pending"].get(session, []) if e.get("wake_kind") == wake_kind
                  and all(e.get(k) == v for k, v in match.items())), None)
@@ -142,7 +146,7 @@ def pre_wake_filter(request, state=None, *, now=None, dry_run=True, send=None, l
     now = time.time() if now is None else now
     if not dry_run and send is None: raise ValueError("send callback required when dry_run=False")
     work = _state(copy.deepcopy(new_state() if state is None else state) if dry_run else (new_state() if state is None else state))
-    req = request or {}
+    req = request if isinstance(request, dict) else {}
     kind = str(req.get("kind") or req.get("type") or "mailbox").lower().replace("_", "-")
     caps, launcher = _caps(req, hard_caps), req.get("launcher", LAUNCHER)
     if kind in ("human", "direct-human", "direct"): return _human(req, work, now, dry_run, send, caps, launcher)
@@ -155,9 +159,9 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
     err = _owner_err(req, registry)
     if err: return Decision("report", err, [], launcher, dry_run)
     box, owner, session = req["mailbox"], req["owner"], req["session"]
-    rows = list(req.get("rows") or [])
+    rows = [r for r in _items(req.get("rows")) if isinstance(r, dict)]
     if not rows and _seq(req) is not None: rows = [dict(req)]
-    open_asks = set(open_asks or req.get("open_asks") or work.get("open_asks") or ())
+    open_asks = set(_items(open_asks) or _items(req.get("open_asks")) or _items(work.get("open_asks")))
     last_seq = work["last_seq"].get(box, 0)
     delivered = set(work["delivered"].get(box) or ())
     live = [r for r in rows if not _acked(r, now)]
@@ -235,21 +239,25 @@ def _nudge(req, work, now, dry_run, send, caps, landed, registry, launcher):
     if not owner or not session: return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
     expected = req.get("registry_owner") or (registry or {}).get(owner)
     if expected and expected != owner: return Decision("report", "owner_mismatch", [], launcher, dry_run)
-    landed_set = set(landed or ()) | set(req.get("landed") or ()) | set(work.get("landed") or ())
+    landed_set = set(_items(landed)) | set(_items(req.get("landed"))) | set(_items(work.get("landed")))
     entry = _entry(work, session, "nudge", owner=owner)
-    candidates = {b["branch"]: b["signature"] for b in (entry or {}).get("branches", [])}
-    for item in req.get("branches") or []:
+    candidates = {b["branch"]: b["signature"] for b in (entry or {}).get("branches", []) if isinstance(b, dict) and "branch" in b}
+    raw_branches = _items(req.get("branches"))
+    for item in raw_branches:
         if isinstance(item, dict): name, sig = item.get("branch") or item.get("name"), item.get("signature", item.get("sig", ""))
         else: name, sig = item, ""
-        if name: candidates[name] = sig
+        if isinstance(name, str) and name: candidates[name] = sig
     kept = {b: s for b, s in candidates.items() if b not in landed_set and not _seen(work, owner, b, s)}
     branches = [{"branch": b, "signature": s} for b, s in kept.items()]
     if entry:
         entry["branches"] = branches
         if not branches: _drop(work, session, entry)
     if not branches:
-        reason = "all_landed" if req.get("branches") and all(
-            (b.get("branch") if isinstance(b, dict) else b) in landed_set for b in req["branches"]) else "already_nudged"
+        reason = "already_nudged"
+        if raw_branches and all(
+                isinstance(n := (b.get("branch") if isinstance(b, dict) else b), str) and n in landed_set
+                for b in raw_branches):
+            reason = "all_landed"
         return _skip(reason, dry_run)
     if entry is None: entry = _new(work, session, {"wake_kind": "nudge", "owner": owner, "branches": branches})
     blocked = _block(caps, work, session, now)
@@ -268,7 +276,8 @@ def _human(req, work, now, dry_run, send, caps, launcher):
     session, owner = req.get("session"), req.get("owner")
     if not session: return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
     entry = _entry(work, session, "human") or _new(work, session, {"wake_kind": "human", "owner": owner, "rows": []})
-    entry["rows"].extend(list(req.get("rows") or [req]))
+    rows = _items(req.get("rows"))
+    entry["rows"].extend(rows if rows else [req])
     blocked = _block(caps, work, session, now)
     if blocked: return Decision("suppressed", blocked, [], dry_run=dry_run, pending=True)
     wake = Wake("human", session, owner=owner, rows=list(entry["rows"]), reason="direct_human")
