@@ -28,6 +28,8 @@ crss restart NAME... | --all [--wait-idle]
 crss up [NAME...]                # start what should be running and isn't
 crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it)
 crss reap NAME [--force]
+crss fable --uses [--since D] [--file F]  # fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
+crss handoff show --section S [FILE]      # print one section of a HANDOFF.md (default ./HANDOFF.md)
 ```
 
 **Code Mode:** `--code-mode` starts the session with Claude Code's experimental Code Mode
@@ -157,3 +159,7 @@ directly (the socket is `messagingSocketPath` in `~/.claude/sessions/<pid>.json`
 ## Launcher report
 
 `python3 scripts/rook-report.py [fleet|clusters|timers|timercost|money|prs|branches|asks|blockers|forgotten|all]` prints one report for the launcher: sessions by cluster (state, model, idle, title, spawner), roll-up with open ASKS per cluster, the next dated timers and whether they wake a session, 48 h timer wake cost, cash/order to-dos, open PRs with check state (`gh`), sessions with unpushed or dirty git work, open ASKS and overdue deadlines, unchecked operator to-dos, and forgotten items. It changes nothing in the fleet or the repo (it runs `asks-open` to refresh a stale `ASKS_OPEN.json`); it reads `crss ls --json`, the ledger folder (`LAUNCHER_LEDGER`, default `~/.sessions/launcher-ledger`), `CRSS_STATE` and `systemctl --user`. Every ledger item ends with its source file:line. Test: `tests/test-rook-report.sh`.
+
+## Ledger queries
+
+`crss fable --uses [--since D] [--file F]` prints matching dated rows of the fable ledger next to `CRSS_CONFIG` (or `F`). `crss handoff show --section S [FILE]` prints one HANDOFF.md section, including its subsections. `cf2 now --claims [--limit N] [--file F]` prints a compact claim index of claudefolio-2 `NOW.md` (line, section, label, gist). Tests: `tests/test-crss-query.sh`.

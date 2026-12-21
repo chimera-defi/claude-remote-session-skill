@@ -57,6 +57,7 @@ for n in new-session session-send session-handoff session-doctor session-preserv
 one "$ROOT/scripts/workspace-audit.py" "$BIN/crss-workspace-audit" 755
 one "$ROOT/scripts/pr-watch.py" "$BIN/crss-pr-watch" 755
 one "$ROOT/scripts/rook-report.py" "$BIN/rook-report" 755
+one "$ROOT/scripts/cf2.py" "$BIN/cf2" 755
 one "$ROOT/hooks/chrome-tabs-stop.py" "$CLAUDE_DIR/hooks/chrome-tabs-stop/stop.py" 755
 shopt -s nullglob
 for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done

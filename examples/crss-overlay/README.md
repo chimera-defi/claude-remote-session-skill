@@ -67,6 +67,7 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CRSS_PRECOMPACT_WAIT` | `crss send` | seconds to wait for that compact before refusing the send (900) |
 | `CRSS_PRECOMPACT_SWEEP_FROM` | `crss up`, `crss compact-idle` | seconds idle when the sweep starts considering a session (3000) |
 | `CRSS_PRECOMPACT_SWEEP_TO` | `crss up`, `crss compact-idle` | seconds idle after which the sweep stops (3420) |
+| `CRSS_NOW` | `crss fable` | reference date for yearless `MM-DD` arguments and ledger rows (today UTC) |
 | `CLAUDE_SESSION_MODEL` | `crss-compat` | if set, `new-session` launches with this model instead of the one its tier picks |
 | `CRSS_BIN` | `crss-compat` | path of the `crss` script it calls (the `crss` next to it) |
 | `CRSS_WORKSPACE` | `crss-compat` | base folder `new-session` resolves a folder name under (`~/workspace`) |

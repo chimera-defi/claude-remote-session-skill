@@ -9,7 +9,7 @@ crash, restart or reboot. State is one env file per session in `~/.local/state/c
 `crss-up.timer` runs `crss up` at boot and every 5 minutes, which starts any session that should
 run and isn't and compacts a big idle one once before its cache expires. The repo also ships a
 compatibility shim (`scripts/crss-compat.sh`), launcher and audit tools (`scripts/rook-report.py`,
-`scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/reap-idle-report.sh`), a Stop hook
+`scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/reap-idle-report.sh`), a Stop hook
 (`hooks/`), systemd units and an example host overlay (`examples/`).
 
 ```bash
@@ -45,7 +45,7 @@ sessions; the session is listed under the title in `crss ls` ([names](SKILL.md#c
 |---|---|
 | `CLAUDE.md` (`AGENTS.md` is a symlink to it) | agents working on this repo: what done means, anti-patterns, deploy table |
 | `SKILL.md` | spawning and operating sessions |
-| `scripts/` | `crss.sh`; `crss-compat.sh` for the old command names; `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
+| `scripts/` | `crss.sh`; `crss-compat.sh` for the old command names; `cf2.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
 | `systemd/` | units and timers for `crss-up`, `workspace-audit`, `workspace-audit-procs`, `pr-watch` |
 | `hooks/` | the Chrome-tabs `Stop` hook and the Telegram approval plugin prototype |
 | `.claude/commands/` | the `/create-session` slash command |

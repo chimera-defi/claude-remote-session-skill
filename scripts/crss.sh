@@ -24,6 +24,8 @@ crss wait NAME... [--timeout S]   until each is idle or parked (turn over, brief
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME [--force]          drop the env file, kill tmux, remove a clean pushed worktree
+crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
+crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
 ~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
@@ -791,6 +793,157 @@ cmd_reap() {
   git -C "$gd" worktree remove -- "$WT" && echo "removed $WT (branch kept)"
 }
 
+cmd_fable() {
+  local uses=0 since='' file=''
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --uses) uses=1; shift ;;
+      --since) [ $# -ge 2 ] || die "fable: --since needs a date"; since=$2; shift 2 ;;
+      --since=*) since=${1#*=}; shift ;;
+      --file) [ $# -ge 2 ] || die "fable: --file needs a path"; file=$2; shift 2 ;;
+      --file=*) file=${1#*=}; shift ;;
+      -h | --help) usage; return 0 ;;
+      *) die "fable: unknown argument: $1" ;;
+    esac
+  done
+  [ $uses -eq 1 ] || die "fable: usage: crss fable --uses [--since D] [--file F]"
+  [ -n "$file" ] || file=$(dirname "$cfg")/fable-ledger.md
+  [ -f "$file" ] || die "fable: no ledger at $file"
+  python3 - "$file" "$since" <<'PY'
+import os, re, signal, sys
+from datetime import date, datetime, timedelta, timezone
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+path, since_s = sys.argv[1], sys.argv[2]
+ref_s = os.environ.get("CRSS_NOW", "")
+try:
+    ref = date.fromisoformat(ref_s[:10]) if ref_s else datetime.now(timezone.utc).date()
+except ValueError:
+    print(f"crss: fable: bad CRSS_NOW: {ref_s}", file=sys.stderr)
+    sys.exit(2)
+def year_date(y, m, d):
+    try:
+        return date(y, m, d)
+    except ValueError:
+        return None
+def infer(m, d):
+    dt = year_date(ref.year, m, d)
+    if dt is None:
+        return None
+    if dt > ref + timedelta(days=1):
+        dt = year_date(ref.year - 1, m, d)
+    return dt
+def parse_since(s):
+    if not s:
+        return None
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s.strip())
+    if m:
+        dt = year_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    else:
+        m = re.fullmatch(r"(\d{1,2})-(\d{1,2})", s.strip())
+        dt = infer(int(m.group(1)), int(m.group(2))) if m else None
+    if dt is None:
+        print(f"crss: fable: bad date (want MM-DD or YYYY-MM-DD): {s}", file=sys.stderr)
+        sys.exit(2)
+    return dt
+since = parse_since(since_s)
+row_re = re.compile(r"^(?:\|\s*|[-*]\s+)?(?:(\d{4})-)?(\d{1,2})-(\d{1,2})(?=$|[T\s|])")
+try:
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+except OSError as e:
+    print(f"crss: fable: cannot read {path}: {e.strerror or e}", file=sys.stderr)
+    sys.exit(1)
+base = os.path.basename(path)
+for n, raw in enumerate(lines, 1):
+    line = raw.strip()
+    if not line:
+        continue
+    m = row_re.match(line)
+    if not m:
+        continue
+    if m.group(1):
+        dt = year_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    else:
+        dt = infer(int(m.group(2)), int(m.group(3)))
+    if dt is None or (since and dt < since):
+        continue
+    body = line
+    if body.startswith(("- ", "* ")):
+        body = body[2:].lstrip()
+    if body.startswith("|"):
+        cells = [c.strip() for c in body.strip("|").split("|")]
+        rest = " | ".join(cells[1:]) if len(cells) > 1 else ""
+    else:
+        _, _, rest = body.partition(" ")
+        rest = rest.lstrip()
+        if rest.startswith("|"):
+            rest = rest.lstrip("|").lstrip()
+    print(f"{base}:{n}\t{dt.isoformat()}\t{rest}")
+PY
+}
+
+cmd_handoff() {
+  [ "${1:-}" = show ] || die "handoff: usage: crss handoff show --section S [FILE]"
+  shift
+  local section='' file='' n=0 d=''
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --section) [ $# -ge 2 ] || die "handoff: --section needs a value"; section=$2; shift 2 ;;
+      --section=*) section=${1#*=}; shift ;;
+      -h | --help) usage; return 0 ;;
+      -*) die "handoff: unknown option: $1" ;;
+      *) [ $n -eq 0 ] || die "handoff: unexpected argument: $1"; file=$1; n=1; shift ;;
+    esac
+  done
+  [ -n "$section" ] || die "handoff: usage: crss handoff show --section S [FILE]"
+  [ -n "$file" ] || file=HANDOFF.md
+  if [ ! -f "$file" ] && valid_name "$file" && env_ok "$file"; then
+    load "$file"; d=$DIR
+    [ -z "$d" ] || [ ! -f "$d/HANDOFF.md" ] || file="$d/HANDOFF.md"
+  fi
+  [ -f "$file" ] || die "handoff: no such file: $file"
+  python3 - "$file" "$section" <<'PY'
+import re, signal, sys
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+path, want = sys.argv[1], sys.argv[2]
+def norm(s):
+    s = re.sub(r"^#+\s*", "", s.strip())
+    return " ".join(s.lower().split())
+target = norm(want)
+try:
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+except OSError as e:
+    print(f"crss: handoff: cannot read {path}: {e.strerror or e}", file=sys.stderr)
+    sys.exit(1)
+heads = []
+fence = False
+for i, line in enumerate(lines):
+    if line.lstrip().startswith("```"):
+        fence = not fence
+        continue
+    if fence:
+        continue
+    m = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
+    if m:
+        heads.append((i, len(m.group(1)), m.group(2).strip()))
+hit = next((h for h in heads if norm(h[2]) == target), None)
+if hit is None:
+    hit = next((h for h in heads if target in norm(h[2])), None)
+if hit is None:
+    print(f"crss: handoff: no section matching {want!r} in {path}", file=sys.stderr)
+    if heads:
+        print("sections: " + ", ".join(h[2] for h in heads), file=sys.stderr)
+    sys.exit(1)
+start, level, _ = hit
+end = next((h[0] for h in heads if h[0] > start and h[1] <= level), len(lines))
+out = lines[start:end]
+while out and not out[-1].strip():
+    out.pop()
+print("\n".join(out))
+PY
+}
+
 c=${1:-help}; [ $# -gt 0 ] && shift
 if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then if [ "$c" != _loop ]; then usage; exit 0; fi; fi
 case $c in
@@ -805,6 +958,8 @@ case $c in
   send) cmd_send "$@" ;;
   restart) cmd_restart "$@" ;;
   reap) cmd_reap "$@" ;;
+  fable) cmd_fable "$@" ;;
+  handoff) cmd_handoff "$@" ;;
   help | -h | --help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
