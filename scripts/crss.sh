@@ -11,7 +11,8 @@ CRSS_CLAUDE=${CRSS_CLAUDE:-claude}
 
 usage() {
   cat <<'H'
-crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [-- extra claude args]
+crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [--via-swarm [--lane L] [--wait]] [-- extra claude args]
+crss spawn NAME DIR --via-swarm [--brief FILE] [--lane L] [--wait]   queue a swarm brief (source: caller; async unless --wait)
 crss up [NAME...]                 start sessions that have an env file but no tmux session
 crss compact-idle [NAME...]       compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it; skips a typed draft; off: CRSS_NO_PRECOMPACT_SWEEP; knobs CRSS_PRECOMPACT_SWEEP_FROM/_TO, CRSS_PRECOMPACT_TOKENS)
 crss ls [NAME...] [--json]        NAME STATUS VERSION SID DIR TITLE (also ah_* sessions started by other tools); --json adds by (who spawned it); exit 2 for an unknown NAME
@@ -216,15 +217,35 @@ caller() { # who runs this: a given name, the caller's conversation id, or the s
   printf '%s\n' "${by//[[:space:]]/ }" # printf: echo would eat a value like -n
 }
 
+swarm_cli() { local sw=${CRSS_SWARM:-swarm}; command -v "$sw" >/dev/null 2>&1 || return 1; "$sw" "$@"; }
+swarm_job() { # NAME: a swarm job when no crss session has that name
+  [ -n "$1" ] || return 1
+  local o
+  o=$(swarm_cli ls --json 2>/dev/null) || return 1
+  [[ $o == *"\"$1\""* ]]
+}
+
+spawn_via_swarm() { # NAME DIR LANE WAIT BRIEF [TASK...]
+  local n=$1 dir=$2 lane=${3:-any} wait=$4 brief=$5 body src by
+  shift 5
+  command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "via-swarm: swarm CLI not found (set CRSS_SWARM)"
+  if [ -n "$brief" ]; then body=$(<"$brief"); elif [ $# -gt 0 ]; then body="$*"; else die "via-swarm: give --brief FILE or a task after --"; fi
+  [ -n "$body" ] || die "via-swarm: empty task"
+  by=$(caller); src=${by:-claude}; src=${src//[^A-Za-z0-9._-]/-}
+  printf 'cwd: %s\nlane: %s\nsource: %s\n\n%s\n' "$dir" "$lane" "$src" "$body" | swarm_cli add /dev/stdin --id "$n" || die "via-swarm: swarm add failed for $n"
+  if [ -n "$by" ]; then swarm_cli notify add "$n" --to "$by" >/dev/null || echo "crss: via-swarm: wake not registered for $n" >&2; else swarm_cli notify add "$n" >/dev/null || echo "crss: via-swarm: wake not registered for $n" >&2; fi
+  if [ -n "$wait" ]; then swarm_cli wait "$n" --json; fi
+}
+
 has_model() { local a; for a; do case $a in --model | --model=*) return 0 ;; esac; done; return 1; }
 
 cmd_spawn() {
-  local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' extra=() args=() sid nm=${CRSS_NAMES:-auto}
+  local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' via='' vwait='' lane='' extra=() args=() sid nm=${CRSS_NAMES:-auto}
   [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
   [ -d "$dir" ] || die "no such dir: $dir"
   shift 2
   while [ $# -gt 0 ]; do
-    case $1 in --model | --effort | --title | --brief) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
+    case $1 in --model | --effort | --title | --brief | --lane) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
     case $1 in
       --model) model=$2; shift 2 ;;
       --effort) effort=$2; shift 2 ;;
@@ -232,6 +253,9 @@ cmd_spawn() {
       --worktree) wt=1; shift ;;
       --code-mode) cm=1; shift ;;
       --brief) brief=$2; { [ -r "$brief" ] && [ ! -d "$brief" ]; } || die "cannot read $brief"; shift 2 ;;
+      --via-swarm) via=1; shift ;;
+      --wait) vwait=1; shift ;;
+      --lane) lane=$2; shift 2 ;;
       --) shift; extra=("$@"); break ;;
       *) die "unknown option: $1" ;;
     esac
@@ -240,6 +264,10 @@ cmd_spawn() {
   [[ $title != -* ]] || die "--title cannot start with '-'" # claude would read it as an option
   if [ -n "$title" ]; then nm=auto; fi
   dir=$(cd -- "$dir" && pwd -P)
+  if [ -n "$via" ]; then
+    spawn_via_swarm "$n" "$dir" "$lane" "$vwait" "$brief" "${extra[@]}"
+    return 0
+  fi
   mkdir -p "$CRSS_STATE"
   local lockfd
   if command -v flock >/dev/null 2>&1; then
@@ -512,7 +540,7 @@ cmd_adopt() { # SID NAME [DIR]
 }
 
 cmd_ls() {
-  local n r st v x json='' filt=() rows='' rc=0 a b c d e f g all='' hrs=30 tmp='' orows=''
+  local n r st v x json='' filt=() rows='' rc=0 a b c d e f g all='' hrs=30 tmp='' orows='' orig=("$@")
   while [ $# -gt 0 ]; do
     case $1 in
       --json) json=1 ;; --all) all=1 ;; --tmp) all=1 tmp=1 ;;
@@ -523,6 +551,10 @@ cmd_ls() {
     shift
   done
   [ -z "$all" ] || [ ${#filt[@]} -eq 0 ] || die "ls: --all takes no NAME"
+  if [ ${#filt[@]} -gt 0 ]; then
+    local miss=1; for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || tm has-session -t "=ah_$a" 2>/dev/null || continue; miss=''; break; done
+    if [ -n "$miss" ] && swarm_job "${filt[0]}"; then swarm_cli ls "${orig[@]}"; return; fi
+  fi
   want() { [ ${#filt[@]} -eq 0 ] || [[ " ${filt[*]} " == *" $1 "* ]]; }
   for n in $(names); do
     want "$n" || continue
@@ -560,6 +592,7 @@ cmd_peek() { # exit 2 when there is no such session
   local n=${1:-} k=${2:-30} st=down t
   [ $# -le 2 ] || { echo "crss: usage: crss peek NAME [LINES]" >&2; return 2; }
   [[ $k =~ ^[0-9]{1,7}$ ]] || { echo "crss: peek: LINES must be a non-negative number" >&2; return 2; }
+  if ! known "$n" 2>/dev/null && swarm_job "$n"; then swarm_cli peek "$@"; return; fi
   known "$n" || return 2
   if tm has-session -t "=ah_$n" 2>/dev/null; then st=$(status_of "$n"); st=${st:-?}; fi
   t=$(title_of "$n"); echo "$n $st ${t:--}"
@@ -567,12 +600,14 @@ cmd_peek() { # exit 2 when there is no such session
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
 cmd_wait() {
-  local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2}
+  local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2} orig=("$@")
   declare -A idl=() last=()
   while [ $# -gt 0 ]; do case $1 in --timeout) to=${2:-}; shift; [ $# -eq 0 ] || shift ;; *) ns+=("$1"); shift ;; esac; done
   if [ ${#ns[@]} -eq 0 ] || ! [[ $to =~ ^[0-9]{1,9}$ ]]; then echo "crss: usage: crss wait NAME... [--timeout SECONDS]" >&2; return 2; fi
   to=$((10#$to))
   [[ $poll =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_POLL: $poll" >&2; return 2; }
+  local miss=1; for n in "${ns[@]}"; do known "$n" 2>/dev/null || continue; miss=''; break; done
+  if [ -n "$miss" ] && swarm_job "${ns[0]}"; then swarm_cli wait "${orig[@]}"; return; fi
   for n in "${ns[@]}"; do known "$n" || return 2; done # a misspelled name is not a session that went down
   sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || compgen -G "$HOME/.claude/projects/*/$(field "$1" sessionId).jsonl" >/dev/null; }
   while :; do
@@ -674,7 +709,8 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw=''
+  local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw='' orig=("$@")
+  if ! known "$n" 2>/dev/null && swarm_job "$n"; then swarm_cli send "${orig[@]}"; return; fi
   known "$n" || return 2
   shift
   while [ $# -gt 0 ]; do
