@@ -809,7 +809,7 @@ cmd_fable() {
   [ $uses -eq 1 ] || die "fable: usage: crss fable --uses [--since D] [--file F]"
   [ -n "$file" ] || file=$(dirname "$cfg")/fable-ledger.md
   [ -f "$file" ] || die "fable: no ledger at $file"
-  python3 - "$file" "$since" <<'PY'
+  CRSS_NOW="${CRSS_NOW:-}" python3 - "$file" "$since" <<'PY'
 import os, re, signal, sys
 from datetime import date, datetime, timedelta, timezone
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
