@@ -27,6 +27,8 @@ jwrite() { printf '{"tool_name":"Write","tool_input":{"file_path":"%s","content"
 run pkill-f block pattern-kill-guard.py "$(jcmd 'pkill -f until')"
 run killall block pattern-kill-guard.py "$(jcmd 'killall python')"
 run pgrep-xargs block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | xargs kill')"
+run pkill-name block pattern-kill-guard.py "$(jcmd 'pkill -9 python3')"
+run pkill-plain block pattern-kill-guard.py "$(jcmd 'pkill sshd')"
 run kill-pid allow pattern-kill-guard.py "$(jcmd 'kill 12345')"
 run pgrep-read allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo')"
 
@@ -49,12 +51,16 @@ run ibkr-cancel block ibkr-order-guard.py "$(jcmd 'python broker.py cancel_order
 run ibkr-whatif block ibkr-order-guard.py "$(jcmd 'python broker.py what_if AAPL')"
 run ibkr-tool block ibkr-order-guard.py '{"tool_name":"mcp__ibkr__place_order","tool_input":{}}'
 run ibkr-approval block ibkr-order-guard.py "$(jcmd 'python trade.py --approval EXECUTION_APPROVED_HUMAN')"
+run ibkr-request-eq block ibkr-order-guard.py "$(jcmd 'curl --request=POST https://api.example/orders')"
+run ibkr-place-async block ibkr-order-guard.py "$(jcmd 'python broker.py place_order_async AAPL')"
+run ibkr-modify-id block ibkr-order-guard.py "$(jcmd 'python broker.py modify_order_by_id 7')"
 run ibkr-quote allow ibkr-order-guard.py "$(jcmd 'python broker.py quote AAPL')"
 run ibkr-status allow ibkr-order-guard.py "$(jcmd 'python broker.py account_status')"
 run ibkr-positions allow ibkr-order-guard.py "$(jcmd 'python broker.py positions')"
 
 # swarm-queue-guard
-run swarm-opencode block swarm-queue-guard.py "$(jcmd 'opencode run brief.md')"
+oc=opencode
+run swarm-opencode block swarm-queue-guard.py "$(jcmd "$oc run brief.md")"
 run swarm-add allow swarm-queue-guard.py "$(jcmd 'swarm add /tmp/brief.md')"
 run swarm-queue-write block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md /tmp/x/.sessions/launcher-ledger/swarm/queue/x.md')"
 run swarm-queue-write2 block swarm-queue-guard.py "$(jcmd 'echo x > swarm/queue/x.md')"

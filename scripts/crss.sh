@@ -92,6 +92,12 @@ rec() { local p; p=$(cpid "$1"); if [ -n "$p" ]; then cat "$HOME/.claude/session
 jf() { jq -r ".$2 // empty" <<<"$1" 2>/dev/null || true; } # RECORD-JSON KEY
 field() { jf "$(rec "$1")" "$2"; }
 working() { case $(field "$1" status) in busy | shell) return 0 ;; esac; return 1; } # shell: a shell command is running
+safe_sid() { [[ $1 =~ ^[A-Za-z0-9._-]+$ ]]; }
+transcript_of() { safe_sid "$1" || return 0; compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true; }
+num_env() { # NAME VALUE: validated decimal value without leading zeros, or 2 with a message
+  [[ $2 =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad $1: $2" >&2; return 2; }
+  printf '%s' "$((10#$2))"
+}
 # Claude's record says "shell" when a finished turn left a background command running (a waiter);
 # a command inside a turn read "busy" on CLI 2.1.325. To be safe "shell" is only reported as "parked"
 # when the transcript shows the turn is over: its last real message is an assistant one with
@@ -104,7 +110,7 @@ TPIDX=''
 tpath_of() { # SID
   [ -n "$1" ] || return 0
   if [ -n "$TPIDX" ]; then printf '%s\n' "${TPATHS[$1]:-}"; return 0; fi
-  compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true
+  transcript_of "$1"
 }
 title_for_sid() { # SID [fallback]
   local t='' f=${2:-}
@@ -383,6 +389,9 @@ swarm_job() { # NAME: a swarm job when no crss session has that name
   o=$(swarm_cli ls --json 2>/dev/null) || return 1
   [[ $o == *"\"$1\""* ]]
 }
+swarm_only() { # NAME...: none is a crss session and the first names a swarm job
+  local a; for a; do known "$a" 2>/dev/null && return 1; done; swarm_job "$1"
+}
 
 spawn_via_swarm() { # NAME DIR LANE WAIT BRIEF [TASK...]
   local n=$1 dir=$2 lane=${3:-any} wait=$4 brief=$5 body src by
@@ -588,22 +597,20 @@ PY
 
 # runs inside the pane
 cmd_loop() {
-  local n=$1 t0 a rc first p
+  local n=$1 t0 a rc first live
   set -m # claude gets its own foreground process group, so the pane reports "claude", not "bash"
   while [ -f "$(envf "$n")" ]; do
     load "$n"; t0=$SECONDS
     # claude for this id still runs outside this pane (another tmux server): wait, never start a twin
-    p=''
-    if [ ${#CMD[@]} -eq 0 ]; then p=$(live_sid "$SID"); fi
-    if [ -n "$p" ]; then
-      echo "crss: $n: session $SID is live as pid $p outside this pane; not starting a second copy"
+    if [ ${#CMD[@]} -eq 0 ] && live=$(live_sid "$SID") && [ -n "$live" ]; then
+      echo "crss: $n: session $SID is live as pid $live outside this pane; not starting a second copy"
       sleep "${CRSS_PAUSE:-5}"; continue
     fi
     if [ ${#CMD[@]} -gt 0 ]; then
       rc=0; "${CMD[@]}" || rc=$?
     else
       trust "$DIR" || echo "crss: could not pre-trust $DIR; answer the trust dialog"
-      first=1; if compgen -G "$HOME/.claude/projects/*/$SID.jsonl" >/dev/null; then first=''; fi
+      first=1; if [ -n "$(transcript_of "$SID")" ]; then first=''; fi
       a=("${ARGS[@]}")
       # NAMES=auto: a bare --remote-control lets Claude title the session (-n would stop that). The
       # flag takes an optional value, so --resume or --session-id must follow it directly.
@@ -638,7 +645,7 @@ cmd_loop() {
 # resuming a huge transcript costs a large slice of the weekly quota: say so once, then carry on
 big_transcript_note() { # SID
   local f bytes mb
-  f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true)
+  f=$(transcript_of "$1")
   [ -n "$f" ] || return 0
   bytes=$(wc -c <"$f")
   [ "$bytes" -gt $((50 * 1024 * 1024)) ] || return 0
@@ -712,10 +719,7 @@ cmd_ls() {
     shift
   done
   [ -z "$all" ] || [ ${#filt[@]} -eq 0 ] || die "ls: --all takes no NAME"
-  if [ ${#filt[@]} -gt 0 ]; then
-    local miss=1; for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || tm has-session -t "=ah_$a" 2>/dev/null || continue; miss=''; break; done
-    if [ -n "$miss" ] && swarm_job "${filt[0]}"; then swarm_cli ls "${orig[@]}"; return; fi
-  fi
+  if [ ${#filt[@]} -gt 0 ] && swarm_only "${filt[@]}"; then swarm_cli ls "${orig[@]}"; return; fi
   want() { [ ${#filt[@]} -eq 0 ] || [[ " ${filt[*]} " == *" $1 "* ]]; }
   load_ptree
   for n in $(names); do
@@ -773,7 +777,7 @@ cmd_peek() { # exit 2 when there is no such session
   local n=${1:-} k=${2:-30} st=down t
   [ $# -le 2 ] || { echo "crss: usage: crss peek NAME [LINES]" >&2; return 2; }
   [[ $k =~ ^[0-9]{1,7}$ ]] || { echo "crss: peek: LINES must be a non-negative number" >&2; return 2; }
-  if ! known "$n" 2>/dev/null && swarm_job "$n"; then swarm_cli peek "$@"; return; fi
+  if swarm_only "$n"; then swarm_cli peek "$@"; return; fi
   known "$n" || return 2
   if tm has-session -t "=ah_$n" 2>/dev/null; then st=$(status_of "$n"); st=${st:-?}; fi
   t=$(title_of "$n"); echo "$n $st ${t:--}"
@@ -787,10 +791,9 @@ cmd_wait() {
   if [ ${#ns[@]} -eq 0 ] || ! [[ $to =~ ^[0-9]{1,9}$ ]]; then echo "crss: usage: crss wait NAME... [--timeout SECONDS]" >&2; return 2; fi
   to=$((10#$to))
   [[ $poll =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_POLL: $poll" >&2; return 2; }
-  local miss=1; for n in "${ns[@]}"; do known "$n" 2>/dev/null || continue; miss=''; break; done
-  if [ -n "$miss" ] && swarm_job "${ns[0]}"; then swarm_cli wait "${orig[@]}"; return; fi
+  if swarm_only "${ns[@]}"; then swarm_cli wait "${orig[@]}"; return; fi
   for n in "${ns[@]}"; do known "$n" || return 2; done # a misspelled name is not a session that went down
-  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || compgen -G "$HOME/.claude/projects/*/$(field "$1" sessionId).jsonl" >/dev/null; }
+  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || [ -n "$(transcript_of "$(field "$1" sessionId)")" ]; }
   while :; do
     left=0
     for n in "${ns[@]}"; do
@@ -812,7 +815,7 @@ cmd_wait() {
 # answer's cache TTL (5m when it only wrote 5-minute cache entries, else 1h).
 idle_ctx() { # SESSION-ID
   local f t tok ttl
-  f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true); [ -n "$f" ] || return 1
+  f=$(transcript_of "$1"); [ -n "$f" ] || return 1
   IFS=$'\t' read -r t tok ttl < <(tail -n 400 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects] as $l
     | ($l | (map(.subtype? == "compact_boundary") | rindex(true) // -1) as $b | .[$b + 1:] | map(select(.type == "assistant" and .isSidechain != true and (.message | objects | .usage | objects)) | .message.usage) | last // {}) as $u
     | [($l | map(real) | map((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // empty) | last // 0),
@@ -835,11 +838,9 @@ box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down
 cmd_compact_idle() { # [NAME...]
   local n ns f t tok ttl age from to min
   [ -z "${CRSS_NO_PRECOMPACT:-}${CRSS_NO_PRECOMPACT_SWEEP:-}" ] || return 0
-  from=${CRSS_PRECOMPACT_SWEEP_FROM:-3000} to=${CRSS_PRECOMPACT_SWEEP_TO:-3420} min=${CRSS_PRECOMPACT_TOKENS:-120000}
-  [[ $from =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_SWEEP_FROM: $from" >&2; return 2; }
-  [[ $to =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_SWEEP_TO: $to" >&2; return 2; }
-  [[ $min =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_TOKENS: $min" >&2; return 2; }
-  from=$((10#$from)) to=$((10#$to)) min=$((10#$min))
+  from=$(num_env CRSS_PRECOMPACT_SWEEP_FROM "${CRSS_PRECOMPACT_SWEEP_FROM:-3000}") || return 2
+  to=$(num_env CRSS_PRECOMPACT_SWEEP_TO "${CRSS_PRECOMPACT_SWEEP_TO:-3420}") || return 2
+  min=$(num_env CRSS_PRECOMPACT_TOKENS "${CRSS_PRECOMPACT_TOKENS:-120000}") || return 2
   if [ $# -gt 0 ]; then local a; for a; do need "$a"; done; fi
   ns=$(names "$@") || return 1
   for n in $ns; do
@@ -867,13 +868,11 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   local n=$1 f t tok sz=0 c idle=3600 min=120000 wait=900
   [ -z "${CRSS_NO_PRECOMPACT:-}" ] || return 0
   [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || return 0
-  idle=${CRSS_PRECOMPACT_IDLE:-3600} min=${CRSS_PRECOMPACT_TOKENS:-120000} wait=${CRSS_PRECOMPACT_WAIT:-900}
-  [[ $idle =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_IDLE: $idle" >&2; return 2; }
-  [[ $min =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_TOKENS: $min" >&2; return 2; }
-  [[ $wait =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_WAIT: $wait" >&2; return 2; }
-  idle=$((10#$idle)) min=$((10#$min)) wait=$((10#$wait))
+  idle=$(num_env CRSS_PRECOMPACT_IDLE "${CRSS_PRECOMPACT_IDLE:-3600}") || return 2
+  min=$(num_env CRSS_PRECOMPACT_TOKENS "${CRSS_PRECOMPACT_TOKENS:-120000}") || return 2
+  wait=$(num_env CRSS_PRECOMPACT_WAIT "${CRSS_PRECOMPACT_WAIT:-900}") || return 2
   [[ $(<"$2") != /* ]] || return 0 # a slash command is not a task: /compact, /clear, /rename run as they are
-  f=$(compgen -G "$HOME/.claude/projects/*/$3.jsonl" | head -1 || true); [ -n "$f" ] || return 0
+  f=$(transcript_of "$3"); [ -n "$f" ] || return 0
   IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
   [ $(($(date +%s) - t)) -ge "$idle" ] && [ "${tok:-0}" -ge "$min" ] || return 0
   echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
@@ -891,7 +890,7 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw='' orig=("$@")
-  if ! known "$n" 2>/dev/null && swarm_job "$n"; then swarm_cli send "${orig[@]}"; return; fi
+  if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
   known "$n" || return 2
   shift
   while [ $# -gt 0 ]; do
@@ -918,7 +917,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ "$before" = waiting ] && { echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
   [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || return 2
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then # transcript size before the paste, for local_cmd
-    cw=${BASH_REMATCH[1]}; tf=$(compgen -G "$HOME/.claude/projects/*/$sid0.jsonl" | head -1 || true); [ -z "$tf" ] || sz=$(wc -c <"$tf")
+    cw=${BASH_REMATCH[1]}; tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf")
   fi
   paste_to "$n" "$tmp" || { echo "crss: $n: could not paste the message; nothing sent" >&2; return 2; }
   case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
@@ -936,7 +935,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) echo delivered; return 0 ;; esac
     if [ -n "$s" ] && [ "$s" != "$sid0" ]; then follow "$s"; echo delivered; return 0; fi
     if [ -n "$want" ] && [ "$(title_of "$n" "$s")" = "$want" ]; then echo delivered; return 0; fi
-    [ -z "$cw" ] || [ -n "$tf" ] || tf=$(compgen -G "$HOME/.claude/projects/*/$s.jsonl" | head -1 || true) # no transcript before the paste: a file found now is all new
+    [ -z "$cw" ] || [ -n "$tf" ] || tf=$(transcript_of "$s") # no transcript before the paste: a file found now is all new
     if [ -n "$tf" ] && local_cmd "$tf" "$sz" "$cw"; then return 0; fi
     sleep 0.25
   done
