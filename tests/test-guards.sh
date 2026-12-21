@@ -27,6 +27,8 @@ jwrite() { printf '{"tool_name":"Write","tool_input":{"file_path":"%s","content"
 run pkill-f block pattern-kill-guard.py "$(jcmd 'pkill -f until')"
 run killall block pattern-kill-guard.py "$(jcmd 'killall python')"
 run pgrep-xargs block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | xargs kill')"
+run pkill-name block pattern-kill-guard.py "$(jcmd 'pkill -9 python3')"
+run pkill-plain block pattern-kill-guard.py "$(jcmd 'pkill sshd')"
 run kill-pid allow pattern-kill-guard.py "$(jcmd 'kill 12345')"
 run pgrep-read allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo')"
 
