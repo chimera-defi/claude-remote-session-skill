@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""15 unit tests for the pre-wake filter (stdlib only)."""
+"""Unit tests for the pre-wake filter (stdlib only)."""
 import inspect, pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 import pre_wake_filter as pwf
@@ -97,6 +97,17 @@ def test_15_partial_ack_only_unacked_rows():
     rows = [row(1, acked=True), row(2), row(3, acknowledged_at=900), row(4)]
     dec, sent = tick(pwf.new_state(), req(rows), NOW)
     assert dec.action == "wake" and len(sent) == 1 and [r["sequence"] for r in sent[0].rows] == [2, 4]
+
+def test_16_acked_while_pending_not_woken():
+    state = pwf.new_state()
+    _, s1 = tick(state, req([row(1)]), 1000)
+    d2, s2 = tick(state, req([row(2)]), 1100)
+    assert len(s1) == 1 and d2.action == "pending" and not s2
+    dec, sent = tick(state, req([row(2, acked_at=1150)]), 1200)
+    assert dec.action == "skip" and not sent and "s1" not in state["pending"]
+    dec3, sent3 = tick(state, req([row(3)]), 1700)
+    assert dec3.action == "wake" and [[r["sequence"] for r in w.rows] for w in sent3] == [[3]]
+
 
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":

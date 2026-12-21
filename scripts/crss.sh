@@ -69,7 +69,8 @@ rec() { local p; p=$(cpid "$1"); if [ -n "$p" ]; then cat "$HOME/.claude/session
 jf() { jq -r ".$2 // empty" <<<"$1" 2>/dev/null || true; } # RECORD-JSON KEY
 field() { jf "$(rec "$1")" "$2"; }
 working() { case $(field "$1" status) in busy | shell) return 0 ;; esac; return 1; } # shell: a shell command is running
-transcript_of() { compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true; }
+safe_sid() { [[ $1 =~ ^[A-Za-z0-9._-]+$ ]]; }
+transcript_of() { safe_sid "$1" || return 0; compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true; }
 num_env() { # NAME VALUE: validated decimal value without leading zeros, or 2 with a message
   [[ $2 =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad $1: $2" >&2; return 2; }
   printf '%s' "$((10#$2))"
@@ -453,7 +454,7 @@ cmd_loop() {
       rc=0; "${CMD[@]}" || rc=$?
     else
       trust "$DIR" || echo "crss: could not pre-trust $DIR; answer the trust dialog"
-      first=1; if compgen -G "$HOME/.claude/projects/*/$SID.jsonl" >/dev/null; then first=''; fi
+      first=1; if [ -n "$(transcript_of "$SID")" ]; then first=''; fi
       a=("${ARGS[@]}")
       # NAMES=auto: a bare --remote-control lets Claude title the session (-n would stop that). The
       # flag takes an optional value, so --resume or --session-id must follow it directly.
@@ -614,7 +615,7 @@ cmd_wait() {
   [[ $poll =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_POLL: $poll" >&2; return 2; }
   if swarm_only "${ns[@]}"; then swarm_cli wait "${orig[@]}"; return; fi
   for n in "${ns[@]}"; do known "$n" || return 2; done # a misspelled name is not a session that went down
-  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || compgen -G "$HOME/.claude/projects/*/$(field "$1" sessionId).jsonl" >/dev/null; }
+  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || [ -n "$(transcript_of "$(field "$1" sessionId)")" ]; }
   while :; do
     left=0
     for n in "${ns[@]}"; do

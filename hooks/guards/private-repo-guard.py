@@ -6,6 +6,9 @@ from _hook import command, deny, payload, tool
 
 MSG = "gh repo create needs --private; new GitHub repos start private (only the operator publicizes after leak scan and review)"
 VALUE_FLAGS = {"-R", "--repo", "--hostname", "-h", "--org", "-o"}
+CREATE_VALUE_FLAGS = {"-d", "--description", "-g", "--gitignore", "-h", "--homepage",
+                      "-l", "--license", "-r", "--remote", "-s", "--source",
+                      "-t", "--team", "-p", "--template"}
 
 
 def create_arg_list(cmd):
@@ -22,7 +25,7 @@ def create_arg_list(cmd):
         j = i + 1
         while j < len(toks) and toks[j].startswith("-"):
             j += 2 if toks[j] in VALUE_FLAGS else 1
-        if j + 1 < len(toks) and toks[j] == "repo" and toks[j + 1] == "create":
+        if j + 1 < len(toks) and toks[j] == "repo" and toks[j + 1] in ("create", "new"):
             rest = []
             k = j + 2
             while k < len(toks) and toks[k] not in (";", "&&", "||", "|", "&"):
@@ -32,6 +35,17 @@ def create_arg_list(cmd):
     return found
 
 
+def visibility_flags(tokens):
+    seen, i = [], 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t == "--":
+            break
+        seen.append(t)
+        i += 2 if t in CREATE_VALUE_FLAGS else 1
+    return seen
+
+
 def main():
     p = payload()
     name, args = tool(p)
@@ -39,7 +53,8 @@ def main():
         return
     cmd = command(args)
     for rest in create_arg_list(cmd):
-        if "--private" not in rest or "--public" in rest:
+        flags = visibility_flags(rest)
+        if "--private" not in flags or "--public" in flags:
             deny(MSG)
 
 
