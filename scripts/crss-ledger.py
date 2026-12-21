@@ -10,9 +10,11 @@ Subcommands (all stdlib, read each ledger once):
 
 Env: LAUNCHER_LEDGER, CRSS_HOME, CRSS_TOOL_INDEX, CRSS_REPEATS, CRSS_STATE, CRSS_NAME.
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, json, os, re, signal, subprocess, sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 H = os.path.expanduser("~")
 LEDGER = Path(os.environ.get("LAUNCHER_LEDGER") or f"{H}/.sessions/launcher-ledger")
@@ -133,6 +135,9 @@ def cmd_asks(args):
     except ValueError as e:
         print(f"crss asks: {path}: bad JSON: {e}", file=sys.stderr)
         return 1
+    except RecursionError:
+        print(f"crss asks: {path}: bad JSON: nesting too deep", file=sys.stderr)
+        return 1
     if not isinstance(records, list):
         print(f"crss asks: {path}: expected a JSON array", file=sys.stderr)
         return 1
@@ -151,7 +156,8 @@ def cmd_asks(args):
 
     def key(row):
         m = re.match(r"(\d+)", row[0])
-        return (int(m.group(1)) if m else 0, row[0])
+        d = (m.group(1).lstrip("0") or "0") if m else "0"
+        return (len(d), d, row[0])
 
     rows.sort(key=key, reverse=True)
     total = sum(1 for r in records if isinstance(r, dict) and r.get("open_status"))

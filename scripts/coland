@@ -15,6 +15,7 @@ COLAND_ROUTING (landing.tests by repo name).
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +25,12 @@ ROUTING = Path(os.environ.get("COLAND_ROUTING") or Path.home() / ".config/crss/r
 
 
 def run(args, cwd=None, timeout=1800):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    try:
+        return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", f"timed out after {timeout}s")
+    except OSError as e:
+        return subprocess.CompletedProcess(args, 127, "", str(e))
 
 
 def git(repo, *args, check=True):
@@ -35,6 +41,8 @@ def git(repo, *args, check=True):
 
 
 def resolve_repo(arg):
+    if not arg or not arg.strip():
+        raise SystemExit(f"coland: not a git repo: {arg}")
     for c in (Path(arg).expanduser(), Path.home() / "workspace" / arg, Path.home() / ".sessions" / arg):
         if c.is_dir() and run(["git", "-C", str(c), "rev-parse", "--git-dir"]).returncode == 0:
             return c.resolve()
@@ -48,7 +56,7 @@ def test_cmd(repo, opt):
         return os.environ["COLAND_TEST"]
     try:
         cfg = json.loads(ROUTING.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     tests = ((cfg.get("landing") or {}).get("tests") or {}) if isinstance(cfg, dict) else {}
     return tests.get(repo.name) or tests.get(str(repo))
@@ -88,6 +96,13 @@ def main(argv=None):
     ap.add_argument("--test", default=None)
     a = ap.parse_args(argv)
 
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.tag) or ".." in a.tag or a.tag.endswith("."):
+        raise SystemExit(f"refused: bad tag: {a.tag!r}")
+    if not a.base or a.base.startswith("-"):
+        raise SystemExit(f"refused: bad base: {a.base!r}")
+    for lane in a.lanes:
+        if not lane or lane.startswith("-"):
+            raise SystemExit(f"refused: bad lane: {lane!r}")
     repo = resolve_repo(a.repo)
     if git(repo, "status", "--porcelain").stdout.strip():
         raise SystemExit(f"refused: {repo.name} working tree is dirty")
@@ -101,12 +116,16 @@ def main(argv=None):
     wt = SWARM / "work" / f"coland-{a.tag}"
     if wt.exists():
         raise SystemExit(f"refused: {wt} exists (remove it or pick a new tag)")
-    wt.parent.mkdir(parents=True, exist_ok=True)
     branch = f"land/{repo.name}-{a.tag}"
-    if a.pr:
-        git(repo, "worktree", "add", "-q", "-b", branch, str(wt), a.base)
-    else:
-        git(repo, "worktree", "add", "-q", "--detach", str(wt), a.base)
+    try:
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        if a.pr:
+            git(repo, "worktree", "add", "-q", "-b", branch, str(wt), a.base)
+        else:
+            git(repo, "worktree", "add", "-q", "--detach", str(wt), a.base)
+    except (RuntimeError, subprocess.SubprocessError, OSError) as e:
+        print(f"coland: {e}", file=sys.stderr)
+        return 1
 
     ok = False
     try:
@@ -120,7 +139,10 @@ def main(argv=None):
         cmd = test_cmd(repo, a.test)
         tail = "skipped (no test)"
         if cmd:
-            t = subprocess.run(cmd, shell=True, cwd=str(wt), capture_output=True, text=True, timeout=1800)
+            try:
+                t = subprocess.run(cmd, shell=True, cwd=str(wt), capture_output=True, text=True, timeout=1800)
+            except (subprocess.SubprocessError, OSError) as e:
+                raise RuntimeError(f"test `{cmd}` failed: {e}")
             out = (t.stdout + t.stderr).strip().splitlines()
             tail = out[-1][-160:] if out else f"rc={t.returncode}"
             if t.returncode:
@@ -156,7 +178,7 @@ def main(argv=None):
         print(receipt)
         ok = True
         return 0
-    except RuntimeError as e:
+    except (RuntimeError, subprocess.SubprocessError, OSError) as e:
         print(f"coland: {e}", file=sys.stderr)
         print(f"coland: worktree kept at {wt}", file=sys.stderr)
         return 1

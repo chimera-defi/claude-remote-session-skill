@@ -414,6 +414,7 @@ cmd_spawn() {
   shift 2
   while [ $# -gt 0 ]; do
     case $1 in --model | --effort | --title | --brief | --lane) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
+    case $1 in --model | --effort | --brief | --lane) [[ $2 != -* ]] || die "$1 needs a value" ;; esac
     case $1 in
       --model) model=$2; shift 2 ;;
       --effort) effort=$2; shift 2 ;;
@@ -432,6 +433,7 @@ cmd_spawn() {
   [[ $title != -* ]] || die "--title cannot start with '-'" # claude would read it as an option
   if [ -n "$title" ]; then nm=auto; fi
   dir=$(cd -- "$dir" && pwd -P)
+  if [ -z "$via" ] && { [ -n "$vwait" ] || [ -n "$lane" ]; }; then die "--lane and --wait need --via-swarm"; fi
   if [ -n "$via" ]; then
     spawn_via_swarm "$n" "$dir" "$lane" "$vwait" "$brief" "${extra[@]}"
     return 0
@@ -905,6 +907,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     esac
   done
   [ -n "$f" ] || [ $# -gt 0 ] || { echo "crss: usage: crss send NAME (TEXT... | --file F)" >&2; return 2; }
+  [ -z "$f" ] || [ $# -eq 0 ] || { echo "crss: send: --file takes no TEXT" >&2; return 2; }
   [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "crss: cannot read $f" >&2; return 2; }
   tm has-session -t "=ah_$n" 2>/dev/null || { echo "crss: $n is down (crss up $n)" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN

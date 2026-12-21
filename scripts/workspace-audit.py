@@ -9,6 +9,8 @@ when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=m
 the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
 import calendar, hashlib, json, math, os, re, shlex, signal, subprocess, sys, tempfile, time
 from pathlib import Path
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 H = Path.home()
 WS = Path(os.environ.get("CRSS_AUDIT_WORKSPACE", H / "workspace")); SESS = Path(os.environ.get("CRSS_AUDIT_SESSIONS", H / ".sessions"))
 OUT = Path(os.environ.get("CRSS_AUDIT_OUT", SESS / "launcher-ledger/WORKSPACE_AUDIT.md"))
@@ -32,7 +34,7 @@ def load_live():
         return [], False
     try:
         data = json.loads(r.stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         return [], False
     if not isinstance(data, list) or not data:
         return [], False
@@ -510,7 +512,7 @@ try:
             and isinstance(pr["repository"].get("nameWithOwner"), str)
             for pr in prs):
         prs = None
-except (OSError, ValueError):
+except (OSError, ValueError, RecursionError):
     prs = None
 
 for pr in prs or []:
@@ -552,6 +554,12 @@ tmp = None
 try:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=OUT.name + ".", suffix=".tmp", dir=str(OUT.parent))
+except OSError as e:
+    print(f"workspace-audit: cannot write report {OUT}: {e}", file=sys.stderr)
+    raise SystemExit(1)
+try:
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=OUT.name + ".", suffix=".tmp", dir=str(OUT.parent))
     with os.fdopen(fd, "w") as f:
         os.fchmod(f.fileno(), 0o600)
         f.write("\n".join(md) + "\n")
@@ -561,7 +569,7 @@ except BaseException as e:
         try: os.unlink(tmp)
         except OSError: pass
     if isinstance(e, OSError):
-        print(f"workspace-audit: cannot write {OUT}: {e}", file=sys.stderr)
+        print(f"workspace-audit: cannot write report {OUT}: {e}", file=sys.stderr)
         raise SystemExit(1)
     raise
 print("\n".join(md))
