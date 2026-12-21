@@ -151,12 +151,30 @@ def pre_wake_filter(request, state=None, *, now=None, dry_run=True, send=None, l
     return _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
 
 
+def _prune_acked(work, session, box, rows, now):
+    entry = _entry(work, session, "mailbox", mailbox=box)
+    if not entry: return
+    by_seq = {_seq(r): r for r in rows if _seq(r) is not None}
+    acked_now = [r for r in rows if _acked(r, now)]
+    keep = []
+    for r in entry.get("rows", []):
+        seq = _seq(r)
+        if seq is not None:
+            cur = by_seq.get(seq)
+            if cur is not None and _acked(cur, now): continue
+        elif any(r == a for a in acked_now): continue
+        if not _acked(r, now): keep.append(r)
+    entry["rows"] = keep
+    if not keep: _drop(work, session, entry)
+
+
 def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher):
     err = _owner_err(req, registry)
     if err: return Decision("report", err, [], launcher, dry_run)
     box, owner, session = req["mailbox"], req["owner"], req["session"]
     rows = list(req.get("rows") or [])
     if not rows and _seq(req) is not None: rows = [dict(req)]
+    _prune_acked(work, session, box, rows, now)
     open_asks = set(open_asks or req.get("open_asks") or work.get("open_asks") or ())
     last_seq = work["last_seq"].get(box, 0)
     delivered = set(work["delivered"].get(box) or ())
