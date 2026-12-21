@@ -330,8 +330,7 @@ def shell_word(cmd, i):
         if c == "\\":
             j += 2; continue
         if c == "'" and not quoted:
-            k = cmd.find("'", j + 1)
-            j = n if k < 0 else k + 1; continue
+            j = skip_sq(cmd, j); continue
         if c == '"':
             quoted = not quoted; j += 1; continue
         if cmd.startswith("$(", j):
