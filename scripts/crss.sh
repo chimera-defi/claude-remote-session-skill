@@ -51,18 +51,59 @@ names() {
 }
 
 # claude pid: the pane process or a descendant that has a session record
+declare -A _KIDS=()
+_PTREE_OK=0
+_load_ptree() { # one ps for every cpid lookup in this shell (child shells inherit the map)
+  [ "$_PTREE_OK" = 1 ] && return 0
+  local p pp
+  _KIDS=()
+  while read -r p pp; do
+    [ -n "$p" ] || continue
+    _KIDS[$pp]+=" $p"
+  done < <(ps -e -o pid=,ppid= 2>/dev/null || true)
+  _PTREE_OK=1
+}
+declare -a _TMLIST=()
+declare -A _TMSESS=() _TMPP=() _TMPATH=()
+_TMSNAP=0
+_load_tmsnap() { # one list-sessions + one list-panes per ls invocation
+  local s win pane pid path
+  _TMLIST=() _TMSESS=() _TMPP=() _TMPATH=()
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    _TMLIST+=("$s"); _TMSESS[$s]=1
+  done < <(tm list-sessions -F '#S' 2>/dev/null || true)
+  while read -r s win pane pid path; do
+    [ -n "$s" ] && [ "$win" = 1 ] && [ "$pane" = 1 ] && { _TMPP[$s]=$pid; _TMPATH[$s]=$path; }
+  done < <(tm list-panes -a -F '#S #{window_active} #{pane_active} #{pane_pid} #{pane_current_path}' 2>/dev/null || true)
+  _TMSNAP=1
+}
 cpid() {
-  local pp c g kids
-  pp=$(tm display-message -p -t "=ah_$1:" '#{pane_pid}' 2>/dev/null) || return 0
+  local pp c g kids grand
+  # snapshots (_TMSNAP/_PTREE_OK) are loaded only by short single-pass commands (ls, up,
+  # compact-idle): wait/send/restart poll for minutes and must see a respawned claude
+  if [ "$_TMSNAP" = 1 ] && [ -n "${_TMPP[ah_$1]:-}" ]; then pp=${_TMPP[ah_$1]:-}; else pp=$(tm display-message -p -t "=ah_$1:" '#{pane_pid}' 2>/dev/null) || return 0; fi
   [ -n "$pp" ] || return 0
-  kids=$(pgrep -P "$pp" || true)
-  for c in "$pp" $kids $(for g in $kids; do pgrep -P "$g" || true; done); do
+  if [ "$_PTREE_OK" = 1 ]; then
+    kids=${_KIDS[$pp]:-}
+    grand=''
+    for g in $kids; do grand+=" ${_KIDS[$g]:-}"; done
+  else
+    kids=$(pgrep -P "$pp" || true)
+    grand=$(for g in $kids; do pgrep -P "$g" || true; done)
+  fi
+  for c in "$pp" $kids $grand; do
     if [ -f "$HOME/.claude/sessions/$c.json" ]; then echo "$c"; return 0; fi
   done
   return 0
 }
 rec() { local p; p=$(cpid "$1"); if [ -n "$p" ]; then cat "$HOME/.claude/sessions/$p.json" 2>/dev/null || true; fi; }
 jf() { jq -r ".$2 // empty" <<<"$1" 2>/dev/null || true; } # RECORD-JSON KEY
+rec_fields() { # RECORD-JSON; sets RF_ST RF_V RF_X without splitting tabs or newlines
+  local -a f=()
+  mapfile -d '' -t f < <(jq -j '(.status // ""), "\u0000", (.version // ""), "\u0000", (.sessionId // "")' <<<"$1" 2>/dev/null || true)
+  RF_ST=${f[0]:-}; RF_V=${f[1]:-}; RF_X=${f[2]:-}
+}
 field() { jf "$(rec "$1")" "$2"; }
 working() { case $(field "$1" status) in busy | shell) return 0 ;; esac; return 1; } # shell: a shell command is running
 # Claude's record says "shell" when a finished turn left a background command running (a waiter);
@@ -76,7 +117,7 @@ status_of() { # NAME [record json]
   local r=${2-$(rec "$1")} st f
   st=$(jf "$r" status)
   if [ "$st" = shell ]; then
-    f=$(compgen -G "$HOME/.claude/projects/*/$(jf "$r" sessionId).jsonl" | head -1 || true)
+    transcript_path "$(jf "$r" sessionId)"; f=$TP
     # a half-written last line is dropped by fromjson?, so an older message could be read: stay shell
     [ -z "$f" ] || [ -n "$(tail -c1 "$f")" ] || [ "$(tail -n 200 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects | real] | last | .message.stop_reason? // empty' 2>/dev/null || true)" != end_turn ] || st=parked
   fi
@@ -97,25 +138,49 @@ local_cmd() { # FILE BYTES-BEFORE /WORD
   o=${t#*<local-command-stdout>}; o=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' <<<"${o%%</local-command-stdout>*}" | grep -m1 '[^[:space:]]' || true)
   [ -z "$o" ] || echo "  ${o:0:200}"
 }
-# title from a transcript file: latest custom title, else latest AI title, else the fallback
-title_file() { # FILE [FALLBACK]
+# transcript path for a session id, cached per shell; TP is empty when there is none
+declare -A _TPATH=() _TSEEN=()
+transcript_path() {
+  local a; TP=''
+  [ -n "${1:-}" ] || return 0
+  if [ -n "${_TSEEN[$1]:-}" ]; then TP=${_TPATH[$1]:-}; return 0; fi
+  a=("$HOME/.claude/projects"/*/"$1.jsonl")
+  TP=${a[0]:-}
+  # cache hits only: a transcript that appears mid-command (crss wait) must be found next time
+  [ -n "$TP" ] && [ -f "$TP" ] || { TP=''; return 0; }
+  _TPATH[$1]=$TP; _TSEEN[$1]=1
+  return 0
+}
+# title from a transcript file: latest custom title, else latest AI title, else the fallback; sets _TOUT
+title_from_file() { # FILE [FALLBACK]
   local t=${2:-} ls=''
-  [ -f "$1" ] || { t=${t//[$'\t\n']/ }; printf '%s\n' "${t//[[:cntrl:]]/ }"; return 0; }
+  [ -f "$1" ] || { t=${t//[$'\t\n']/ }; _TOUT=${t//[[:cntrl:]]/ }; return 0; }
   ls=$(tail -n 400 "$1" | { grep -E '^\{"type":"(custom|ai)-title"' || true; } || true)
   [ -z "$ls" ] || t=$(jq -rRn '[inputs | fromjson?] | (map(.customTitle // empty) | last) // (map(.aiTitle // empty) | last) // empty' <<<"$ls" 2>/dev/null || true)
-  t=${t:-${2:-}}; t=${t//[$'\t\n']/ }; printf '%s\n' "${t//[[:cntrl:]]/ }"
+  t=${t:-${2:-}}; t=${t//[$'\t\n']/ }; _TOUT=${t//[[:cntrl:]]/ }
+}
+title_file() { # FILE [FALLBACK]
+  title_from_file "$1" "${2-}"; printf '%s\n' "$_TOUT"
+}
+title_for() { # SID [fallback]; sets _TOUT
+  transcript_path "${1:-}"
+  title_from_file "$TP" "${2-}"
 }
 # session title: from the transcript tail, else the spawn title
 title_of() { # NAME [session id]; with or without an env file
-  local SID='' TITLE='' f=''
-  if [ -f "$(envf "$1")" ]; then load "$1"; else SID=${2-$(field "$1" sessionId)}; fi
-  [ -z "$SID" ] || f=$(compgen -G "$HOME/.claude/projects/*/$SID.jsonl" | head -1 || true)
-  title_file "$f" "$TITLE"
+  local sid='' title=''
+  if [ -f "$(envf "$1")" ]; then load "$1"; sid=$SID title=$TITLE; else sid=${2-$(field "$1" sessionId)}; fi
+  title_for "$sid" "$title"
+  printf '%s\n' "$_TOUT"
 }
-by_of() { # recorded caller: a crss session's NAME, else a transcript title, else the raw value
-  local f t; [ -n "$1" ] || return 0; f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
-  if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
+by_set() { # recorded caller: a crss session's NAME, else a transcript title, else the raw value; sets _BOUT
+  local f
+  _BOUT=''
+  [ -n "$1" ] || return 0
+  f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
+  if [ -n "$f" ]; then _BOUT=$(basename "$f" .env); else title_for "$1" ''; _BOUT=${_TOUT:-$1}; fi
 }
+by_of() { by_set "$1"; [ -z "$_BOUT" ] || printf '%s\n' "$_BOUT"; }
 flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; s=${s//$'\r'/ }; printf '%s' "${s//[[:cntrl:]]/ }"; }
 paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
   tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
@@ -461,6 +526,7 @@ big_transcript_note() { # SID
 
 cmd_up() {
   local n ns cmd scope=() p
+  _load_ptree
   # own scope: stopping a unit must not kill the shared tmux server
   if [ -z "${CRSS_NO_SYSTEMD:-}" ] && command -v systemd-run >/dev/null && [ -S "/run/user/$(id -u)/bus" ]; then
     scope=(systemd-run --user --scope --quiet --collect --)
@@ -524,24 +590,33 @@ cmd_ls() {
   done
   [ -z "$all" ] || [ ${#filt[@]} -eq 0 ] || die "ls: --all takes no NAME"
   want() { [ ${#filt[@]} -eq 0 ] || [[ " ${filt[*]} " == *" $1 "* ]]; }
+  _load_ptree # one ps for all rows' cpid lookups
+  _load_tmsnap # one list-sessions + one list-panes for all rows
   for n in $(names); do
     want "$n" || continue
     ( load "$n" ) || { echo "$n: bad env file, skipped" >&2; continue; }
     load "$n"
-    if tm has-session -t "=ah_$n" 2>/dev/null; then
-      r=$(rec "$n"); st=$(status_of "$n" "$r"); v=$(jf "$r" version) # one record lookup per row: it walks the process tree
-      sync_sid "$n" "$(jf "$r" sessionId)"
-    else st=down v=; fi
-    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "$SID")	$(flat "$DIR")	@$(flat "$(by_of "$BY")")	$(flat "$(title_of "$n")")	${CODE_MODE:+ [code-mode]}"$'\n'
+    if [ -n "${_TMSESS[ah_$n]:-}" ] || tm has-session -t "=ah_$n" 2>/dev/null; then
+      r=$(rec "$n") # one record lookup per row: it walks the process tree
+      rec_fields "$r"; st=$RF_ST v=$RF_V x=$RF_X
+      [ "$st" != shell ] || st=$(status_of "$n" "$r")
+      sync_sid "$n" "$x"
+    else st=down v='' x=''; fi
+    by_set "$BY"
+    title_for "$SID" "$TITLE"
+    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "$SID")	$(flat "$DIR")	@$(flat "$_BOUT")	$(flat "$_TOUT")	${CODE_MODE:+ [code-mode]}"$'\n'
   done
-  while IFS= read -r n; do # no env file: send reaches it, restart and reap don't
+  for s in "${_TMLIST[@]}"; do # no env file: send reaches it, restart and reap don't
+    case $s in ah_*) n=${s#ah_} ;; *) continue ;; esac
     valid_name "$n" || continue
-    tm has-session -t "=ah_$n" 2>/dev/null || continue
     [ -e "$(envf "$n")" ] && continue
     want "$n" || continue
-    r=$(rec "$n"); st=$(status_of "$n" "$r"); v=$(jf "$r" version); x=$(jf "$r" sessionId)
-    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "${x:--}")	$(flat "$(tm display-message -p -t "=ah_$n:" '#{pane_current_path}')")	@	$(flat "$(title_of "$n" "$x")")"$'\n'
-  done < <(tm list-sessions -F '#S' 2>/dev/null | sed -n 's/^ah_//p')
+    r=$(rec "$n")
+    rec_fields "$r"; st=$RF_ST v=$RF_V x=$RF_X
+    [ "$st" != shell ] || st=$(status_of "$n" "$r")
+    title_for "$x" ''
+    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "${x:--}")	$(flat "${_TMPATH[ah_$n]:-}")	@	$(flat "$_TOUT")"$'\n'
+  done
   [ -z "$all" ] || orows=$(others "$hrs" "$tmp" "$(cut -f4 <<<"$rows" | tr '\n' ' ')")
   if [ -n "$json" ]; then
     printf '%s' "$rows" | jq -R -s --rawfile o <(printf '%s' "$orows") '(split("\n")[:-1] | map(split("\t") | {name:.[0], status:.[1], version:.[2], sid:.[3], dir:.[4], by:.[5][1:], title:(.[6] // "")}))
@@ -619,6 +694,7 @@ box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down
 cmd_compact_idle() { # [NAME...]
   local n ns f t tok ttl age from to min
   [ -z "${CRSS_NO_PRECOMPACT:-}${CRSS_NO_PRECOMPACT_SWEEP:-}" ] || return 0
+  _load_ptree
   from=${CRSS_PRECOMPACT_SWEEP_FROM:-3000} to=${CRSS_PRECOMPACT_SWEEP_TO:-3420} min=${CRSS_PRECOMPACT_TOKENS:-120000}
   [[ $from =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_SWEEP_FROM: $from" >&2; return 2; }
   [[ $to =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_SWEEP_TO: $to" >&2; return 2; }
