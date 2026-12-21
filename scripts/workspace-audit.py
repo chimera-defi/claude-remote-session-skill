@@ -548,21 +548,15 @@ md += ["", "## Processes", ""] + lines
 md += ["", "## Lane leftovers", ""] + [f"- {o}: {x}" for o, ls in LI.items() for x in ls] + ([] if LI else ["none"])
 if prs is None:
     md.append("PR check skipped: gh unavailable or search failed.")
-tmp = None
+fd, tmp = tempfile.mkstemp(prefix=OUT.name + ".", suffix=".tmp", dir=str(OUT.parent))
 try:
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=OUT.name + ".", suffix=".tmp", dir=str(OUT.parent))
     with os.fdopen(fd, "w") as f:
         os.fchmod(f.fileno(), 0o600)
         f.write("\n".join(md) + "\n")
     os.replace(tmp, OUT)
-except BaseException as e:
-    if tmp:
-        try: os.unlink(tmp)
-        except OSError: pass
-    if isinstance(e, OSError):
-        print(f"workspace-audit: cannot write {OUT}: {e}", file=sys.stderr)
-        raise SystemExit(1)
+except BaseException:
+    try: os.unlink(tmp)
+    except OSError: pass
     raise
 print("\n".join(md))
 post = BUS_DIR and "--no-post" not in sys.argv

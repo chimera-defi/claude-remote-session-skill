@@ -22,7 +22,7 @@ patterns=(
 for f in tests/*.sh scripts/*.sh; do
   [ "$f" = tests/test-no-live-model.sh ] && continue
   for re in "${patterns[@]}"; do
-    hits=$(sed -E '/^[[:space:]]*#/d' "$f" | grep -vF "echo 'nohup agy codex exec setsid &'" | grep -vF "jcmd 'opencode run brief.md'" | grep -nE -- "$re" || true)
+    hits=$(sed -E '/^[[:space:]]*#/d' "$f" | grep -vF "echo 'nohup agy codex exec setsid &'" | grep -nE -- "$re" || true)
     [ -z "$hits" ] || { echo "FAIL $f: $hits [$re]"; fail=1; }
   done
 done

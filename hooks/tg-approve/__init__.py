@@ -1,6 +1,7 @@
 """Run as a PermissionRequest command or load as a Hermes Telegram plugin."""
 import asyncio
 import base64
+import fnmatch
 import hashlib
 import json
 import os
@@ -82,23 +83,6 @@ def ansi_decode(s):
     return "".join(out)
 
 
-def skip_esc(cmd, j, q):
-    """Index after the closing q, honoring backslash escapes; cmd[j] is the opening q."""
-    n = len(cmd); j += 1
-    while j < n:
-        if cmd[j] == "\\" and j + 1 < n:
-            j += 2; continue
-        if cmd[j] == q:
-            return j + 1
-        j += 1
-    return n
-
-
-def skip_sq(cmd, j):
-    k = cmd.find("'", j + 1)
-    return len(cmd) if k < 0 else k + 1
-
-
 def backtick(cmd, i):
     """(normalized substitution body, index after it): the body is parsed in its own context."""
     n, j = len(cmd), i + 1
@@ -119,11 +103,23 @@ def dollar_paren(cmd, i):
         if c == "\\":
             j += 2; continue
         if cmd.startswith("$'", j):
-            j = skip_esc(cmd, j + 1, "'"); continue
+            j += 2
+            while j < n and cmd[j] != "'":
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
         if c == "'":
-            j = skip_sq(cmd, j); continue
-        if c in '"`':
-            j = skip_esc(cmd, j, c); continue
+            k = cmd.find("'", j + 1)
+            j = n if k < 0 else k + 1; continue
+        if c == '"':
+            j += 1
+            while j < n and cmd[j] != '"':
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
+        if c == "`":
+            j += 1
+            while j < n and cmd[j] != "`":
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
         if cmd.startswith("$(", j):
             depth += 1; j += 2; continue
         if c == "(":
@@ -145,11 +141,23 @@ def param_expand(cmd, i, join=False):
         if c == "\\":
             j += 2; continue
         if cmd.startswith("$'", j):
-            j = skip_esc(cmd, j + 1, "'"); continue
+            j += 2
+            while j < n and cmd[j] != "'":
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
         if c == "'":
-            j = skip_sq(cmd, j); continue
-        if c in '"`':
-            j = skip_esc(cmd, j, c); continue
+            k = cmd.find("'", j + 1)
+            j = n if k < 0 else k + 1; continue
+        if c == '"':
+            j += 1
+            while j < n and cmd[j] != '"':
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
+        if c == "`":
+            j += 1
+            while j < n and cmd[j] != "`":
+                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
+            j += 1; continue
         if cmd.startswith("${", j):
             depth += 1; j += 2; continue
         if c == "}":
@@ -190,16 +198,23 @@ def brace_group(s):
     while i < n:
         c = s[i]
         if c == "'":
-            i = skip_sq(s, i)
+            j = s.find("'", i + 1)
+            i = n if j < 0 else j + 1
             continue
         if c == '"':
-            i = skip_esc(s, i, '"')
+            i += 1
+            while i < n and s[i] != '"':
+                i += 2 if s[i] == "\\" and i + 1 < n else 1
+            i += 1
             continue
         if c == "\\":
             i += 2
             continue
         if s.startswith("$'", i):
-            i = skip_esc(s, i + 1, "'")
+            i += 2
+            while i < n and s[i] != "'":
+                i += 2 if s[i] == "\\" and i + 1 < n else 1
+            i += 1
             continue
         if c == "{":
             stack.append((i, []))
@@ -310,165 +325,16 @@ def normalize_command(cmd, drop_subs=False, join_params=False):
     return "".join(out)
 
 
-POSIX_CLASSES = {
-    "alnum": lambda c: c.isascii() and c.isalnum(),
-    "alpha": lambda c: c.isascii() and c.isalpha(),
-    "ascii": lambda c: ord(c) < 128,
-    "blank": lambda c: c in " \t",
-    "cntrl": lambda c: ord(c) < 32 or ord(c) == 127,
-    "digit": lambda c: c in "0123456789",
-    "graph": lambda c: 33 <= ord(c) <= 126,
-    "lower": lambda c: "a" <= c <= "z",
-    "print": lambda c: 32 <= ord(c) <= 126,
-    "punct": lambda c: 33 <= ord(c) <= 126 and not c.isalnum(),
-    "space": lambda c: c in " \t\n\r\v\f",
-    "upper": lambda c: "A" <= c <= "Z",
-    "word": lambda c: (c.isascii() and c.isalnum()) or c == "_",
-    "xdigit": lambda c: c in "0123456789abcdefABCDEF",
-}
-
-
-def bracket_end(pat, i):
-    n, j = len(pat), i + 1
-    if j < n and pat[j] in "!^":
-        j += 1
-    if j < n and pat[j] == "]":
-        j += 1
-    while j < n:
-        if pat[j] == "\\" and j + 1 < n:
-            j += 2; continue
-        if pat[j] == "[" and j + 1 < n and pat[j + 1] in ":.=":
-            k = pat.find(pat[j + 1] + "]", j + 2)
-            if k >= 0:
-                j = k + 2; continue
-        if pat[j] == "]":
-            return j + 1
-        j += 1
-    return i + 1
-
-
-def bracket_match(pat, i, ch):
-    n, j = len(pat), i + 1
-    neg = j < n and pat[j] in "!^"
-    if neg:
-        j += 1
-    matched, first = False, True
-    while j < n:
-        c = pat[j]
-        if c == "]" and not first:
-            return (not matched if neg else matched), j + 1
-        first = False
-        if c == "[" and j + 1 < n and pat[j + 1] in ":.=":
-            kind = pat[j + 1]
-            k = pat.find(kind + "]", j + 2)
-            if k >= 0 and (kind != "=" or len(pat[j + 2:k]) == 1):
-                body = pat[j + 2:k]
-                if kind == ":":
-                    test = POSIX_CLASSES.get(body)
-                    if test and test(ch):
-                        matched = True
-                elif body == ch:
-                    matched = True
-                j = k + 2; continue
-        if c == "\\" and j + 1 < n:
-            j += 1; c = pat[j]
-        if j + 2 < n and pat[j + 1] == "-" and pat[j + 2] != "]":
-            k = j + 2
-            if pat[k] == "\\" and k + 1 < n:
-                hi, j = pat[k + 1], k + 2
-            else:
-                hi, j = pat[k], k + 1
-            if c <= ch <= hi:
-                matched = True
-            continue
-        if c == ch:
-            matched = True
-        j += 1
-    return None, i + 1
-
-
-def extglob_split(pat, i):
-    n, j, depth, start, parts = len(pat), i, 0, i + 1, []
-    while j < n:
-        c = pat[j]
-        if c == "\\" and j + 1 < n:
-            j += 2; continue
-        if c == "[":
-            j = bracket_end(pat, j); continue
-        if c == "(":
-            depth += 1; j += 1; continue
-        if c == ")":
-            depth -= 1
-            if depth == 0:
-                parts.append(pat[start:j])
-                return parts, j + 1
-            j += 1; continue
-        if c == "|" and depth == 1:
-            parts.append(pat[start:j]); start = j + 1; j += 1; continue
-        j += 1
-    return None, i
-
-
-def glob_match(pat, text):
-    n = len(pat)
-    memo = {}
-    def m(pi, ti):
-        key = (pi, ti)
-        if key in memo:
-            return memo[key]
-        if pi == n:
-            res = ti == len(text)
-        else:
-            c = pat[pi]
-            if c in "?*+@!" and pi + 1 < n and pat[pi + 1] == "(":
-                alts, end = extglob_split(pat, pi + 1)
-            else:
-                alts, end = None, pi
-            if alts is not None:
-                def alt(s):
-                    return any(glob_match(a, s) for a in alts)
-                if c == "@":
-                    res = any(alt(text[ti:k]) and m(end, k) for k in range(ti, len(text) + 1))
-                elif c == "?":
-                    res = m(end, ti) or any(alt(text[ti:k]) and m(end, k) for k in range(ti, len(text) + 1))
-                elif c in "*+":
-                    def rep(pos):
-                        return any(alt(text[pos:k]) and (m(end, k) or rep(k))
-                                   for k in range(pos + 1, len(text) + 1))
-                    res = rep(ti) or (c == "*" and m(end, ti))
-                else:
-                    res = any(not alt(text[ti:k]) and m(end, k) for k in range(ti, len(text) + 1))
-            elif c == "*":
-                res = any(m(pi + 1, k) for k in range(ti, len(text) + 1))
-            elif c == "?":
-                res = ti < len(text) and m(pi + 1, ti + 1)
-            elif c == "[" and ti < len(text):
-                ok, end = bracket_match(pat, pi, text[ti])
-                res = (ti < len(text) and text[ti] == "[" and m(pi + 1, ti + 1)) if ok is None else (bool(ok) and m(end, ti + 1))
-            elif c == "\\" and pi + 1 < n:
-                res = ti < len(text) and text[ti] == pat[pi + 1] and m(pi + 2, ti + 1)
-            else:
-                res = ti < len(text) and text[ti] == c and m(pi + 1, ti + 1)
-        memo[key] = res
-        return res
-    return m(0, 0)
-
-
 def names_rm(words):
     """rm as a word, or a glob word bash could expand to a path ending in rm (/bin/r[m], /usr/bin/r?)."""
     if re.search(r"(?<![\w.-])rm(?![\w.-])", words):
         return True
-    cand = set(re.split(r"[\s;&|()<>]+", words)) | set(re.split(r"[\s;&|<>]+", words))
-    for w in cand:
-        if not re.search(r"[*?[]|[?*+@!]\(", w):
-            continue
-        if glob_match(w.rpartition("/")[2], "rm"):
-            return True
-    return False
+    return any(fnmatch.fnmatchcase("rm", w.rpartition("/")[2])
+               for w in re.split(r"[\s;&|()<>]+", words) if re.search(r"[*?[]", w))
 
 
-WRAPPERS = frozenset(("sudo", "doas", "su", "env", "command", "builtin", "exec", "eval", "nice", "nohup", "ionice",
-                      "setsid", "stdbuf", "timeout", "xargs", "find", "coproc", "time", "sh", "bash", "dash", "zsh", "ksh"))
+WRAPPERS = frozenset(("sudo", "doas", "env", "command", "builtin", "exec", "eval", "nice", "nohup", "ionice",
+                      "setsid", "stdbuf", "timeout", "xargs", "sh", "bash", "dash", "zsh", "ksh"))
 KEYWORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"))
 def shell_word(cmd, i):
     """(raw word starting at i, index after it, raw bodies of the $(...) and `...` inside it)."""
@@ -478,7 +344,8 @@ def shell_word(cmd, i):
         if c == "\\":
             j += 2; continue
         if c == "'" and not quoted:
-            j = skip_sq(cmd, j); continue
+            k = cmd.find("'", j + 1)
+            j = n if k < 0 else k + 1; continue
         if c == '"':
             quoted = not quoted; j += 1; continue
         if cmd.startswith("$(", j):
