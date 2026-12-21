@@ -51,6 +51,9 @@ run ibkr-cancel block ibkr-order-guard.py "$(jcmd 'python broker.py cancel_order
 run ibkr-whatif block ibkr-order-guard.py "$(jcmd 'python broker.py what_if AAPL')"
 run ibkr-tool block ibkr-order-guard.py '{"tool_name":"mcp__ibkr__place_order","tool_input":{}}'
 run ibkr-approval block ibkr-order-guard.py "$(jcmd 'python trade.py --approval EXECUTION_APPROVED_HUMAN')"
+run ibkr-request-eq block ibkr-order-guard.py "$(jcmd 'curl --request=POST https://api.example/orders')"
+run ibkr-place-async block ibkr-order-guard.py "$(jcmd 'python broker.py place_order_async AAPL')"
+run ibkr-modify-id block ibkr-order-guard.py "$(jcmd 'python broker.py modify_order_by_id 7')"
 run ibkr-quote allow ibkr-order-guard.py "$(jcmd 'python broker.py quote AAPL')"
 run ibkr-status allow ibkr-order-guard.py "$(jcmd 'python broker.py account_status')"
 run ibkr-positions allow ibkr-order-guard.py "$(jcmd 'python broker.py positions')"
