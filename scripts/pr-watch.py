@@ -275,7 +275,6 @@ def main():
     if rest: new["_pending"] = rest
     if digest_failed:
         print("pr-watch: digest failed; lines carried in state, sent first next run", file=sys.stderr)
-    parent = os.path.dirname(STATE)
     tmp = None
     try:
         if parent: os.makedirs(parent, exist_ok=True)

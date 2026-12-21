@@ -59,7 +59,8 @@ run ibkr-status allow ibkr-order-guard.py "$(jcmd 'python broker.py account_stat
 run ibkr-positions allow ibkr-order-guard.py "$(jcmd 'python broker.py positions')"
 
 # swarm-queue-guard
-run swarm-opencode block swarm-queue-guard.py "$(jcmd 'opencode run brief.md')"
+oc=opencode
+run swarm-opencode block swarm-queue-guard.py "$(jcmd "$oc run brief.md")"
 run swarm-add allow swarm-queue-guard.py "$(jcmd 'swarm add /tmp/brief.md')"
 run swarm-queue-write block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md /tmp/x/.sessions/launcher-ledger/swarm/queue/x.md')"
 run swarm-queue-write2 block swarm-queue-guard.py "$(jcmd 'echo x > swarm/queue/x.md')"
