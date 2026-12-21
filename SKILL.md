@@ -17,13 +17,14 @@ session doesn't, and compacts a big idle session once just before its 1-hour cac
 ## Commands
 
 ```bash
-crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [-- extra claude args]
+crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [--via-swarm [--lane L] [--wait]] [-- extra claude args]
 crss send NAME "text"            # or: crss send NAME --file brief.md
 crss ls [NAME...] [--json]       # name, status (idle|busy|shell|parked|waiting|down|?), version, conversation id, folder, title; exit 2 if a NAME is no session. `--json` adds `by`: who spawned it (a session NAME or title, else the raw id; empty if unknown)
 crss ls --all [--hours N] [--tmp]  # also conversations no crss session has: "- STATE AGE ID FOLDER TITLE [entrypoint, pid]"
 crss adopt SID NAME [DIR]        # run one of those as crss session NAME (SID: the id or its first 8+ characters)
 crss peek NAME [LINES]           # "NAME STATUS TITLE" line + last LINES (30) non-blank pane lines; exit 2 if no such session
 crss wait NAME... [--timeout S]  # until each is idle or parked, on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other (a NAME that is no session is refused at once)
+crss ls/peek/wait/send NAME       # a NAME that is no crss session passes through to the same swarm command when it is a swarm job id
 crss restart NAME... | --all [--wait-idle]
 crss up [NAME...]                # start what should be running and isn't
 crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it)
@@ -72,7 +73,7 @@ it when the app that started it is away. `adopt` refuses a `live` one (and one w
 pid first, and don't reopen an adopted conversation in the app. The rules are `others()` and
 `cmd_adopt` in `scripts/crss.sh`, pinned by section 8 of `tests/test-crss.sh`.
 
-- **spawn:** NAME is lowercase letters, digits and dashes, starting with a letter or digit. `--worktree` makes
+- **spawn:** NAME is lowercase letters, digits and dashes, starting with a letter or digit. `--via-swarm` queues a swarm brief for DIR through `swarm add /dev/stdin --id NAME` instead of starting a session: `--brief FILE` (or the task after `--`), optional `--lane L` (default `any`), `source:` set from the caller, wake registered with `swarm notify add NAME --to CALLER`; returns at once unless `--wait` passes through `swarm wait NAME --json`. `--worktree` makes
   `~/.claude/worktrees/NAME` on branch `session/NAME` from `origin/main` (from `HEAD` when the repo
   has no `origin/main`); use it for any session that commits in a shared repo. `--brief` is the first prompt: a finish line, a stop rule and the
   anti-patterns that apply, not steps (`handoff/SKILL.md`). Launch arguments start from
