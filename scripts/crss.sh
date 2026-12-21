@@ -80,7 +80,7 @@ status_of() { # NAME [record json]
   local r=${2-$(rec "$1")} st f
   st=$(jf "$r" status)
   if [ "$st" = shell ]; then
-    f=$(compgen -G "$HOME/.claude/projects/*/$(jf "$r" sessionId).jsonl" | head -1 || true)
+    f=$(transcript "$(jf "$r" sessionId)")
     # a half-written last line is dropped by fromjson?, so an older message could be read: stay shell
     [ -z "$f" ] || [ -n "$(tail -c1 "$f")" ] || [ "$(tail -n 200 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects | real] | last | .message.stop_reason? // empty' 2>/dev/null || true)" != end_turn ] || st=parked
   fi
@@ -113,7 +113,7 @@ title_file() { # FILE [FALLBACK]
 title_of() { # NAME [session id]; with or without an env file
   local SID='' TITLE='' f=''
   if [ -f "$(envf "$1")" ]; then load "$1"; else SID=${2-$(field "$1" sessionId)}; fi
-  [ -z "$SID" ] || f=$(compgen -G "$HOME/.claude/projects/*/$SID.jsonl" | head -1 || true)
+  [ -z "$SID" ] || f=$(transcript "$SID")
   title_file "$f" "$TITLE"
 }
 by_of() { # recorded caller: a crss session's NAME, else a transcript title, else the raw value
@@ -121,6 +121,8 @@ by_of() { # recorded caller: a crss session's NAME, else a transcript title, els
   if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
 }
 flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; s=${s//$'\r'/ }; printf '%s' "${s//[[:cntrl:]]/ }"; }
+safe_sid() { [[ $1 =~ ^[A-Za-z0-9._-]+$ ]]; }
+transcript() { safe_sid "$1" || return 0; compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true; }
 paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
   tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
   sleep 0.3
@@ -447,7 +449,7 @@ cmd_loop() {
       rc=0; "${CMD[@]}" || rc=$?
     else
       trust "$DIR" || echo "crss: could not pre-trust $DIR; answer the trust dialog"
-      first=1; if compgen -G "$HOME/.claude/projects/*/$SID.jsonl" >/dev/null; then first=''; fi
+      first=1; if [ -n "$(transcript "$SID")" ]; then first=''; fi
       a=("${ARGS[@]}")
       # NAMES=auto: a bare --remote-control lets Claude title the session (-n would stop that). The
       # flag takes an optional value, so --resume or --session-id must follow it directly.
@@ -482,7 +484,7 @@ cmd_loop() {
 # resuming a huge transcript costs a large slice of the weekly quota: say so once, then carry on
 big_transcript_note() { # SID
   local f bytes mb
-  f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true)
+  f=$(transcript "$1")
   [ -n "$f" ] || return 0
   bytes=$(wc -c <"$f")
   [ "$bytes" -gt $((50 * 1024 * 1024)) ] || return 0
@@ -612,7 +614,7 @@ cmd_wait() {
   local miss=1; for n in "${ns[@]}"; do known "$n" 2>/dev/null || continue; miss=''; break; done
   if [ -n "$miss" ] && swarm_job "${ns[0]}"; then swarm_cli wait "${orig[@]}"; return; fi
   for n in "${ns[@]}"; do known "$n" || return 2; done # a misspelled name is not a session that went down
-  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || compgen -G "$HOME/.claude/projects/*/$(field "$1" sessionId).jsonl" >/dev/null; }
+  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || [ -n "$(transcript "$(field "$1" sessionId)")" ]; }
   while :; do
     left=0
     for n in "${ns[@]}"; do
@@ -634,7 +636,7 @@ cmd_wait() {
 # answer's cache TTL (5m when it only wrote 5-minute cache entries, else 1h).
 idle_ctx() { # SESSION-ID
   local f t tok ttl
-  f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true); [ -n "$f" ] || return 1
+  f=$(transcript "$1"); [ -n "$f" ] || return 1
   IFS=$'\t' read -r t tok ttl < <(tail -n 400 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects] as $l
     | ($l | (map(.subtype? == "compact_boundary") | rindex(true) // -1) as $b | .[$b + 1:] | map(select(.type == "assistant" and .isSidechain != true and (.message | objects | .usage | objects)) | .message.usage) | last // {}) as $u
     | [($l | map(real) | map((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // empty) | last // 0),
@@ -695,7 +697,7 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   [[ $wait =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_WAIT: $wait" >&2; return 2; }
   idle=$((10#$idle)) min=$((10#$min)) wait=$((10#$wait))
   [[ $(<"$2") != /* ]] || return 0 # a slash command is not a task: /compact, /clear, /rename run as they are
-  f=$(compgen -G "$HOME/.claude/projects/*/$3.jsonl" | head -1 || true); [ -n "$f" ] || return 0
+  f=$(transcript "$3"); [ -n "$f" ] || return 0
   IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
   [ $(($(date +%s) - t)) -ge "$idle" ] && [ "${tok:-0}" -ge "$min" ] || return 0
   echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
@@ -740,7 +742,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ "$before" = waiting ] && { echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
   [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || return 2
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then # transcript size before the paste, for local_cmd
-    cw=${BASH_REMATCH[1]}; tf=$(compgen -G "$HOME/.claude/projects/*/$sid0.jsonl" | head -1 || true); [ -z "$tf" ] || sz=$(wc -c <"$tf")
+    cw=${BASH_REMATCH[1]}; tf=$(transcript "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf")
   fi
   paste_to "$n" "$tmp" || { echo "crss: $n: could not paste the message; nothing sent" >&2; return 2; }
   case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
@@ -758,7 +760,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) echo delivered; return 0 ;; esac
     if [ -n "$s" ] && [ "$s" != "$sid0" ]; then follow "$s"; echo delivered; return 0; fi
     if [ -n "$want" ] && [ "$(title_of "$n" "$s")" = "$want" ]; then echo delivered; return 0; fi
-    [ -z "$cw" ] || [ -n "$tf" ] || tf=$(compgen -G "$HOME/.claude/projects/*/$s.jsonl" | head -1 || true) # no transcript before the paste: a file found now is all new
+    [ -z "$cw" ] || [ -n "$tf" ] || tf=$(transcript "$s") # no transcript before the paste: a file found now is all new
     if [ -n "$tf" ] && local_cmd "$tf" "$sz" "$cw"; then return 0; fi
     sleep 0.25
   done
