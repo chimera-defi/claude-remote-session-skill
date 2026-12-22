@@ -15,6 +15,15 @@ def usage(code=2):
     raise SystemExit(code)
 
 
+def parse_limit(v):
+    try:
+        if not re.fullmatch(r"\d+", v):
+            return None
+        return int(v)
+    except ValueError:
+        return None
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         usage(0 if argv else 2)
@@ -35,17 +44,17 @@ def main(argv):
                 return 2
             v = argv[i + 1]
             i += 2
-            if not re.fullmatch(r"\d+", v):
+            limit = parse_limit(v)
+            if limit is None:
                 print(f"cf2: bad --limit: {v}", file=sys.stderr)
                 return 2
-            limit = int(v)
         elif a.startswith("--limit="):
             v = a.split("=", 1)[1]
             i += 1
-            if not re.fullmatch(r"\d+", v):
+            limit = parse_limit(v)
+            if limit is None:
                 print(f"cf2: bad --limit: {v}", file=sys.stderr)
                 return 2
-            limit = int(v)
         elif a == "--file":
             if i + 1 >= len(argv):
                 print("cf2: --file needs a path", file=sys.stderr)

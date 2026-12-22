@@ -16,7 +16,9 @@ kind report). Flags go first; a failed flag leaves state unwritten and resends n
 written; a failed digest, and lines cut off by DIGEST_MAX (line boundary, "+N more" appended), are carried in state key
 `_pending` and sent first on the next run (over PENDING_MAX the oldest become one "+N older dropped" line). Send commands time out after 60 s.
 """
-import fcntl, json, os, re, shlex, subprocess, sys, tempfile, time
+import fcntl, json, math, os, re, shlex, signal, subprocess, sys, tempfile, time
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 H = os.path.expanduser("~")
 STATE = os.environ.get("PR_WATCH_STATE") or f"{os.environ.get('XDG_STATE_HOME') or H + '/.local/state'}/crss/pr-watch.json"
@@ -235,6 +237,11 @@ def main():
                         and isinstance(e.get("seen"), int) and not isinstance(e.get("seen"), bool)
                         and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool)):
                     raise ValueError(f"state _deploy entry {ref} is malformed")
+                try:
+                    if not math.isfinite(float(e["t"])):
+                        raise ValueError
+                except (OverflowError, ValueError):
+                    raise ValueError(f"state _deploy entry {ref} is malformed")
                 e["title"] = clean(e["title"])
             if any(not isinstance(x, str) for x in old.get("_pending", [])):
                 raise ValueError("state _pending entry is malformed")
@@ -269,13 +276,19 @@ def main():
         digest_failed = not send(DIGEST, text)
         if not digest_failed: rest = lines[used:]  # lines cut at the boundary wait for the next run
     if len(rest) > PENDING_MAX:
-        m = [DROPPED.match(l) for l in rest[:-PENDING_MAX + 1]]
-        n = sum(int(x.group(1)) if x else 1 for x in m)
+        def dropped(line):
+            m = DROPPED.match(line)
+            if not m:
+                return 1
+            try:
+                return int(m.group(1))
+            except ValueError:
+                return 1
+        n = sum(dropped(l) for l in rest[:-PENDING_MAX + 1])
         rest = [f"+{n} older dropped"] + rest[-PENDING_MAX + 1:]
     if rest: new["_pending"] = rest
     if digest_failed:
         print("pr-watch: digest failed; lines carried in state, sent first next run", file=sys.stderr)
-    parent = os.path.dirname(STATE)
     if parent: os.makedirs(parent, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=os.path.basename(STATE) + ".", suffix=".tmp", dir=parent or ".")
     try:

@@ -293,6 +293,7 @@ cmd_spawn() {
   shift 2
   while [ $# -gt 0 ]; do
     case $1 in --model | --effort | --title | --brief) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
+    case $1 in --model | --effort | --brief) [[ $2 != -* ]] || die "$1 needs a value" ;; esac
     case $1 in
       --model) model=$2; shift 2 ;;
       --effort) effort=$2; shift 2 ;;
@@ -469,15 +470,13 @@ PY
 
 # runs inside the pane
 cmd_loop() {
-  local n=$1 t0 a rc first p
+  local n=$1 t0 a rc first live
   set -m # claude gets its own foreground process group, so the pane reports "claude", not "bash"
   while [ -f "$(envf "$n")" ]; do
     load "$n"; t0=$SECONDS
     # claude for this id still runs outside this pane (another tmux server): wait, never start a twin
-    p=''
-    if [ ${#CMD[@]} -eq 0 ]; then p=$(live_sid "$SID"); fi
-    if [ -n "$p" ]; then
-      echo "crss: $n: session $SID is live as pid $p outside this pane; not starting a second copy"
+    if [ ${#CMD[@]} -eq 0 ] && live=$(live_sid "$SID") && [ -n "$live" ]; then
+      echo "crss: $n: session $SID is live as pid $live outside this pane; not starting a second copy"
       sleep "${CRSS_PAUSE:-5}"; continue
     fi
     if [ ${#CMD[@]} -gt 0 ]; then
@@ -768,6 +767,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     esac
   done
   [ -n "$f" ] || [ $# -gt 0 ] || { echo "crss: usage: crss send NAME (TEXT... | --file F)" >&2; return 2; }
+  [ -z "$f" ] || [ $# -eq 0 ] || { echo "crss: send: --file takes no TEXT" >&2; return 2; }
   [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "crss: cannot read $f" >&2; return 2; }
   tm has-session -t "=ah_$n" 2>/dev/null || { echo "crss: $n is down (crss up $n)" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN

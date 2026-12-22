@@ -83,6 +83,23 @@ def ansi_decode(s):
     return "".join(out)
 
 
+def skip_esc(cmd, j, q):
+    """Index after the closing q, honoring backslash escapes; cmd[j] is the opening q."""
+    n = len(cmd); j += 1
+    while j < n:
+        if cmd[j] == "\\" and j + 1 < n:
+            j += 2; continue
+        if cmd[j] == q:
+            return j + 1
+        j += 1
+    return n
+
+
+def skip_sq(cmd, j):
+    k = cmd.find("'", j + 1)
+    return len(cmd) if k < 0 else k + 1
+
+
 def backtick(cmd, i):
     """(normalized substitution body, index after it): the body is parsed in its own context."""
     n, j = len(cmd), i + 1
@@ -103,23 +120,11 @@ def dollar_paren(cmd, i):
         if c == "\\":
             j += 2; continue
         if cmd.startswith("$'", j):
-            j += 2
-            while j < n and cmd[j] != "'":
-                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
-            j += 1; continue
+            j = skip_esc(cmd, j + 1, "'"); continue
         if c == "'":
-            k = cmd.find("'", j + 1)
-            j = n if k < 0 else k + 1; continue
-        if c == '"':
-            j += 1
-            while j < n and cmd[j] != '"':
-                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
-            j += 1; continue
-        if c == "`":
-            j += 1
-            while j < n and cmd[j] != "`":
-                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
-            j += 1; continue
+            j = skip_sq(cmd, j); continue
+        if c in '"`':
+            j = skip_esc(cmd, j, c); continue
         if cmd.startswith("$(", j):
             depth += 1; j += 2; continue
         if c == "(":
@@ -141,23 +146,11 @@ def param_expand(cmd, i, join=False):
         if c == "\\":
             j += 2; continue
         if cmd.startswith("$'", j):
-            j += 2
-            while j < n and cmd[j] != "'":
-                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
-            j += 1; continue
+            j = skip_esc(cmd, j + 1, "'"); continue
         if c == "'":
-            k = cmd.find("'", j + 1)
-            j = n if k < 0 else k + 1; continue
-        if c == '"':
-            j += 1
-            while j < n and cmd[j] != '"':
-                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
-            j += 1; continue
-        if c == "`":
-            j += 1
-            while j < n and cmd[j] != "`":
-                j += 2 if cmd[j] == "\\" and j + 1 < n else 1
-            j += 1; continue
+            j = skip_sq(cmd, j); continue
+        if c in '"`':
+            j = skip_esc(cmd, j, c); continue
         if cmd.startswith("${", j):
             depth += 1; j += 2; continue
         if c == "}":
@@ -198,23 +191,16 @@ def brace_group(s):
     while i < n:
         c = s[i]
         if c == "'":
-            j = s.find("'", i + 1)
-            i = n if j < 0 else j + 1
+            i = skip_sq(s, i)
             continue
         if c == '"':
-            i += 1
-            while i < n and s[i] != '"':
-                i += 2 if s[i] == "\\" and i + 1 < n else 1
-            i += 1
+            i = skip_esc(s, i, '"')
             continue
         if c == "\\":
             i += 2
             continue
         if s.startswith("$'", i):
-            i += 2
-            while i < n and s[i] != "'":
-                i += 2 if s[i] == "\\" and i + 1 < n else 1
-            i += 1
+            i = skip_esc(s, i + 1, "'")
             continue
         if c == "{":
             stack.append((i, []))
@@ -344,8 +330,7 @@ def shell_word(cmd, i):
         if c == "\\":
             j += 2; continue
         if c == "'" and not quoted:
-            k = cmd.find("'", j + 1)
-            j = n if k < 0 else k + 1; continue
+            j = skip_sq(cmd, j); continue
         if c == '"':
             quoted = not quoted; j += 1; continue
         if cmd.startswith("$(", j):
