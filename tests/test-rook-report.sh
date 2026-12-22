@@ -16,7 +16,7 @@ cat >"$T/bin/gh" <<'X'
 #!/bin/sh
 case "$1 $2" in
   "search prs") echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x","updatedAt":"2026-12-30T00:00:00Z"}]' ;;
-  "pr view") echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":"APPROVED","mergeable":"MERGEABLE"}' ;;
+  "pr view") echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":"APPROVED"}' ;;
 esac
 X
 # The legacy generator reads the ledger but never publishes JSON.

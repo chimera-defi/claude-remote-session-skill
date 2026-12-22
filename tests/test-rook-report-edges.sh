@@ -32,11 +32,11 @@ esac
 X
 chmod +x "$T/bin/"*
 run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" \
-  ROOK_REPORT_NOW=2027-01-02T00:00Z FAKE_GH_SEARCH="$T/search.json" FAKE_GH_VIEW="$T/view.json" \
+  ROOK_REPORT_NOW="${ROOK_REPORT_NOW:-2027-01-02T00:00Z}" FAKE_GH_SEARCH="$T/search.json" FAKE_GH_VIEW="$T/view.json" \
   FAKE_TIMERS="$1" FAKE_UNITS="$T/units" python3 "$S" "$2"; }
 has() { grep -qF -- "$2" <<<"$1" || { echo "FAIL $3: missing '$2' in '$1'"; fail=1; }; }
 
-echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":"APPROVED","mergeable":"MERGEABLE"}' >"$T/view.json"
+echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":"APPROVED"}' >"$T/view.json"
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x","updatedAt":"not-a-date"}]' >"$T/search.json"
 out=$(run '[]' prs 2>&1); rc=$?
 [ "$rc" = 0 ] || { echo "FAIL prs malformed timestamp exit $rc: $out"; fail=1; }
@@ -89,5 +89,20 @@ mkdir -p "$T/units"; echo 'OnCalendar=*-*-* 06:00' >"$T/units/rook-a.timer"; ech
 out=$(run '[{"unit":"rook-a.timer","next":1798848000000000,"activates":"rook-b.service"}]' timers 2>&1); rc=$?
 [ "$rc" = 0 ] || { echo "FAIL timers with Unit= elsewhere exit $rc, want 0: $out"; fail=1; }
 grep -qE 'rook-a.timer +-> wf-1 ' <<<"$out" || { echo "FAIL timers with Unit= elsewhere lost its send target: $out"; fail=1; }
+
+cat >"$T/led/ASKS_OPEN.json" <<'X'
+[{"line":2,"cells":["1","01-01","year boundary","a1","us","OPEN"]}]
+X
+out=$(ROOK_REPORT_NOW=2027-12-31T00:00Z run '[]' forgotten 2>&1); rc=$?
+[ "$rc" = 0 ] || { echo "FAIL year-end date exit $rc: $out"; fail=1; }
+grep -q 'stale ask #1' <<<"$out" && { echo "FAIL year-end date used the wrong year: $out"; fail=1; }
+
+printf 'not-a-date\towner\twhat\n' >"$T/led/DEADLINES.tsv"
+out=$(run '[]' asks 2>&1); rc=$?
+[ "$rc" = 1 ] || { echo "FAIL malformed deadline exit $rc, want 1: $out"; fail=1; }
+has "$out" 'UNAVAILABLE:' "malformed deadline reports UNAVAILABLE"
+has "$out" 'DEADLINES.tsv:1' "malformed deadline identifies its source line"
+grep -q 'overdue DEADLINES (0' <<<"$out" && { echo "FAIL malformed deadline looked empty: $out"; fail=1; }
+
 [ "$fail" = 0 ] && { echo "test-rook-report-edges: PASS"; exit 0; }
 echo "test-rook-report-edges: FAIL"; exit 1

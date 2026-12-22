@@ -46,6 +46,32 @@ no "tasks --limit 1 drops second" "fleet thing"
 run tasks --open --owner nobody
 chk "tasks no owner exits 0" 0 "0 matching rows"
 
+# --- tasks: escaped pipes and absent columns do not shift owner/status ---
+cat >"$T/led/TASKS.md" <<'X'
+| # | Item | Owner session | Done check (run it) | Status |
+|---|---|---|---|---|
+| 10 | fix a \| b in parser | rook | check | OPEN |
+X
+run tasks --open --owner rook
+chk "tasks escaped pipe exits 0" 0 "TASKS.md: 1 matching rows"
+chk "tasks escaped pipe item" 0 "fix a | b in parser"
+chk "tasks escaped pipe owner" 0 "| rook |"
+chk "tasks escaped pipe status" 0 "| OPEN |"
+cat >"$T/led/TASKS.md" <<'X'
+| # | Item | Owner session | Done check (run it) | Note |
+|---|---|---|---|---|
+| 11 | note says open | rook | check | OPEN |
+X
+run tasks --open --owner rook
+chk "tasks absent status col not open" 0 "0 matching rows"
+cat >"$T/led/TASKS.md" <<'X'
+| # | Item | Done check (run it) | Status |
+|---|---|---|---|
+| 12 | no owner col | rook | OPEN |
+X
+run tasks --open --owner rook
+chk "tasks absent owner col not matched" 0 "0 matching rows"
+
 # --- tasks: TSV source preferred when present ---
 printf 'id\titem\towner\tcheck\tstatus\n7\ttsv open row\trook\tc\tOPEN\n' >"$T/led/TASKS.tsv"
 run tasks --open --owner rook
@@ -126,9 +152,12 @@ cat >"$T/led/FLEET_TASKS.md" <<'X'
 # FLEET_TASKS
 - [ ] A1 | proj | raw open task | rook | check | OPEN
 - [x] A2 | proj | raw closed task | rook | check | CLOSED 12-01
+- [x] A3 | proj | checked waiting task | rook | check | DONE - WAITING on review
 X
 run fleet --owner rook
 chk "fleet fallback reads raw ledger" 0 "raw open task"
+chk "fleet fallback keeps checked waiting row" 0 "checked waiting task"
+chk "fleet fallback counts open rows" 0 "2 open rows for rook"
 no "fleet fallback skips closed" "raw closed task"
 rm -f "$T/led/FLEET_TASKS.md"; mv "$T/led/FLEET_TASKS_OPEN.good" "$T/led/FLEET_TASKS_OPEN.md"
 
@@ -155,6 +184,17 @@ chk "repeats --limit 1" 0 "(1 shown, newest repeat first)"
 no "repeats --limit 1 drops older" "First rule for perp."
 run repeats --desk Z
 chk "repeats bad desk exits 2" 2 "--desk must be one of P"
+# year rollover: in January, December repeats are from the previous year
+cat >"$T/repeats.md" <<'X'
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | December repeat. | 2 | perp | card | code | 01-01 | - | RECURRED | P 12-30 |
+| 2 | January \| repeat. | 2 | perp | card | code | 01-01 | - | RECURRED | P 01-02 |
+X
+OUT=$(CRSS_NOW=2027-01-01 "$C" repeats --desk P 2>&1); RC=$?
+chk "repeats rollover exits 0" 0 "2 repeated rules for desk P"
+chk "repeats escaped pipe rule" 0 "January | repeat."
+first=$(sed -n '2p' <<<"$OUT"); [[ $first == *'#2 RECURRED'* ]] || { echo "FAIL repeats rollover order: January not first: $first"; fail=1; }
 mv "$T/repeats.md" "$T/repeats.good"
 run repeats --desk F
 chk "repeats missing ledger exits 1" 1 "crss repeats:"
