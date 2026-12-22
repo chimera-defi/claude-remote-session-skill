@@ -27,6 +27,14 @@ grep -qx lane1 "$S/landed.txt" || fail "lane1 not in landed.txt"
 grep -qx lane2 "$S/landed.txt" || fail "lane2 not in landed.txt"
 [ ! -e "$S/work/coland-t1" ] || fail "worktree not removed"
 
+# base checked out in another worktree: that checkout must move with the ref
+git -C "$R" checkout -qb lane3; echo c > "$R/c"; git -C "$R" add c; git -C "$R" commit -qm c
+git -C "$R" checkout -q lane1; git -C "$R" worktree add -q "$T/mainwt" main
+out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t3 lane3 --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "other-worktree exit $rc: $out"
+[ -f "$T/mainwt/c" ] && [ -z "$(git -C "$T/mainwt" status --porcelain)" ] || fail "base checkout left stale"
+git -C "$R" worktree remove "$T/mainwt"; git -C "$R" checkout -q main
+
 mkdir -p "$S/work/coland-t9"
 out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t9 lane1 --local 2>&1); rc=$?
 [ "$rc" != 0 ] || fail "existing tag should refuse"
