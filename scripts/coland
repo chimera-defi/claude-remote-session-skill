@@ -62,6 +62,16 @@ def test_cmd(repo, opt):
     return tests.get(repo.name) or tests.get(str(repo))
 
 
+def base_worktree(repo, base):
+    path = None
+    for line in git(repo, "worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree "):
+            path = Path(line[len("worktree "):])
+        elif line.startswith("branch ") and line[len("branch "):] == "refs/heads/" + base:
+            return path
+    return None
+
+
 def mark_landed(branches):
     p = SWARM / "landed.txt"
     sys.path.insert(0, str(SWARM))
@@ -111,6 +121,9 @@ def main(argv=None):
     for lane in a.lanes:
         if git(repo, "rev-parse", "--verify", "-q", lane + "^{commit}", check=False).returncode:
             raise SystemExit(f"refused: lane {lane} not found in {repo.name}")
+    owner = base_worktree(repo, a.base)
+    if owner and Path(owner).resolve() != repo:
+        raise SystemExit(f"refused: base {a.base} is checked out in another worktree: {owner}")
     base_before = git(repo, "rev-parse", a.base).stdout.strip()
 
     wt = SWARM / "work" / f"coland-{a.tag}"
@@ -163,6 +176,13 @@ def main(argv=None):
             mg = run(["gh", "pr", "merge", url, "--merge"], cwd=str(repo), timeout=300)
             if mg.returncode:
                 raise RuntimeError("gh pr merge failed: " + (mg.stdout + mg.stderr).strip()[-200:])
+            vw = run(["gh", "pr", "view", url, "--json", "state"], cwd=str(repo), timeout=120)
+            try:
+                state = str((json.loads(vw.stdout) or {}).get("state", "")).upper()
+            except (ValueError, AttributeError, TypeError):
+                state = ""
+            if vw.returncode or state != "MERGED":
+                raise RuntimeError(f"PR {url} pending (state {state or 'unknown'}): " + (vw.stdout + vw.stderr).strip()[-160:])
             receipt = f"RECEIPT: coland PR merged {url} {repo.name} {a.tag} on {a.base}@{base_before[:12]} lanes {lanes} test={tail} ({short})"
         else:
             if git(repo, "rev-parse", a.base).stdout.strip() != base_before:

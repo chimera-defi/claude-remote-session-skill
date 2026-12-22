@@ -37,5 +37,45 @@ out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t2 lane1 --local 2>&1); 
 [ "$rc" != 0 ] || fail "dirty tree should refuse"
 grep -q 'dirty' <<<"$out" || fail "dirty message"
 
+git -C "$R" checkout -q -- f
+git -C "$R" checkout -qb lane3; echo c > "$R/c"; git -C "$R" add c; git -C "$R" commit -qm c
+git -C "$R" checkout -q main
+W="$T/caller-wt"
+git -C "$R" worktree add -q -b caller "$W"
+before=$(git -C "$R" rev-parse main)
+out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$W" main t3 lane3 --local 2>&1); rc=$?
+[ "$rc" != 0 ] || fail "base in other worktree should refuse"
+grep -q 'another worktree' <<<"$out" || fail "other worktree message"
+[ "$(git -C "$R" rev-parse main)" = "$before" ] || fail "other worktree base moved"
+[ ! -e "$R/c" ] || fail "primary checkout changed"
+[ -z "$(git -C "$R" status --porcelain)" ] || fail "primary checkout dirty"
+git -C "$R" worktree remove --force "$W"
+
+B="$T/origin.git"; git init -q --bare "$B"
+git -C "$R" remote add origin "$B"
+git -C "$R" checkout -qb lane4; echo d > "$R/d"; git -C "$R" add d; git -C "$R" commit -qm d
+git -C "$R" checkout -q main
+cat > "$T/gh" <<'SH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "pr create") echo "https://example.invalid/repo/pull/1"; exit 0;;
+  "pr merge") exit 0;;
+  "pr view") printf '{"state":"%s"}\n' "${FAKE_PR_STATE:-MERGED}"; exit 0;;
+esac
+echo "unexpected gh: $*" >&2; exit 1
+SH
+chmod +x "$T/gh"
+out=$(COLAND_SWARM="$S" COLAND_TEST=true PATH="$T:$PATH" FAKE_PR_STATE=OPEN "$C" "$R" main t4 lane4 --pr 2>&1); rc=$?
+[ "$rc" != 0 ] || fail "unmerged PR should not succeed"
+grep -q 'PR merged' <<<"$out" && fail "unmerged PR printed merged receipt"
+grep -q 'pending' <<<"$out" || fail "unmerged PR pending message"
+grep -qx lane4 "$S/landed.txt" 2>/dev/null && fail "lane4 marked landed before merge"
+[ -e "$S/work/coland-t4" ] || fail "unmerged PR worktree not kept"
+out=$(COLAND_SWARM="$S" COLAND_TEST=true PATH="$T:$PATH" FAKE_PR_STATE=MERGED "$C" "$R" main t5 lane4 --pr 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "merged PR exit $rc: $out"
+grep -q 'RECEIPT: coland PR merged' <<<"$out" || fail "merged PR receipt missing"
+grep -qx lane4 "$S/landed.txt" || fail "lane4 not marked landed after merge"
+[ ! -e "$S/work/coland-t5" ] || fail "merged PR worktree not removed"
+
 [ "$F" = 0 ] && echo "PASS test-coland"
 exit "$F"
