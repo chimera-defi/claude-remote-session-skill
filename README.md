@@ -20,6 +20,8 @@ crss ls                                   # name, status, version, conversation 
 crss wait my-lane                         # until it is idle or parked; crss peek my-lane shows its screen
 crss restart --all --wait-idle            # onto a new claude binary, same conversations
 crss reap my-lane                         # keeps any worktree with unpushed or uncommitted work
+crss gc                                   # list down sessions with transcript age and worktree state
+crss gc --reap --days 7                   # remove only down sessions idle over 7 days; dirty or unpushed worktrees are kept
 crss lanes                                # lanes, caps and meters from routing.json and swarm METERS.md
 crss lint-brief brief.md                  # swarm lint-brief + card-lint --limits
 crss notify add sw1 --to my-mailbox       # swarm notify watches: add PREFIX --to MAILBOX | ls | rm PREFIX

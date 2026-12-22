@@ -61,5 +61,26 @@ export COSTATE_LAND_READY="$T/nope.py"
 run "$C" box-a
 has "missing land_ready is unknown" 'ready: ? READY branches'
 
+mkdir -p "$T/swarm"
+cat > "$T/swarm/land_ready.py" <<'PY'
+print("repo-a\tlane/a\t2\tland\tnone\tREADY\t")
+PY
+unset COSTATE_LAND_READY
+run "$C" box-a
+has "land_ready default follows LAUNCHER_LEDGER" 'ready: 1 READY branches'
+
+mkdir -p "$T/overlay"
+cp "$T/db.sqlite" "$T/overlay/state.sqlite"
+run env -u COORD_DB CRSS_HOME="$T/overlay" "$C" box-a
+has "default DB follows CRSS_HOME" 'box-a seq 42 unacked 1'
+
+run env -u COORD_DB -u LAUNCHER_LEDGER -u COSTATE_STATE_ROOT -u COSTATE_LAND_READY \
+  -u COSTATE_MAILBOXES -u CRSS_HOME -u XDG_CONFIG_HOME HOME="$T/empty" "$C"
+[ "$rc" = 0 ] || fail "empty env exit $rc: $out"
+has "empty env prints bus" 'bus:'
+grep -q 'seq' <<<"$out" && fail "empty env still lists default mailboxes: $out"
+has "empty env asks unknown" 'asks: ?'
+has "empty env ready unknown" 'ready: ? READY branches'
+
 [ "$F" = 0 ] && echo "PASS test-costate"
 exit "$F"

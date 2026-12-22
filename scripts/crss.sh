@@ -25,6 +25,7 @@ crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parke
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME [--force]          kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume)
+crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; manual only)
 crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
@@ -1139,6 +1140,104 @@ cmd_reap() {
 }
 
 
+# archive ignored files, then remove a clean pushed worktree; nonzero when it is kept
+remove_worktree() { # NAME WT
+  local n=$1 wt=$2 gd ig a sz tmp
+  [ -d "$wt" ] || return 0
+  if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then echo "kept $wt: uncommitted or untracked files"; return 1; fi
+  if [ -n "$(git -C "$wt" log HEAD --not --remotes --oneline 2>/dev/null)" ]; then echo "kept $wt: commits not on any remote"; return 1; fi
+  # git worktree remove deletes ignored files (an artifacts/ folder was lost this way): archive them first
+  ig=$(mktemp) || return 1
+  git -C "$wt" ls-files -z -o -i --exclude-standard >"$ig" 2>/dev/null || true
+  if [ -s "$ig" ]; then
+    sz=$(cd "$wt" && xargs -0 -a "$ig" stat -c %s -- | awk '{s+=$1} END {print s+0}')
+    a=$HOME/backups/reaped-worktree-ignored/$n-$(date -u +%Y%m%dT%H%M%SZ).tgz
+    if [ "$sz" -gt 2147483648 ]; then
+      rm -f -- "$ig"; echo "kept $wt: ignored files over 2 GB or not archived"; return 1
+    fi
+    mkdir -p -- "${a%/*}" || { rm -f -- "$ig"; echo "kept $wt: ignored files over 2 GB or not archived"; return 1; }
+    tmp=$(mktemp "${a%/*}/.$n.XXXXXX.tgz") || tmp=''
+    if [ -n "$tmp" ] && ( umask 077; tar -C "$wt" --null -T "$ig" -czf "$tmp" ) && chmod 600 -- "$tmp" && mv -fT -- "$tmp" "$a"; then
+      echo "archived ignored files to $a"
+    else
+      [ -z "$tmp" ] || rm -f -- "$tmp"
+      rm -f -- "$ig"; echo "kept $wt: ignored files over 2 GB or not archived"; return 1
+    fi
+  fi
+  rm -f -- "$ig"
+  gd=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  git -C "$gd" worktree remove -- "$wt" && echo "removed $wt (branch kept)"
+}
+
+# transcript age in seconds, empty when there is no transcript
+transcript_age() { # SID
+  local f m
+  f=$(transcript_of "$1")
+  [ -n "$f" ] || return 0
+  m=$(date -r "$f" +%s 2>/dev/null) || return 0
+  echo $(($(date +%s) - m))
+}
+age_text() { # SECONDS
+  local s=${1:-}
+  if [ -z "$s" ]; then echo '-'
+  elif [ "$s" -lt 3600 ]; then echo "$((s / 60))m"
+  elif [ "$s" -lt 86400 ]; then echo "$((s / 3600))h"
+  else echo "$((s / 86400))d"; fi
+}
+worktree_state() { # WT
+  local w=${1:-}
+  [ -n "$w" ] || { echo 'no worktree'; return 0; }
+  [ -d "$w" ] || { echo 'missing'; return 0; }
+  git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo 'not git'; return 0; }
+  [ -z "$(git -C "$w" status --porcelain 2>/dev/null)" ] || { echo 'dirty'; return 0; }
+  [ -z "$(git -C "$w" log HEAD --not --remotes --oneline 2>/dev/null)" ] || { echo 'unpushed'; return 0; }
+  echo 'clean'
+}
+
+# manual only: never called from a unit or timer. A down session is not garbage because crss up
+# revives every state file with no tmux session. Default is a listing; --reap needs --days N.
+cmd_gc() {
+  local reap='' days='' n age ws live
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --reap) reap=1; shift ;;
+      --days) [ $# -ge 2 ] || die "gc: --days needs a number"; days=$2; shift 2 ;;
+      --days=*) days=${1#*=}; shift ;;
+      --force) die "gc: --force is not supported; gc keeps dirty or unpushed worktrees" ;;
+      -*) die "gc: unknown option: $1" ;;
+      *) die "gc: unexpected argument: $1" ;;
+    esac
+  done
+  [ -z "$reap" ] || [ -n "$days" ] || die "gc: --reap needs --days N"
+  [ -z "$days" ] || [[ $days =~ ^[0-9]{1,9}$ ]] || die "gc: bad --days: $days"
+  for n in $(names); do
+    ( load "$n" ) 2>/dev/null || { echo "$n: bad env file, skipped" >&2; continue; }
+    load "$n"
+    tm has-session -t "=ah_$n" 2>/dev/null && continue # up: not garbage
+    live=$(live_sid "$SID")
+    [ -z "$live" ] || continue # a claude outside tmux still owns it
+    age=$(transcript_age "$SID")
+    ws=$(worktree_state "$WT")
+    if [ -z "$reap" ]; then
+      printf '%-16s %-5s %-6s %s\n' "$n" down "$(age_text "$age")" "$ws"
+      continue
+    fi
+    # transcript age is the only gate: a missing DIR may be an unmounted disk or a moved checkout
+    if [ -z "$age" ]; then echo "$n: kept (no transcript, age unknown)"; continue; fi
+    if [ "$age" -le $((10#$days * 86400)) ]; then
+      echo "$n: kept (idle $(age_text "$age"), not over $days days)"
+      continue
+    fi
+    if [ -n "$WT" ] && [ -d "$WT" ]; then
+      if ! remove_worktree "$n" "$WT"; then echo "$n: kept (worktree not removable)"; continue; fi
+    fi
+    rm -f -- "$(envf "$n")" "$CRSS_STATE/$n.brief"
+    tm kill-session -t "=ah_$n" 2>/dev/null || true
+    echo "$n: reaped (idle $(age_text "$age"))"
+  done
+}
+
+
 cmd_review() {
   local arg=${1:-} br='' top='' path='' base='' b='' mb='' ahead='' numstat='' summary='' reviewable=0 rid='' name='' brief='' out=''
   [ $# -eq 1 ] || die "review: usage: crss review BRANCH"
@@ -1403,6 +1502,7 @@ case $c in
   send) cmd_send "$@" ;;
   restart) cmd_restart "$@" ;;
   reap) cmd_reap "$@" ;;
+  gc) cmd_gc "$@" ;;
   fable) cmd_fable "$@" ;;
   review) cmd_review "$@" ;;
   lanes) cmd_lanes "$@" ;;
