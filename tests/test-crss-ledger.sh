@@ -59,7 +59,7 @@ cat >"$T/led/ASKS_OPEN.json" <<'X'
  {"line":1,"cells":["599","12-01","closed ask","alpha","CLOSED"],"open_status":null},
  {"line":2,"cells":["600","12-02","first open ask","alpha","OPEN"],"open_status":"OPEN"},
  {"line":3,"cells":["601","12-03","second open ask","bravo","PARTIAL"],"open_status":"PARTIAL ask"},
- {"line":4,"cells":["625","12-04","late open ask","rook","OPEN"],"open_status":"OPEN: now"}
+ {"line":4,"cells":["625","12-04","late open ask","rook-lane","OPEN"],"open_status":"OPEN: now"}
 ]
 X
 run asks --open --id 6xx
@@ -82,6 +82,18 @@ run asks --open --owner rook
 chk "asks owner exits 0" 0 "1 matching of 3 open"
 chk "asks owner lists 625" 0 "late open ask"
 no "asks owner hides other owner" "first open ask"
+run asks --open --owner alpha
+chk "asks owner exits 0" 0 "1 matching of 3 open"
+chk "asks owner row" 0 "first open ask"
+no "asks owner hides other" "second open ask"
+run asks --open --owner rook-lane
+chk "asks owner exact match" 0 "1 matching of 3 open"
+run asks --open --owner rook
+chk "asks owner prefix matches" 0 "1 matching of 3 open"
+chk "asks owner lists rook ask" 0 "late open ask"
+no "asks owner hides alpha ask" "first open ask"
+run asks --open --owner nobody
+chk "asks no owner exits 0" 0 "0 matching"
 mv "$T/led/ASKS_OPEN.json" "$T/led/ASKS_OPEN.good"
 run asks --open
 chk "asks missing snapshot exits 1" 1 "run asks-open"
