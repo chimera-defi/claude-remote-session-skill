@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""costate: one-screen desk state, so a wake reads one command instead of four.
+
+    costate [MAILBOX...]
+
+Prints bus seq and unacked counts per mailbox, the open-ask count and newest
+ask id, and the number of READY swarm branches. Replaces dumping ASKS.md,
+TASKS.md and the bus CLI to find a few rows.
+
+Env: COSTATE_MAILBOXES (default "co-orch-1214 co-orch-1129"), COORD_DB,
+LAUNCHER_LEDGER, COSTATE_STATE_ROOT (default ~/.sessions),
+COSTATE_LAND_READY (default swarm/land_ready.py).
+"""
+import json
+import os
+import re
+import signal
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+
+H = os.path.expanduser("~")
+DB = Path(os.environ.get("COORD_DB") or f"{H}/agent-host-chat-control/state/state.sqlite")
+LEDGER = Path(os.environ.get("LAUNCHER_LEDGER") or f"{H}/.sessions/launcher-ledger")
+STATE_ROOT = Path(os.environ.get("COSTATE_STATE_ROOT") or f"{H}/.sessions")
+LAND_READY = os.environ.get("COSTATE_LAND_READY") or f"{H}/.sessions/launcher-ledger/swarm/land_ready.py"
+MAILBOXES = (os.environ.get("COSTATE_MAILBOXES") or "co-orch-1214 co-orch-1129").split()
+
+
+def seq_of(name):
+    try:
+        return int((STATE_ROOT / name / "bus.seq").read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def unacked(name):
+    try:
+        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return None
+    try:
+        return con.execute(
+            "select count(*) from coordination_messages m "
+            "left join coordination_acks a on a.message_id=m.message_id and a.recipient=m.recipient "
+            "where m.recipient=? and a.message_id is null",
+            (name,),
+        ).fetchone()[0]
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
+def open_asks():
+    try:
+        records = json.loads((LEDGER / "ASKS_OPEN.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(records, list):
+        return None
+    ids = []
+    for r in records:
+        if not isinstance(r, dict) or not r.get("open_status"):
+            continue
+        cells = r.get("cells")
+        if isinstance(cells, list) and cells:
+            ids.append(str(cells[0]).strip())
+    return ids
+
+
+def ready_count():
+    if not os.path.exists(LAND_READY):
+        return None
+    try:
+        p = subprocess.run([sys.executable, LAND_READY], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode:
+        return None
+    return sum(1 for line in p.stdout.splitlines() if re.search(r"\bREADY\b", line))
+
+
+def main(argv):
+    mailboxes = argv or MAILBOXES
+    parts = []
+    for name in mailboxes:
+        seq, left = seq_of(name), unacked(name)
+        parts.append(f"{name} seq {seq if seq is not None else '?'} unacked {left if left is not None else '?'}")
+    print("bus: " + " | ".join(parts))
+
+    ids = open_asks()
+    if ids is None:
+        print("asks: ?")
+    else:
+        def key(x):
+            m = re.match(r"(\d+)", x)
+            d = (m.group(1).lstrip("0") or "0") if m else "0"
+            return (len(d), d)
+        newest = max(ids, key=key) if ids else ""
+        print(f"asks: {len(ids)} open" + (f" (newest {newest})" if newest else ""))
+
+    n = ready_count()
+    print(f"ready: {n if n is not None else '?'} READY branches")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

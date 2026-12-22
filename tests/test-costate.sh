@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# costate: one-screen desk state from bus seq/unacked, open asks and READY rows.
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+C="$ROOT/scripts/costate"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+F=0
+fail() { echo "FAIL $1"; F=1; }
+out=''; rc=0
+run() { out=$("$@" 2>&1); rc=$?; }
+has() { grep -q -- "$2" <<<"$out" || fail "$1: missing '$2'"; }
+lacks() { grep -q -- "$2" <<<"$out" && fail "$1: unexpected '$2'"; }
+
+mkdir -p "$T/sessions/box-a" "$T/sessions/box-b"
+printf '42\n' > "$T/sessions/box-a/bus.seq"
+python3 - "$T/db.sqlite" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.executescript("""
+CREATE TABLE coordination_messages(message_id TEXT, sequence INTEGER, sender TEXT,
+    recipient TEXT, created_at TEXT, kind TEXT, summary TEXT);
+CREATE TABLE coordination_acks(message_id TEXT, recipient TEXT, note TEXT);
+INSERT INTO coordination_messages VALUES
+ ('m1',1,'x','box-a','t','report','one'),
+ ('m2',2,'x','box-a','t','report','two'),
+ ('m3',3,'x','box-b','t','report','three');
+INSERT INTO coordination_acks VALUES ('m2','box-a','read');
+""")
+con.commit()
+PY
+cat > "$T/ASKS_OPEN.json" <<'J'
+[
+ {"cells":["611","2026-12-20","x","x","ask a"],"open_status":"OPEN"},
+ {"cells":["612","2026-12-20","x","x","ask b"],"open_status":"OPEN"},
+ {"cells":["610","2026-12-19","x","x","done"],"open_status":""}
+]
+J
+cat > "$T/land_ready.py" <<'PY'
+print("repo-a\tlane/a\t2\tland\tnone\tREADY\t")
+print("repo-b\tlane/b\t1\tnone\tnone\t\t")
+PY
+export COORD_DB="$T/db.sqlite" LAUNCHER_LEDGER="$T" COSTATE_STATE_ROOT="$T/sessions" COSTATE_LAND_READY="$T/land_ready.py"
+
+run "$C" box-a box-b
+[ "$rc" = 0 ] || fail "exit $rc: $out"
+has "seq a" 'box-a seq 42'
+has "unacked a" 'box-a seq 42 unacked 1'
+has "no seq b" 'box-b seq ?'
+has "unacked b" 'box-b seq ? unacked 1'
+has "asks count" 'asks: 2 open'
+has "asks newest" '(newest 612)'
+has "ready count" 'ready: 1 READY branches'
+lacks "closed ask" 'done'
+
+run "$C" box-b
+[ "$rc" = 0 ] || fail "one mailbox exit $rc: $out"
+has "arg override" 'bus: box-b seq'
+lacks "arg override excludes a" 'box-a'
+
+export COSTATE_LAND_READY="$T/nope.py"
+run "$C" box-a
+has "missing land_ready is unknown" 'ready: ? READY branches'
+
+[ "$F" = 0 ] && echo "PASS test-costate"
+exit "$F"

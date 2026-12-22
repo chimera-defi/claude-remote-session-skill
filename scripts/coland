@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""coland: land one or more lane branches in one durable, retested merge.
+
+    coland <repo> <base> <tag> <lane...> [--pr|--local] [--test CMD]
+
+Creates a worktree at the swarm work dir, merges each lane --no-ff, runs the
+repo test command, prints the diff shortstat, then fast-forwards <base> (or
+opens and merges a PR with --pr). Appends the lanes to swarm/landed.txt with
+land_ready.mark_landed and removes the worktree. On failure it keeps the
+worktree for inspection.
+
+Env: COLAND_SWARM (default ~/.sessions/launcher-ledger/swarm), COLAND_TEST,
+COLAND_ROUTING (landing.tests by repo name).
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SWARM = Path(os.environ.get("COLAND_SWARM") or Path.home() / ".sessions/launcher-ledger/swarm")
+ROUTING = Path(os.environ.get("COLAND_ROUTING") or Path.home() / ".config/crss/routing.json")
+
+
+def run(args, cwd=None, timeout=1800):
+    try:
+        return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", f"timed out after {timeout}s")
+    except OSError as e:
+        return subprocess.CompletedProcess(args, 127, "", str(e))
+
+
+def git(repo, *args, check=True):
+    r = run(["git", "-C", str(repo), *args])
+    if check and r.returncode:
+        raise RuntimeError(f"git {' '.join(args)}: {(r.stdout + r.stderr).strip()[-300:]}")
+    return r
+
+
+def resolve_repo(arg):
+    if not arg or not arg.strip():
+        raise SystemExit(f"coland: not a git repo: {arg}")
+    for c in (Path(arg).expanduser(), Path.home() / "workspace" / arg, Path.home() / ".sessions" / arg):
+        if c.is_dir() and run(["git", "-C", str(c), "rev-parse", "--git-dir"]).returncode == 0:
+            return c.resolve()
+    raise SystemExit(f"coland: not a git repo: {arg}")
+
+
+def test_cmd(repo, opt):
+    if opt:
+        return opt
+    if os.environ.get("COLAND_TEST"):
+        return os.environ["COLAND_TEST"]
+    try:
+        cfg = json.loads(ROUTING.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    tests = ((cfg.get("landing") or {}).get("tests") or {}) if isinstance(cfg, dict) else {}
+    return tests.get(repo.name) or tests.get(str(repo))
+
+
+def base_worktree(repo, base):
+    path = None
+    for line in git(repo, "worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree "):
+            path = Path(line[len("worktree "):])
+        elif line.startswith("branch ") and line[len("branch "):] == "refs/heads/" + base:
+            return path
+    return None
+
+
+def mark_landed(branches):
+    p = SWARM / "landed.txt"
+    sys.path.insert(0, str(SWARM))
+    try:
+        import land_ready
+    except ImportError:
+        old = p.read_text(encoding="utf-8") if p.exists() else ""
+        done = set(old.split())
+        with open(p, "a", encoding="utf-8") as f:
+            for b in branches:
+                if b not in done:
+                    if old and not old.endswith("\n"):
+                        f.write("\n")
+                    f.write(b + "\n")
+                    old += b + "\n"
+        return
+    land_ready.LANDED_F = p
+    land_ready.LANDED = set(p.read_text(encoding="utf-8").split()) if p.exists() else set()
+    for b in branches:
+        land_ready.mark_landed(b)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("repo")
+    ap.add_argument("base")
+    ap.add_argument("tag")
+    ap.add_argument("lanes", nargs="+")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--pr", action="store_true")
+    mode.add_argument("--local", action="store_true")
+    ap.add_argument("--test", default=None)
+    a = ap.parse_args(argv)
+
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.tag) or ".." in a.tag or a.tag.endswith("."):
+        raise SystemExit(f"refused: bad tag: {a.tag!r}")
+    if not a.base or a.base.startswith("-"):
+        raise SystemExit(f"refused: bad base: {a.base!r}")
+    for lane in a.lanes:
+        if not lane or lane.startswith("-"):
+            raise SystemExit(f"refused: bad lane: {lane!r}")
+    repo = resolve_repo(a.repo)
+    if git(repo, "status", "--porcelain").stdout.strip():
+        raise SystemExit(f"refused: {repo.name} working tree is dirty")
+    if git(repo, "rev-parse", "--verify", "-q", a.base + "^{commit}", check=False).returncode:
+        raise SystemExit(f"refused: base {a.base} not found in {repo.name}")
+    for lane in a.lanes:
+        if git(repo, "rev-parse", "--verify", "-q", lane + "^{commit}", check=False).returncode:
+            raise SystemExit(f"refused: lane {lane} not found in {repo.name}")
+    owner = base_worktree(repo, a.base)
+    if owner and Path(owner).resolve() != repo:
+        raise SystemExit(f"refused: base {a.base} is checked out in another worktree: {owner}")
+    base_before = git(repo, "rev-parse", a.base).stdout.strip()
+
+    wt = SWARM / "work" / f"coland-{a.tag}"
+    if wt.exists():
+        raise SystemExit(f"refused: {wt} exists (remove it or pick a new tag)")
+    branch = f"land/{repo.name}-{a.tag}"
+    try:
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        if a.pr:
+            git(repo, "worktree", "add", "-q", "-b", branch, str(wt), a.base)
+        else:
+            git(repo, "worktree", "add", "-q", "--detach", str(wt), a.base)
+    except (RuntimeError, subprocess.SubprocessError, OSError) as e:
+        print(f"coland: {e}", file=sys.stderr)
+        return 1
+
+    ok = False
+    try:
+        for lane in a.lanes:
+            m = git(wt, "-c", "user.name=coland", "-c", "user.email=coland@localhost",
+                    "merge", "--no-ff", "--no-edit", lane, check=False)
+            if m.returncode:
+                raise RuntimeError(f"conflict merging {lane}: {(m.stdout + m.stderr).strip()[-300:]}")
+        sha = git(wt, "rev-parse", "HEAD").stdout.strip()
+        short = git(wt, "diff", "--shortstat", a.base).stdout.strip().replace("\n", " ") or "no changes"
+        cmd = test_cmd(repo, a.test)
+        tail = "skipped (no test)"
+        if cmd:
+            try:
+                t = subprocess.run(cmd, shell=True, cwd=str(wt), capture_output=True, text=True, timeout=1800)
+            except (subprocess.SubprocessError, OSError) as e:
+                raise RuntimeError(f"test `{cmd}` failed: {e}")
+            out = (t.stdout + t.stderr).strip().splitlines()
+            tail = out[-1][-160:] if out else f"rc={t.returncode}"
+            if t.returncode:
+                raise RuntimeError(f"test `{cmd}` rc={t.returncode}: {tail}")
+            tail = "ok"
+        lanes = ",".join(a.lanes)
+        if a.pr:
+            push = git(wt, "push", "-q", "origin", f"HEAD:{branch}", check=False)
+            if push.returncode:
+                raise RuntimeError("push failed: " + (push.stdout + push.stderr).strip()[-200:])
+            pr = run(["gh", "pr", "create", "--base", a.base, "--head", branch, "--fill"], cwd=str(repo))
+            text = (pr.stdout + pr.stderr).strip()
+            if pr.returncode:
+                raise RuntimeError("gh pr create failed: " + text[-200:])
+            url = next((ln.strip() for ln in reversed(text.splitlines()) if "/pull/" in ln), "")
+            if not url:
+                raise RuntimeError("gh pr create gave no PR URL: " + text[-200:])
+            mg = run(["gh", "pr", "merge", url, "--merge"], cwd=str(repo), timeout=300)
+            if mg.returncode:
+                raise RuntimeError("gh pr merge failed: " + (mg.stdout + mg.stderr).strip()[-200:])
+            vw = run(["gh", "pr", "view", url, "--json", "state"], cwd=str(repo), timeout=120)
+            try:
+                state = str((json.loads(vw.stdout) or {}).get("state", "")).upper()
+            except (ValueError, AttributeError, TypeError):
+                state = ""
+            if vw.returncode or state != "MERGED":
+                raise RuntimeError(f"PR {url} pending (state {state or 'unknown'}): " + (vw.stdout + vw.stderr).strip()[-160:])
+            receipt = f"RECEIPT: coland PR merged {url} {repo.name} {a.tag} on {a.base}@{base_before[:12]} lanes {lanes} test={tail} ({short})"
+        else:
+            if git(repo, "rev-parse", a.base).stdout.strip() != base_before:
+                raise RuntimeError(f"base {a.base} moved during test")
+            cur = git(repo, "branch", "--show-current").stdout.strip()
+            if cur == a.base:
+                git(repo, "merge", "--ff-only", sha)
+            else:
+                git(repo, "update-ref", "refs/heads/" + a.base, sha, base_before)
+            now = git(repo, "rev-parse", a.base).stdout.strip()
+            receipt = f"RECEIPT: coland landed {repo.name} {a.tag} on {a.base}@{now[:12]} (merge {sha[:12]}) lanes {lanes} test={tail} ({short})"
+        mark_landed(a.lanes)
+        print(receipt)
+        ok = True
+        return 0
+    except (RuntimeError, subprocess.SubprocessError, OSError) as e:
+        print(f"coland: {e}", file=sys.stderr)
+        print(f"coland: worktree kept at {wt}", file=sys.stderr)
+        return 1
+    finally:
+        if ok:
+            run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)])
+            run(["git", "-C", str(repo), "worktree", "prune"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
