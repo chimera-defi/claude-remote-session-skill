@@ -48,6 +48,16 @@ export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_NO_SYSTEMD=1 FAKE_LOG=$T/log TERM=xterm
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 unset CRSS_MODEL CLAUDE_SESSION_MODEL TMUX CLAUDE_CODE_SESSION_ID CRSS_BY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE; export CRSS_CGROUP=/dev/null; mkdir -p "$HOME/.claude" "$T/work" "$T/proj"; echo '{}' >"$HOME/.claude.json"
 ln -s "$T/proj" "$HOME/.claude/projects" # a symlink, as on a host that keeps transcripts elsewhere
+export CRSS_NAME=orch BUSLOG=$T/log.bus
+mkdir -p "$T/bin"
+cat >"$T/bin/bus" <<'SH'
+#!/bin/sh
+printf 'BUS|%s|SENDER=%s\n' "$*" "${BUS_SENDER-}" >>"$BUSLOG"
+echo "#17"
+SH
+chmod +x "$T/bin/bus"
+export PATH="$T/bin:$PATH"
+: >"$BUSLOG"
 
 cat >"$T/claude" <<'PY'
 #!/usr/bin/env python3
@@ -172,6 +182,7 @@ check "send: receipt delivered" [ "$out" = delivered ]
 check "send: 3 lines arrive as one message" wait_for 5 '[ "$(tail -1 "$FAKE_LOG")" = "\"l1\\nl2\\nl3\"" ]'
 idle a1; out=$("$C" send a1 run-shell); check "send: shell status counts as delivered" [ "$out" = delivered ]
 out=$("$C" send a1 behind); check "send: queued behind a shell command" [ "$out" = "queued (session shell)" ]
+check "bus mirror: a queued-behind send still rows before the paste" grep -qF "BUS|post a1 behind note" "$BUSLOG"
 S0=$(sid a1); P0=$(ls "$HOME/.claude/sessions")
 idle a1
 out=$("$C" restart a1)
@@ -357,6 +368,7 @@ out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw1 "$T/work" --via-swarm --bri
 check "spawn --via-swarm: brief, source, wake and async add" bash -c '[[ $1 = "queued sw1" && ! -e "$2/sw1.env" ]] && cmp -s "$3" "$4" && ! grep -q "^wait " "$5" && [[ $(sed -n "1,2p" "$5") = $'"'"'add /dev/stdin --id sw1\nnotify add sw1 --to orch1'"'"' ]]' _ "$out" "$CRSS_STATE" "$FAKE_LOG.brief" "$T/brief.want" "$FAKE_LOG.swarm"
 out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw2 "$T/work" --via-swarm --lane deepseek --wait --brief "$T/brief-swarm")
 check "spawn --via-swarm --wait and ls/peek/wait/send delegate to swarm" bash -c '[[ $1 == *"\"id\":\"sw2\""* ]] && grep -qx "wait sw2 --json" "$2" && grep -q "^lane: deepseek" "$3" && [[ $(CRSS_SWARM=$5 "$4" ls sw9) == *"\"id\":\"sw9\""* && $(CRSS_SWARM=$5 "$4" peek sw9 5) = "peek sw9" && $(CRSS_SWARM=$5 "$4" send sw9 hello there) = "sent sw9 hello there" && $(CRSS_SWARM=$5 "$4" wait sw9 --timeout 10) == *"\"id\":\"sw9\""* ]]' _ "$out" "$FAKE_LOG.swarm" "$FAKE_LOG.brief" "$C" "$SWARM"
+check "bus mirror: the swarm redirect records the original recipient" grep -qF "BUS|post sw9 hello there note" "$BUSLOG"
 "$C" wait b1 --timeout 3 >/dev/null; check "wait: idle before the brief landed is not done" [ $? = 1 ]
 echo '{}' >"$HOME/.claude/projects/p/$(sidf b1).jsonl"; "$C" wait b1 --timeout 10 >/dev/null
 check "wait: done once the brief has a transcript" [ $? = 0 ]
@@ -607,4 +619,32 @@ tmux -L "$SOCK" new-session -d -s ah_tw2 "$C _loop tw2"; sleep 4
 check "twin guard: the loop starts no second copy of a live id" bash -c '[ ! -s "$1.args" ]' _ "$FAKE_LOG"
 tmux -L "$SOCK-old" kill-server 2>/dev/null; rm -f "$HOME/.claude/sessions"/*.json
 check "twin guard: the loop starts it once the old claude is gone" wait_for 15 'grep -q "$TWS2" "$FAKE_LOG.args"'
+# 11. the send to bus mirror: one row before the paste, path for --file and long text, question kind
+: >"$BUSLOG"
+"$C" spawn bs1 "$T/work" >/dev/null; idle bs1
+out=$("$C" send bs1 hello there 2>"$T/err"); check "bus mirror: receipt unchanged" [ "$out" = delivered ]
+check "bus mirror: prints bus #SEQ on stderr" grep -qx "bus #17" "$T/err"
+check "bus mirror: note row with sender and idempotency key" bash -c 'grep -qF "BUS|post bs1 hello there note --idempotency-key orch+bs1+" "$1" && grep -qE "orch\+bs1\+[0-9a-f]{64}\+[0-9]{12}[|]SENDER=orch$" "$1"' _ "$BUSLOG"
+out=$("$C" send bs1 ready? 2>/dev/null); check "bus mirror: question kind" grep -qF "BUS|post bs1 ready? question" "$BUSLOG"
+printf 'l1\nl2\n' >"$T/msg2"
+out=$("$C" send bs1 --file "$T/msg2" 2>/dev/null); check "bus mirror: --file posts the path" grep -qF "BUS|post bs1 $T/msg2 note" "$BUSLOG"
+big=$(head -c 5000 /dev/zero | tr '\0' x)
+out=$("$C" send bs1 "$big" 2>/dev/null)
+check "bus mirror: long text posts the kept copy path" grep -qF "BUS|post bs1 $CRSS_STATE/.send." "$BUSLOG"
+kp=$(sed -n "s/^BUS|post bs1 \\([^ ]*\\) note.*/\\1/p" "$BUSLOG" | tail -1)
+check "bus mirror: the kept copy holds the long text" bash -c '[ -s "$1" ] && grep -q xxxxx "$1"' _ "$kp"
+idle bs1
+# 12. dead recipient: resolved via mailbox-owners.json rows the bus, else a clear error without a row
+mkdir -p "$HOME/.config/agent-host"; printf '{"bs9":"owner-x"}\n' >"$HOME/.config/agent-host/mailbox-owners.json"
+"$C" spawn bs9 "$T/work" >/dev/null; idle bs9
+tmux -L "$SOCK" kill-session -t =ah_bs9
+n0=$(wc -l <"$BUSLOG")
+out=$("$C" send bs9 hi 2>/dev/null); rc=$?
+check "bus mirror dead resolved: refused, row posted to the original recipient" bash -c '[ "$2" = 2 ] && [ "$(wc -l <"$3")" -gt "$4" ] && grep -qF "BUS|post bs9 hi note" "$3"' _ "$out" "$rc" "$BUSLOG" "$n0"
+rm -f "$HOME/.config/agent-host/mailbox-owners.json"
+"$C" spawn bs8 "$T/work" >/dev/null; idle bs8
+tmux -L "$SOCK" kill-session -t =ah_bs8
+n1=$(wc -l <"$BUSLOG")
+out=$("$C" send bs8 hi 2>/dev/null); rc=$?
+check "bus mirror dead unresolved: clear error, no row" bash -c '[ "$2" = 2 ] && [ "$(wc -l <"$3")" = "$4" ]' _ "$out" "$rc" "$BUSLOG" "$n1"
 exit $F

@@ -890,10 +890,28 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   echo "crss: $n compact did not finish; message not sent (CRSS_NO_PRECOMPACT=1 skips it)" >&2; return 2
 }
 
+bus_mirror() { # RECIPIENT POSTED-TEXT KIND MESSAGE: one bus row per send, before the paste; prints bus #SEQ on stderr
+  local r=$1 t=$2 k=$3 m=$4 s key out seq
+  command -v bus >/dev/null 2>&1 || { echo "crss: bus not found; send not mirrored" >&2; return 0; }
+  s=${CRSS_NAME:-$(caller)}; s=${s//[^A-Za-z0-9._-]/-}; [ -n "$s" ] || s=crss
+  key="$s+$r+$(printf '%s' "$m" | sha256sum | cut -d' ' -f1)+$(date +%Y%m%d%H%M)"
+  if out=$(BUS_SENDER="$s" bus post "$r" "$t" "$k" --idempotency-key "$key"); then
+    seq=$(sed -n 's/.*#\([0-9][0-9]*\).*/\1/p' <<<"$out" | head -1)
+    if [ -n "$seq" ]; then echo "bus #$seq" >&2; fi
+  else
+    echo "crss: bus post to $r failed; send not mirrored" >&2
+  fi
+  return 0
+}
+
+mailbox_owner() { # NAME: mailbox NAME has an owner in ~/.config/agent-host/mailbox-owners.json
+  local f=$HOME/.config/agent-host/mailbox-owners.json
+  [ -r "$f" ] || return 1
+  jq -e --arg n "$1" '.[$n] != null' "$f" >/dev/null 2>&1
+}
+
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw='' orig=("$@")
-  if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
-  known "$n" || return 2
+  local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw='' orig=("$@") pt='' kind=note msg='' kp='' m2=''
   shift
   while [ $# -gt 0 ]; do
     case $1 in
@@ -909,15 +927,26 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ -n "$f" ] || [ $# -gt 0 ] || { echo "crss: usage: crss send NAME (TEXT... | --file F)" >&2; return 2; }
   [ -z "$f" ] || [ $# -eq 0 ] || { echo "crss: send: --file takes no TEXT" >&2; return 2; }
   [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "crss: cannot read $f" >&2; return 2; }
-  tm has-session -t "=ah_$n" 2>/dev/null || { echo "crss: $n is down (crss up $n)" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
   if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
+  msg=$(<"$tmp"); m2=${msg%"${msg##*[![:space:]]}"}; case $m2 in *\?) kind=question ;; esac
+  pt=$msg
+  if [ -n "$f" ]; then pt=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f")
+  elif [ ${#msg} -gt 4000 ]; then mkdir -p "$CRSS_STATE" 2>/dev/null; kp=$(mktemp "$CRSS_STATE/.send.XXXXXX" 2>/dev/null || true)
+    if [ -n "$kp" ]; then cat -- "$tmp" >"$kp" || true; chmod 600 "$kp" 2>/dev/null || true; pt=$kp; fi; fi
+  if swarm_only "$n"; then bus_mirror "$n" "$pt" "$kind" "$msg"; swarm_cli send "${orig[@]}"; return; fi
+  known "$n" || return 2
+  if ! tm has-session -t "=ah_$n" 2>/dev/null; then
+    if mailbox_owner "$n"; then bus_mirror "$n" "$pt" "$kind" "$msg"; fi
+    echo "crss: $n is down (crss up $n)" >&2; return 2
+  fi
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
   # no record means claude is starting or backing off: the text would sit in the terminal for the next launch
-  [ -n "$before" ] || { echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
+  [ -n "$before" ] || { if mailbox_owner "$n"; then bus_mirror "$n" "$pt" "$kind" "$msg"; fi; echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
   # a dialog is open: pasted text and Enter would answer it
-  [ "$before" = waiting ] && { echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
+  [ "$before" = waiting ] && { bus_mirror "$n" "$pt" "$kind" "$msg"; echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
+  bus_mirror "$n" "$pt" "$kind" "$msg"
   [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || return 2
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then # transcript size before the paste, for local_cmd
     cw=${BASH_REMATCH[1]}; tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf")
