@@ -2,10 +2,11 @@
 
 This repo is the session tool `crss` (`scripts/crss.sh`; the old names `new-session`,
 `session-send`, `session-handoff`, `session-doctor` and `session-preserve` are symlinks to
-`scripts/crss-compat.sh`). A deployed copy (for example in `~/.local/bin`) may be what every live
+`crss-compat`, installed from `scripts/crss-compat.sh`). A deployed copy (for example in `~/.local/bin`) may be what every live
 session runs, so a bad change can break the whole fleet. Skill docs: `SKILL.md`, `handoff/`,
-`references/`, `agents/`, `.claude/commands/create-session.md`; other tools: `scripts/rook-report.py`,
-`scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/reap-idle-report.sh`, `hooks/`.
+`references/`, `agents/`, `.claude/commands/create-session.md`; other tools: `scripts/crss-ledger.py`,
+`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`,
+`scripts/reap-idle-report.sh`, `scripts/pre_wake_filter.py`, `scripts/install.sh`, `hooks/`.
 
 ## What "done" means for a change here
 
@@ -93,7 +94,7 @@ PR body.
 
 ## Deploying
 
-After merge, run `scripts/install.sh` (check only: diffs every row below, exit 1 on drift), then
+After merge, run `scripts/install.sh` (check only: diffs each file and agent it manages below, exit 1 on drift), then
 `scripts/install.sh --apply` from an `origin/main` checkout. It never enables units or edits
 `settings.json`; the rows below are what it does, plus the manual steps it leaves out.
 
@@ -101,6 +102,8 @@ After merge, run `scripts/install.sh` (check only: diffs every row below, exit 1
 |---|---|---|
 | `scripts/crss.sh` | `~/.local/bin/crss` | `diff` first, then `install -m 755` |
 | `scripts/crss-ledger.py` | `~/.local/bin/crss-ledger` | `diff` first, then `install -m 755` |
+| `scripts/costate` | `~/.local/bin/costate` | `diff` first, then `install -m 755` |
+| `scripts/coland` | `~/.local/bin/coland` | `diff` first, then `install -m 755` |
 | `scripts/crss-compat.sh` | `~/.local/bin/crss-compat`, plus symlinks `new-session`, `session-send`, `session-handoff`, `session-doctor`, `session-preserve` → `crss-compat` | `diff` first, then `install -m 755` |
 | `systemd/crss-up.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
 | `hooks/chrome-tabs-stop.py` | `~/.claude/hooks/chrome-tabs-stop/stop.py`, registered as a `Stop` hook in `~/.claude/settings.json` (back it up first) | `diff` first, then `install -m 755` |

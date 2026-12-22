@@ -336,6 +336,27 @@ check "spawn: env file is private" [ "$(stat -c %a "$CRSS_STATE/b1.env")" = 600 
 check "spawn: brief copy is private" [ "$(stat -c %a "$CRSS_STATE/b1.brief")" = 600 ]
 printf '%s\n' '--definitely-not-a-flag' >"$T/b2"; "$C" spawn b2 "$T/work" --brief "$T/b2" >/dev/null; idle b2
 check "spawn: a brief starting with - is a prompt, not an option" argq b2 'index("--") as $i | .[$i+1] == "--definitely-not-a-flag"'
+mkdir -p "$T/bin"
+cat >"$T/bin/swarm" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_LOG.swarm"
+case ${1:-} in
+  add) cat >"$FAKE_LOG.brief"; echo "queued ${4:-}";;
+  notify) echo "watch ${3:-} -> ${5:-}";;
+  wait) echo "{\"id\":\"${2:-}\",\"state\":\"ok\"}";;
+  ls) echo '[{"id":"sw9"}]';;
+  peek) echo "peek ${2:-}";;
+  send) echo "sent ${2:-} ${*:3}";;
+esac
+SH
+chmod +x "$T/bin/swarm"
+SWARM=$T/bin/swarm; rm -f "$FAKE_LOG.swarm"
+printf 'Do the thing and report back.\n' >"$T/brief-swarm"
+printf 'cwd: %s\nlane: any\nsource: orch1\n\nDo the thing and report back.\n' "$(cd "$T/work" && pwd -P)" >"$T/brief.want"
+out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw1 "$T/work" --via-swarm --brief "$T/brief-swarm")
+check "spawn --via-swarm: brief, source, wake and async add" bash -c '[[ $1 = "queued sw1" && ! -e "$2/sw1.env" ]] && cmp -s "$3" "$4" && ! grep -q "^wait " "$5" && [[ $(sed -n "1,2p" "$5") = $'"'"'add /dev/stdin --id sw1\nnotify add sw1 --to orch1'"'"' ]]' _ "$out" "$CRSS_STATE" "$FAKE_LOG.brief" "$T/brief.want" "$FAKE_LOG.swarm"
+out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw2 "$T/work" --via-swarm --lane deepseek --wait --brief "$T/brief-swarm")
+check "spawn --via-swarm --wait and ls/peek/wait/send delegate to swarm" bash -c '[[ $1 == *"\"id\":\"sw2\""* ]] && grep -qx "wait sw2 --json" "$2" && grep -q "^lane: deepseek" "$3" && [[ $(CRSS_SWARM=$5 "$4" ls sw9) == *"\"id\":\"sw9\""* && $(CRSS_SWARM=$5 "$4" peek sw9 5) = "peek sw9" && $(CRSS_SWARM=$5 "$4" send sw9 hello there) = "sent sw9 hello there" && $(CRSS_SWARM=$5 "$4" wait sw9 --timeout 10) == *"\"id\":\"sw9\""* ]]' _ "$out" "$FAKE_LOG.swarm" "$FAKE_LOG.brief" "$C" "$SWARM"
 "$C" wait b1 --timeout 3 >/dev/null; check "wait: idle before the brief landed is not done" [ $? = 1 ]
 echo '{}' >"$HOME/.claude/projects/p/$(sidf b1).jsonl"; "$C" wait b1 --timeout 10 >/dev/null
 check "wait: done once the brief has a transcript" [ $? = 0 ]
