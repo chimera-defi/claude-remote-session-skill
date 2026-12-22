@@ -289,14 +289,18 @@ def main():
     if rest: new["_pending"] = rest
     if digest_failed:
         print("pr-watch: digest failed; lines carried in state, sent first next run", file=sys.stderr)
-    if parent: os.makedirs(parent, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(STATE) + ".", suffix=".tmp", dir=parent or ".")
+    tmp = None
     try:
+        if parent: os.makedirs(parent, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(STATE) + ".", suffix=".tmp", dir=parent or ".")
         with os.fdopen(fd, "w") as f: json.dump(new, f)
         os.replace(tmp, STATE)
-    except BaseException:
-        try: os.unlink(tmp)
-        except OSError: pass
+    except BaseException as e:
+        if tmp:
+            try: os.unlink(tmp)
+            except OSError: pass
+        if isinstance(e, OSError):
+            print(f"pr-watch: UNAVAILABLE: cannot write state: {e}", file=sys.stderr); return 1
         raise
     print(f"pr-watch: {sum(not k.startswith('_') for k in new)} open PRs, {len(msgs) + len(flags)} changes" + (" (first run, state written)" if old is None else ""))
     return 1 if digest_failed or unavailable else 0
