@@ -218,7 +218,10 @@ check "spawn: trust on a non-object config leaves it unchanged" [ "$(cat "$HOME/
 cp -p "$T/claude.json.good" "$HOME/.claude.json"
 "$C" reap tr1 --force >/dev/null
 "$C" reap r1 >/dev/null
-check "reap untracked: worktree kept, env gone" bash -c "[ -d '$(wt r1)' ] && [ ! -e '$CRSS_STATE/r1.env' ]"
+check "reap untracked: worktree kept, env kept so it can be reaped again" bash -c "[ -d '$(wt r1)' ] && [ -e '$CRSS_STATE/r1.env' ]"
+rm -f "$(wt r1)/untracked"
+"$C" reap r1 >/dev/null
+check "reap kept worktree once clean: removed, env gone" bash -c "[ ! -d '$(wt r1)' ] && [ ! -e '$CRSS_STATE/r1.env' ]"
 "$C" spawn r2 "$T/repo" --worktree >/dev/null; git -C "$(wt r2)" commit -q --allow-empty -m local
 "$C" reap r2 >/dev/null
 check "reap unpushed: worktree kept" [ -d "$(wt r2)" ]
@@ -229,6 +232,17 @@ echo 'art/' >>"$T/repo/.git/info/exclude"; mkdir "$(wt r3)/art"; echo result >"$
 check "reap pushed: worktree removed, branch kept" bash -c "[ ! -d '$(wt r3)' ] && git -C '$T/repo' rev-parse -q --verify session/r3 >/dev/null"
 check "reap: ignored files archived first" grep -qx art/x <(tar -tzf "$HOME"/backups/reaped-worktree-ignored/r3-*.tgz)
 check "reap: ignored-file archive is private" [ "$(stat -c %a "$HOME"/backups/reaped-worktree-ignored/r3-*.tgz)" = 600 ]
+git -C "$T/repo" merge -q --no-ff -m merged session/r3
+git -C "$T/repo" push -q origin main
+"$C" spawn r3 "$T/repo" --worktree >/dev/null
+check "spawn --worktree: reuses a branch already merged into origin/main" bash -c "[ -d '$(wt r3)' ] && [ \"\$(git -C '$(wt r3)' rev-parse --abbrev-ref HEAD)\" = session/r3 ]"
+"$C" spawn r4 "$T/repo" --worktree >/dev/null; git -C "$(wt r4)" commit -q --allow-empty -m unmerged
+"$C" reap r4 >/dev/null
+out=$("$C" spawn r4 "$T/repo" --worktree 2>&1); rc=$?
+check "spawn --worktree: an unmerged kept branch is refused with how to proceed" bash -c '[ "$1" = 1 ] && [[ $2 == *"unmerged commits"* && $2 == *"branch -D session/r4"* ]] && grep -qx REAPED=1 "$3/r4.env"' _ "$rc" "$out" "$CRSS_STATE"
+"$C" spawn r5 "$T/repo" --worktree >/dev/null; echo keep >"$(wt r5)/keep"; "$C" reap r5 >/dev/null
+"$C" spawn r5 "$T/repo" --worktree >/dev/null
+check "spawn --worktree: reuses a kept worktree on a merged branch" bash -c "[ -f '$(wt r5)/keep' ] && [ -e '$CRSS_STATE/r5.env' ]"
 
 # 4. old command names, as outside callers use them
 mkdir -p "$T/bin" "$T/ws/proj"
@@ -323,6 +337,13 @@ check "peek: header and pane text" wait_for 10 '[[ "$("$C" peek pk 5)" == "pk "*
 "$C" peek nosuch 2>/dev/null; check "peek: unknown session refused with 2" [ $? = 2 ]
 out=$("$C" wait n1); check "wait: idle session returns 0" [ $? = 0 ]
 check "wait: prints NAME STATUS" [ "$out" = "n1 idle" ]
+cat >"$T/bin/bus" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_LOG.bus"
+SH
+chmod +x "$T/bin/bus"; rm -f "$FAKE_LOG.bus"
+PATH="$T/bin:$PATH" "$C" wait n1 --notify my-box >/dev/null; rc=$?
+check "wait --notify: one bus line to the mailbox on idle" bash -c '[ "$1" = 0 ] && [ "$(wc -l <"$2")" = 1 ] && [ "$(sed -n 1p "$2")" = "post my-box n1 idle" ]' _ "$rc" "$FAKE_LOG.bus"
 "$C" spawn w1 "$T/work" >/dev/null; "$C" wait w1 --timeout 30 >/dev/null
 check "wait: after spawn, not before the session record exists" bash -c "grep -lq '$(sidf w1)' '$HOME'/.claude/sessions/*.json"
 "$C" send w1 work >/dev/null; "$C" wait w1 --timeout 1 >/dev/null; check "wait: --timeout on a busy session exits 1" [ $? = 1 ]

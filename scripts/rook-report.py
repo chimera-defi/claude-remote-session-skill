@@ -60,8 +60,12 @@ def cluster(name):
 
 def sh(*a, env=None):
     cmd = " ".join(a[:3])
+    argv = a
+    if a and a[0] == "git":
+        argv = ("git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+                "-c", "log.showSignature=false", *a[1:])
     try:
-        p = subprocess.run(a, capture_output=True, text=True, timeout=30, env=env)
+        p = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=30, env=env)
     except Exception as e:
         FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} {type(e).__name__}: {e}")
         return ""
@@ -432,7 +436,7 @@ def sec_branches(S):
         if not sh("git", "-C", d, "remote").strip():
             rows.append(f"  {s['name']:<24} no remote"); continue
         ahead = len(sh("git", "-C", d, "log", "HEAD", "--not", "--remotes", "--oneline").splitlines())
-        dirty = len(sh("git", "-C", d, "status", "--porcelain").splitlines())
+        dirty = len(sh("git", "-C", d, "--no-optional-locks", "status", "--porcelain").splitlines())
         if ahead or dirty:
             tot += 1; rows.append(f"  {s['name']:<24} unpushed {ahead}  dirty {dirty}")
     if down("BRANCHES", "git", "crss"): return

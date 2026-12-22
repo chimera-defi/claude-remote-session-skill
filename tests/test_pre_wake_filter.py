@@ -193,6 +193,20 @@ def test_24_queued_pass_row_retry_bypasses_caps_on_empty_tick():
     assert "s1" not in state["pending"] and state["last_seq"]["box"] == 5
 
 
+def test_25_pending_rows_flush_when_current_rows_are_already_handled():
+    state = pwf.new_state(); state["last_wake_ts"]["s1"] = NOW - 1000; state["last_seq"]["box"] = 4
+    d1, s1 = tick(state, req([row(5)]), NOW - 900)
+    assert d1.action == "pending" and not s1
+    assert [r["sequence"] for e in state["pending"]["s1"] for r in e["rows"]] == [5]
+    d2, s2 = tick(state, req([row(4)]), NOW)
+    assert d2.action == "wake" and [[r["sequence"] for r in w.rows] for w in s2] == [[5]]
+    assert state["last_seq"]["box"] == 5 and "s1" not in state["pending"]
+    state = pwf.new_state(); state["last_wake_ts"]["s1"] = NOW - 1000; state["last_seq"]["box"] = 4
+    tick(state, req([row(5)]), NOW - 900)
+    d3, s3 = tick(state, req([row(4, acked=True)]), NOW)
+    assert d3.action == "wake" and [[r["sequence"] for r in w.rows] for w in s3] == [[5]]
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0

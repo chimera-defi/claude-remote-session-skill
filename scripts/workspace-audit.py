@@ -18,16 +18,21 @@ BUS_DIR, BUS_TO = os.environ.get("CRSS_AUDIT_BUS_DIR"), os.environ.get("CRSS_AUD
 DIRTY_MAX, OLD_DAYS, BIG = 10, 3, 50 * 2**20
 SCRATCH = ("tmp", "scratch", "bak", "old", "backup", "wip")
 
+GIT_SAFE = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false")
+
+
 def run(*a, cwd=None):
+    if a and a[0] == "git":
+        a = ("git", *GIT_SAFE, *a[1:])
     try:
-        r = subprocess.run(a, cwd=cwd, capture_output=True, text=True)
+        r = subprocess.run(a, cwd=cwd, capture_output=True, text=True, errors="replace")
     except OSError:
         return ""
     return r.stdout if r.returncode == 0 else ""
 
 def load_live():
     try:
-        r = subprocess.run(("crss", "ls", "--json"), capture_output=True, text=True)
+        r = subprocess.run(("crss", "ls", "--json"), capture_output=True, text=True, errors="replace")
     except OSError:
         return [], False
     if r.returncode != 0:
@@ -44,7 +49,7 @@ def load_live():
     return data, True
 
 live, live_ok = load_live()
-dirs = {s["name"]: s.get("dir", "") for s in live}
+dirs = {s["name"]: s.get("dir") or "" for s in live}
 
 def bus_post(key, to, summary):
     subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
@@ -393,7 +398,7 @@ def proc_audit():
     lines = []
     for p in found:
         age = f"{p['age']/60:.0f}m" if p.get("hot") or p["age"] < 3600 else f"{p['age']/3600:.0f}h"
-        lines.append(f"proc: orphan {p['kind']} pid={p['pid']} age={age} cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={' '.join(p['argv'])[:100]}")
+        lines.append(f"proc: orphan {p['kind']} pid={p['pid']} age={age} cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={prog(p['argv'])}")
     reap = "--procs" in sys.argv and ("--reap" in sys.argv or os.environ.get("CRSS_AUDIT_REAP") == "1")
     if reap and not live_ok:
         lines.append("proc: skipped reap (crss ls failed or returned no sessions)")
@@ -414,7 +419,7 @@ def post_procs(found, pytest, pmax):
     for o, ps in by.items():
         key = hashlib.sha1(" ".join(sorted(f"{p['pid']}:{p['start']}" for p in ps)).encode()).hexdigest()[:12]
         bus_post(f"procs-{o or 'none'}-{key}", o or PTO,
-            "Orphan processes: " + "; ".join(f"{p['pid']} {p['kind']} {' '.join(p['argv'])[:60]}" for p in ps) + f". kill by PID after checking it is yours: kill {' '.join(p['pid'] for p in ps)}")
+            "Orphan processes: " + "; ".join(f"{p['pid']} {p['kind']} {prog(p['argv'])}" for p in ps) + f". kill by PID after checking it is yours: kill {' '.join(p['pid'] for p in ps)}")
     if pytest > pmax:
         bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}-{pytest}", PTO, f"{pytest} concurrent pytest runs (max {pmax})")
 
@@ -451,8 +456,27 @@ for repo in ws_repos:
     st = run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()
     untracked = [l[3:].rstrip("/") for l in st if l.startswith("??")]
     old = big = 0
+    def untracked_files(p):
+        if p.is_symlink() or not p.exists():
+            return
+        if p.is_file():
+            yield p
+            return
+        if not p.is_dir():
+            return
+        n = 0
+        for dp, dn, fn in os.walk(p, followlinks=False):
+            dn[:] = [x for x in dn if not Path(dp, x).is_symlink()]
+            for name in fn:
+                f = Path(dp, name)
+                if f.is_symlink():
+                    continue
+                yield f
+                n += 1
+                if n >= 5000:
+                    return
     for u in untracked:
-        for f in ([Path(repo, u)] if Path(repo, u).is_file() else list(Path(repo, u).rglob("*"))[:5000]):
+        for f in untracked_files(Path(repo, u)):
             try:
                 s = f.stat()
             except OSError:

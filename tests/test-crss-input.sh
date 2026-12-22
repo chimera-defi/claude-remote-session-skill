@@ -55,4 +55,110 @@ chmod +x "$T/tm2"
 out=$(HOME=$T/home2 CRSS_TMUX=$T/tm2 FAKE_PANE_PID=$PANE "$C" ls --json)
 check "ls --json: a tmux session name with shell syntax is not listed" grep -qv 'bad;touch' <<<"$out"
 kill "$PANE" 2>/dev/null || true
+
+# A /rename to the title already on disk must not count as delivered without a new title line.
+SH=$T/home3; SS=$T/state3; SW=$T/work3; TM=$T/tmstate
+mkdir -p "$SH/.claude/sessions" "$SH/.claude/projects/p" "$SS" "$SW" "$TM"
+sleep 60 & LP=$!
+SID3=00000000-0000-4000-8000-000000000003
+cat >"$T/tm3" <<'SH'
+#!/bin/sh
+case "$1" in
+  has-session) exit 0 ;;
+  display-message) printf '%s\n' "$FAKE_PANE_PID" ;;
+  load-buffer) cat -- "$4" >"$TM_PENDING" ;;
+  paste-buffer) cat "$TM_PENDING" >>"$TM_BOX"; rm -f "$TM_PENDING"; echo paste >>"$TM_LOG" ;;
+  send-keys)
+    case "$*" in
+      *Enter*)
+        if [ -f "$TM_FAIL_ENTER" ]; then exit 1; fi
+        msg=$(cat "$TM_BOX" 2>/dev/null || true)
+        [ -z "$msg" ] || printf '%s\n' "$msg" >>"$TM_SENT"
+        : >"$TM_BOX"
+        if [ -n "${TM_TRANSCRIPT:-}" ]; then
+          jq -cn --arg m "$msg" '{type:"user",message:{content:$m}}' >>"$TM_TRANSCRIPT"
+        fi ;;
+    esac ;;
+  capture-pane)
+    if [ -s "$TM_BOX" ]; then printf '\342\235\257 %s\n\342\224\200\342\224\200\342\224\200\342\224\200\n' "$(cat "$TM_BOX")"
+    else printf '\342\235\257 \n\342\224\200\342\224\200\342\224\200\342\224\200\n'; fi ;;
+  *) exit 0 ;;
+esac
+SH
+chmod +x "$T/tm3"
+printf '{"pid":%s,"sessionId":"%s","status":"idle"}\n' "$LP" "$SID3" >"$SH/.claude/sessions/$LP.json"
+printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$SW" "$SID3" >"$SS/n.env"
+cat >"$T/run3" <<SH
+#!/bin/sh
+HOME=$SH CRSS_STATE=$SS CRSS_CONFIG=$T/none CRSS_TMUX=$T/tm3 CRSS_NO_SYSTEMD=1 FAKE_PANE_PID=$LP TM_PENDING=$TM/pending TM_BOX=$TM/box TM_LOG=$TM/log TM_SENT=$TM/sent TM_FAIL_ENTER=$TM/fail-enter TM_TRANSCRIPT=\${TM_TRANSCRIPT-$SH/.claude/projects/p/$SID3.jsonl} exec "\$@"
+SH
+chmod +x "$T/run3"
+tr3=$SH/.claude/projects/p/$SID3.jsonl
+printf '{"type":"custom-title","customTitle":"Same","sessionId":"%s"}\n' "$SID3" >"$tr3"
+out=$(env TM_TRANSCRIPT= timeout 15 "$T/run3" "$C" send n "/rename Same" 2>&1); rc=$?
+check "send: /rename to the current title is not delivered without a new title line" [ "$rc/$out" = "1/UNVERIFIED: status stayed idle" ]
+
+# A fast session that records the message and returns idle is delivered, not UNVERIFIED (which invites a duplicate retry).
+: >"$tr3"
+rm -f "$TM"/box "$TM"/pending "$TM"/log "$TM"/sent
+out=$(timeout 15 "$T/run3" "$C" send n "fast task" 2>&1); rc=$?
+check "send: a message recorded in the transcript is delivered when the session is already idle" [ "$rc/$out" = "0/delivered" ]
+
+# Enter failure leaves the text in the input box, not unsent: a retry must submit it, not paste it twice.
+: >"$tr3"
+rm -f "$TM"/box "$TM"/pending "$TM"/log "$TM"/sent; touch "$TM/fail-enter"
+out=$("$T/run3" "$C" send n hello 2>&1); rc=$?
+check "send: an Enter failure says the message is in the box, not that nothing was sent" bash -c '[ "$1" = 2 ] && [[ $2 == *"could not press Enter"* && $2 != *"nothing sent"* ]]' _ "$rc" "$out"
+[ "$(cat "$TM/box")" = hello ] || { echo "FAIL send: Enter failure did not leave the message in the box"; F=1; }
+rm -f "$TM/fail-enter"; : >"$TM/log"
+out=$("$T/run3" "$C" send n hello 2>&1); rc=$?
+check "send: a retry submits the text already in the box without pasting it twice" bash -c '[ "$1" = 0 ] && [ "$2" = delivered ] && [ "$(grep -c "^paste$" "$3")" = 0 ] && [ "$(cat "$4")" = hello ]' _ "$rc" "$out" "$TM/log" "$TM/sent"
+
+# Restart must report a failed /exit paste at once instead of waiting for a restart that never comes.
+rm -f "$TM/box" "$TM/pending" "$TM/fail-enter"; touch "$TM/fail-enter"
+out=$(timeout 5 "$T/run3" "$C" restart n 2>&1); rc=$?
+check "restart: a failed /exit paste is refused promptly" bash -c '[ "$1" = 1 ] && [[ $2 == *"could not send /exit"* ]]' _ "$rc" "$out"
+kill "$LP" 2>/dev/null || true
+
+# Reap keeps the env file when it keeps a worktree, so the worktree can be reaped again after pushing.
+R=$T/reap; RH=$R/home; RS=$R/state
+mkdir -p "$RH" "$RS" "$R/work" "$R/cwd"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+git -c init.defaultBranch=main init -q --bare "$R/rem.git"
+git clone -q "$R/rem.git" "$R/repo" 2>/dev/null
+git -C "$R/repo" checkout -q -b main && git -C "$R/repo" commit -q --allow-empty -m init && git -C "$R/repo" push -q origin main
+reap3() { HOME=$RH CRSS_STATE=$RS CRSS_CONFIG=$T/none CRSS_TMUX=true CRSS_NO_SYSTEMD=1 "$C" reap "$@"; }
+git -C "$R/repo" worktree add -q "$R/wt" -b session/r1
+echo untracked >"$R/wt/file"
+printf 'DIR=%q\nWT=%q\nSID=%s\nARGS=()\nENVS=()\n' "$R/repo" "$R/wt" "$SID3" >"$RS/r1.env"
+out=$(reap3 r1 2>&1); rc=$?
+check "reap: a kept worktree keeps the env file so it can be reaped again" bash -c '[ "$1" = 0 ] && [ -f "$2" ] && [ -d "$3" ] && [[ $4 == *": uncommitted or untracked files"* ]]' _ "$rc" "$RS/r1.env" "$R/wt" "$out"
+check "reap: a kept worktree's session is marked so the timer does not restart it" bash -c 'grep -qx REAPED=1 "$1"' _ "$RS/r1.env"
+rm -f "$R/wt/file"
+git -C "$R/wt" commit -q --allow-empty -m unpushed && git -C "$R/wt" push -q origin session/r1
+out=$(reap3 r1 2>&1); rc=$?
+check "reap: the kept worktree is removed once its work is pushed" bash -c '[ "$1" = 0 ] && [ ! -d "$2" ] && [ ! -e "$3" ] && [[ $4 == *"removed "* ]]' _ "$rc" "$R/wt" "$RS/r1.env" "$out"
+
+# A relative worktree path starting with - must not be read as a cd option; dash/space ignored names archive.
+git -C "$R/repo" worktree add -q "$R/cwd/-wt" -b session/r2
+printf '%s\n' 'ign/' >>"$R/repo/.git/info/exclude"
+mkdir -p "$R/cwd/-wt/ign"; echo data >"$R/cwd/-wt/ign/-dash file"
+printf 'DIR=%q\nWT=%q\nSID=%s\nARGS=()\nENVS=()\n' "$R/repo" "-wt" "$SID3" >"$RS/r2.env"
+out=$(cd "$R/cwd" && reap3 r2 2>&1); rc=$?
+check "reap: a leading-dash worktree path archives dash/space ignored files and is removed" bash -c '[ "$1" = 0 ] && [ ! -d "$2" ] && [ ! -e "$3" ] && o=$(tar -tzf "$4"/backups/reaped-worktree-ignored/r2-*.tgz) && grep -qx "ign/-dash file" <<<"$o"' _ "$rc" "$R/cwd/-wt" "$RS/r2.env" "$RH"
+
+# The session is stopped before its worktree is inspected: a file it writes until then keeps the worktree.
+git -C "$R/repo" worktree add -q "$R/wt3" -b session/r3
+printf 'DIR=%q\nWT=%q\nSID=%s\nARGS=()\nENVS=()\n' "$R/repo" "$R/wt3" "$SID3" >"$RS/r3.env"
+printf '#!/bin/sh\necho "$1" >>"%s"\ncase $1 in kill-session) echo late >"%s/late" ;; has-session) exit 1 ;; esac\n' "$R/tmlog" "$R/wt3" >"$T/tm4"; chmod +x "$T/tm4"
+HOME=$RH CRSS_STATE=$RS CRSS_CONFIG=$T/none CRSS_TMUX=$T/tm4 CRSS_NO_SYSTEMD=1 "$C" reap r3 --force >/dev/null 2>&1
+check "reap: kills the session before checking its worktree, keeping what it wrote last" bash -c 'grep -qx kill-session "$1" && [ -f "$2/late" ] && [ -f "$3" ]' _ "$R/tmlog" "$R/wt3" "$RS/r3.env"
+up4() { : >"$R/tmlog"; HOME=$RH CRSS_STATE=$RS CRSS_CONFIG=$T/none CRSS_TMUX=$T/tm4 CRSS_NO_SYSTEMD=1 "$C" "$@" >/dev/null 2>&1; }
+up4 up
+check "up: the timer path leaves a reaped session down" bash -c '! grep -qx new-session "$1"' _ "$R/tmlog"
+up4 restart --all
+check "restart --all: leaves a reaped session down" bash -c '! grep -qx new-session "$1"' _ "$R/tmlog"
+up4 up r3
+check "up NAME: brings a reaped session back and clears the mark" bash -c 'grep -qx new-session "$1" && ! grep -q REAPED "$2"' _ "$R/tmlog" "$RS/r3.env"
+
 exit $F

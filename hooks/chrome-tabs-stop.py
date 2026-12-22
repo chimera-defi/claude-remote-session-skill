@@ -11,6 +11,7 @@ WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(s
                   r"|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)"
                   r"|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
+KEEP_NEG = re.compile(r"\b(?:no|not|nothing|never)\b[^.!?;\n,:]{0,80}\b(?:kept running|keep(?:s|ing)? (?:it |them )?running|running in the background|will be notified|until it (?:finishes|exits|completes))\b", re.I)
 DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?(operator|user))", re.I)
 OPWAIT = re.compile(r"^[\s>*_-]*waiting on (the )?(operator|user)\b", re.I | re.M)  # a DONE-style wait line: a form or signature is half filled
 QUOTED = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''', re.S)
@@ -151,7 +152,9 @@ def turn_uses(h, tail=4 << 20):
     return uses, failed, created
 
 def git(d, *a):
-    return subprocess.run(["git", "-C", d] + list(a), capture_output=True, text=True, timeout=2).stdout.strip()
+    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+                           "-c", "log.showSignature=false", "-C", d] + list(a),
+                          capture_output=True, text=True, errors="replace", timeout=2).stdout.strip()
 
 def contract(h, msg):
     """Reasons from this turn's work: missing end line, scratch files, tmp branches."""
@@ -217,7 +220,7 @@ def _procs(sid):
             av[d] = [x.decode(errors="ignore") for x in rd(root, d, "cmdline").split(b"\0") if x]
             if len(av[d]) == 1 and " " in av[d][0]:
                 av[d] = av[d][0].split()  # Chrome rewrites its argv into one space-joined string
-            if b"CLAUDE_CODE_SESSION_ID=" + sid.encode() + b"\0" in rd(root, d, "environ") + b"\0":
+            if b"CLAUDE_CODE_SESSION_ID=" + sid.encode() in rd(root, d, "environ").split(b"\0"):
                 tag.add(d)
         except Exception:
             pass  # gone, or another user's process
@@ -238,10 +241,6 @@ def _procs(sid):
     for p in up(me):
         if claude is None and comm(p) == b"claude":
             claude = p
-    for p in pp:  # direct children of claude that are not shells: MCP servers, with their subtrees
-        if pp[p] == claude and comm(p) not in (b"bash", b"sh", b"zsh", b"dash"):
-            skip.add(p)
-    skipped = lambda p: p in anc or any(q in skip for q in up(p))
     def match(a):
         b = [os.path.basename(x) for x in a[:3]]
         if not b:
@@ -254,6 +253,10 @@ def _procs(sid):
             sc = next((x for x in b[1:] if not x.startswith("-")), "")
             return bool(SCRIPT.match(sc)) or "--serve" in a
         return False
+    for p in pp:  # direct non-shell children are MCP servers, but not a server exec'd by a Bash tool
+        if pp[p] == claude and comm(p) not in (b"bash", b"sh", b"zsh", b"dash") and not match(av.get(p, [])):
+            skip.add(p)
+    skipped = lambda p: p in anc or any(q in skip for q in up(p))
     kids = {}
     for p in pp:
         kids.setdefault(pp[p], []).append(p)
@@ -280,7 +283,7 @@ def main():
             return  # mid-task, waiting on the operator (also across split text blocks): keep the tabs open
         why = [MSG] if tabs(h) and not OPWAIT.search(msg) else []
         why += contract(h, h.get("last_assistant_message") or "")
-        ps = procs(h["session_id"]) if h.get("session_id") and not KEEP.search(msg) else []
+        ps = procs(h["session_id"]) if h.get("session_id") and not (KEEP.search(msg) and not KEEP_NEG.search(msg)) else []
         if ps:
             why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay"
                        % ("; ".join("%s %s" % x for x in ps[:8]), " ".join(p for p, _ in ps[:8])))

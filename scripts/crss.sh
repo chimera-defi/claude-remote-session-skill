@@ -21,10 +21,10 @@ crss ls --all [--hours N] [--tmp]   also transcripts no crss session has (Deskto
                                   - STATE AGE SID DIR TITLE [entrypoint, pid]; STATE ended | cut (stopped mid-turn) | live; --tmp adds headless and temp-dir runs
 crss adopt SID NAME [DIR]         run such a transcript as crss session NAME (SID or its first 8+ characters); refused while a running claude has it or it was written to under 2 minutes ago
 crss peek NAME [LINES]            header line (NAME STATUS TITLE) + last LINES (30) non-blank pane lines
-crss wait NAME... [--timeout S]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other
+crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
-crss reap NAME [--force]          drop the env file, kill tmux, remove a clean pushed worktree
+crss reap NAME [--force]          kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume)
 crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
@@ -44,12 +44,13 @@ H
 }
 die() { echo "crss: $*" >&2; exit 1; }
 tm() { $CRSS_TMUX "$@"; }
+git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false "$@"; } # never run repo config hooks/helpers while scanning
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
 need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1"; }
 known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
-load() { need "$1"; DIR='' WT='' SID='' BRIEF='' CODE_MODE='' NAMES='' TITLE='' BY=''; CMD=() ARGS=() ENVS=(); . "$(envf "$1")"; }
+load() { need "$1"; DIR='' WT='' SID='' BRIEF='' CODE_MODE='' NAMES='' TITLE='' BY='' REAPED=''; CMD=() ARGS=() ENVS=(); . "$(envf "$1")"; }
 names() {
   if [ $# -gt 0 ]; then local n; for n; do valid_name "$n" || die "bad name: '$n'"; done; printf '%s\n' "$@"; return; fi
   local f b; for f in "$CRSS_STATE"/*.env; do
@@ -273,7 +274,24 @@ local_cmd() { # FILE BYTES-BEFORE /WORD
   echo delivered
   [[ $t == *'<local-command-stdout>'* ]] || return 0
   o=${t#*<local-command-stdout>}; o=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' <<<"${o%%</local-command-stdout>*}" | grep -m1 '[^[:space:]]' || true)
+  o=${o//[[:cntrl:]]/ }
   [ -z "$o" ] || echo "  ${o:0:200}"
+}
+# new transcript lines after BYTES: confirm a fast turn that returned to idle, or a /rename to the same title
+new_msg() { # FILE BYTES-BEFORE MESSAGE-FILE
+  local o
+  o=$(tail -c +$(($2 + 1)) "$1" | jq -rRn --rawfile m "$3" '
+    [inputs | fromjson? | objects
+     | select(.type == "user" and .isMeta != true and .isSidechain != true)
+     | (.message.content? // empty)
+     | if type == "string" then . elif type == "array" then ([.[] | select(.type == "text") | .text] | join("")) else empty end
+    ] | ($m | rtrimstr("\n")) as $t | any(. == $m or . == $t)' 2>/dev/null) || return 1
+  [ "$o" = true ]
+}
+new_title() { # FILE BYTES-BEFORE TITLE
+  local o
+  o=$(tail -c +$(($2 + 1)) "$1" | jq -rRn --arg t "$3" '[inputs | fromjson? | objects | select(.type == "custom-title" and ((.customTitle // "") | tostring) == $t)] | length > 0' 2>/dev/null) || return 1
+  [ "$o" = true ]
 }
 # title from a transcript file: latest custom title, else latest AI title, else the fallback
 title_file() { # FILE [FALLBACK]
@@ -292,21 +310,18 @@ title_of() { # NAME [session id]; with or without an env file
   title_file "$f" "$TITLE"
 }
 by_of() { # recorded caller: a crss session's NAME, else a transcript title, else the raw value
-  local f t; [ -n "$1" ] || return 0
-  if [ -n "$TPIDX" ]; then
-    t=${BYNAMES[$1]:-}
-    if [ -n "$t" ]; then printf '%s\n' "$t"; return 0; fi
-    t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; return 0
-  fi
-  f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
-  if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
+  local t; [ -n "$1" ] || return 0
+  t=${BYNAMES[$1]:-}
+  if [ -n "$t" ]; then printf '%s\n' "$t"; return 0; fi
+  t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"
 }
 flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; s=${s//$'\r'/ }; printf '%s' "${s//[[:cntrl:]]/ }"; }
 paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
+  # 1 paste failed, 2 check failed after pasting, 3 pasted but Enter failed (text is in the box)
   tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
   sleep 0.3
-  if [ $# -gt 2 ]; then "$3" "$1" "${@:4}" || return 1; fi
-  tm send-keys -t "=ah_$1:" Enter
+  if [ $# -gt 2 ]; then "$3" "$1" "${@:4}" || return 2; fi
+  tm send-keys -t "=ah_$1:" Enter || return 3
 }
 
 # PID, session id and status of every running claude, from its session record (Desktop- and SDK-started too)
@@ -341,11 +356,12 @@ PY
 # message is an assistant turn that finished (status_of's rule). cut: anything else (a prompt or a tool
 # call left unanswered). Age is the last message's, since the app appends metadata to old transcripts.
 others() { # HOURS SHOW-TMP KNOWN-SIDS
-  local f s p st t e d age now title=''; declare -A lp=(); now=$(date +%s)
+  local f s p st t e d age now title='' projroot; declare -A lp=(); now=$(date +%s)
   while IFS=$'\t' read -r p s st; do lp[$s]=$p:$st; done < <(live)
-  # depth 2 leaves out SID/subagents/*.jsonl; -L because projects may be a symlink
+  # depth 2 leaves out SID/subagents/*.jsonl; resolve the projects root once, never follow nested links
+  projroot=$(readlink -f "$HOME/.claude/projects" 2>/dev/null || true)
   {
-    { find -L "$HOME/.claude/projects" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mmin "-$(($1 * 60))" 2>/dev/null || true; } | while IFS= read -r f; do
+    { { [ -n "$projroot" ] && [ -d "$projroot" ] && find "$projroot" -mindepth 2 -maxdepth 2 -type f -name '*.jsonl' -mmin "-$(($1 * 60))" 2>/dev/null; } || true; } | while IFS= read -r f; do
       s=${f##*/}; s=${s%.jsonl}; [[ $s =~ $UUID && " $3 " != *" $s "* ]] || continue
       printf '\036%s\n' "$f"
       { tail -n 400 "$f" 2>/dev/null; printf '\n'; } | tac
@@ -356,7 +372,7 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
       {f: null, n: 0, row: null, ctitle: null, atitle: null, out: null};
       if ($line | startswith("\u001e")) then
         .out = (if .f != null and .row != null then
-          [.f, .row[0], .row[1], .row[2], .row[3], ((.ctitle // .atitle // "") | gsub("[[:cntrl:]]"; " "))] | join("\t")
+          [(.f | gsub("[[:cntrl:]]"; " ")), .row[0], .row[1], .row[2], .row[3], ((.ctitle // .atitle // "") | gsub("[[:cntrl:]]"; " "))] | join("\t")
         else null end)
         | .f = ($line[1:]) | .n = 0 | .row = null | .ctitle = null | .atitle = null
       else
@@ -384,9 +400,12 @@ others() { # HOURS SHOW-TMP KNOWN-SIDS
       end;
       .out // empty
     )' 2>/dev/null | while IFS=$'\t' read -r f st t e d title; do
-    s=${f##*/}; s=${s%.jsonl}
-    [ "$t" != 0 ] || t=$(date -r "$f" +%s) # no timestamp on the message: the file's
-    age=$((now - t)); [ "$age" -le $(($1 * 3600)) ] || continue
+    s=${f##*/}; s=${s%.jsonl}; [[ $s =~ $UUID ]] || continue
+    if [[ $t =~ ^[0-9]{1,15}$ ]] && [ "$((10#$t))" != 0 ]; then :; else
+      t=$(date -r "$f" +%s 2>/dev/null || true) # no timestamp on the message: the file's
+    fi
+    [[ $t =~ ^[0-9]{1,15}$ ]] || continue
+    age=$((now - 10#$t)); [ "$age" -le $(($1 * 3600)) ] || continue
     p=${lp[$s]:-}; if [ -n "$p" ] || [ "$age" -lt 120 ]; then st=live; fi
     if [ -z "$2" ]; then # headless runs and temp folders are noise unless asked for
       [ "$e" != sdk-cli ] || continue
@@ -457,22 +476,42 @@ cmd_spawn() {
     spawn_via_swarm "$n" "$dir" "$lane" "$vwait" "$brief" "${extra[@]}"
     return 0
   fi
-  mkdir -p "$CRSS_STATE"
+  ( umask 077; mkdir -p "$CRSS_STATE" )
   local lockfd
   if command -v flock >/dev/null 2>&1; then
     exec {lockfd}<"$CRSS_STATE" || die "cannot lock $CRSS_STATE"
     flock -x "$lockfd" || die "cannot lock $CRSS_STATE"
     SPAWN_LOCKFD=$lockfd
   fi
-  { [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ]; } && die "$n already exists"
+  if [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ]; then
+    { [ -n "$wt" ] && env_ok "$n" && grep -qs '^REAPED=' "$(envf "$n")" &&
+      ! tm has-session -t "=ah_$n" 2>/dev/null; } || die "$n already exists"
+  fi
   if [ -n "$wt" ]; then
     local base=HEAD
     git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "--worktree needs a git repository: $dir"
     git -C "$dir" rev-parse -q --verify origin/main >/dev/null && base=origin/main
-    git -C "$dir" rev-parse -q --verify "session/$n" >/dev/null && die "branch session/$n exists (kept by an earlier reap); pick another name"
+    local wtp=$HOME/.claude/worktrees/$n
     mkdir -p "$HOME/.claude/worktrees"
-    git -C "$dir" worktree add -q "$HOME/.claude/worktrees/$n" -b "session/$n" "$base"
-    dir=$HOME/.claude/worktrees/$n; wt=$dir
+    git -C "$dir" worktree prune
+    if git -C "$dir" rev-parse -q --verify "session/$n" >/dev/null; then
+      git -C "$dir" merge-base --is-ancestor "session/$n" "$base" ||
+        die "branch session/$n exists (kept by an earlier reap) with unmerged commits; merge it or delete it (git -C $dir branch -D session/$n) before reusing the name"
+      if [ -d "$wtp" ]; then
+        [ "$(git -C "$wtp" rev-parse --abbrev-ref HEAD 2>/dev/null)" = "session/$n" ] ||
+          die "worktree $wtp exists but is not on session/$n; move it aside first"
+        [ "$(git -C "$wtp" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)" ] ||
+          die "worktree $wtp belongs to another repository; move it aside first"
+      else
+        [ ! -e "$wtp" ] || die "worktree $wtp already exists; move it aside first"
+        git -C "$dir" worktree add -q "$wtp" "session/$n" ||
+          die "cannot check session/$n out at $wtp; free the branch or move it aside first"
+      fi
+    else
+      [ ! -e "$wtp" ] || die "worktree $wtp already exists; move it aside first"
+      git -C "$dir" worktree add -q "$wtp" -b "session/$n" "$base"
+    fi
+    dir=$wtp; wt=$dir
   fi
   read -ra args <<<"${CRSS_DEFAULT_ARGS:-}"
   # one --model at most: after -- beats --model, beats CRSS_DEFAULT_ARGS, beats CRSS_MODEL
@@ -494,7 +533,7 @@ start_session() {
   local n=$1 dir=$2 sid=$3 nm=$4 wt=${6:-} cm=${7:-} title=${8:-} brief=${9:-} by btmp='' envtmp=''
   local -n argv=$5
   by=$(caller)
-  mkdir -p "$CRSS_STATE"
+  ( umask 077; mkdir -p "$CRSS_STATE" )
   if [ -n "$brief" ]; then
     btmp=$(mktemp "$CRSS_STATE/.$n.brief.XXXXXX")
     ( umask 077; cp -- "$brief" "$btmp" ) || { rm -f -- "$btmp"; die "cannot copy brief: $brief"; }
@@ -532,8 +571,10 @@ trust() {
 import json, os, subprocess, sys, tempfile, time
 p, d = sys.argv[1:]
 keys = {d}
-g = subprocess.run(["git", "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                   capture_output=True, text=True).stdout.strip()
+g = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+                    "-c", "log.showSignature=false",
+                    "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                   capture_output=True, text=True, errors="replace").stdout.strip()
 if g.endswith("/.git"):
     keys.add(os.path.dirname(g))
 for _ in range(6):
@@ -622,6 +663,7 @@ cmd_loop() {
   set -m # claude gets its own foreground process group, so the pane reports "claude", not "bash"
   while [ -f "$(envf "$n")" ]; do
     load "$n"; t0=$SECONDS
+    [ -z "$REAPED" ] || break
     # claude for this id still runs outside this pane (another tmux server): wait, never start a twin
     if [ ${#CMD[@]} -eq 0 ] && live=$(live_sid "$SID") && [ -n "$live" ]; then
       echo "crss: $n: session $SID is live as pid $live outside this pane; not starting a second copy"
@@ -686,6 +728,10 @@ cmd_up() {
   for n in $ns; do
     ( load "$n" ) || { echo "$n: bad env file, skipped" >&2; continue; }
     load "$n"
+    if [ -n "$REAPED" ]; then # reaped, worktree kept: only an explicit up NAME brings it back
+      [ $# -gt 0 ] || continue
+      sed -i '/^REAPED=/d' "$(envf "$n")"
+    fi
     if tm has-session -t "=ah_$n" 2>/dev/null; then sync_sid "$n"; continue; fi
     p=''
     if [ ${#CMD[@]} -eq 0 ]; then p=$(live_sid "$SID"); fi
@@ -803,18 +849,23 @@ cmd_peek() { # exit 2 when there is no such session
   if swarm_only "$n"; then swarm_cli peek "$@"; return; fi
   known "$n" || return 2
   if tm has-session -t "=ah_$n" 2>/dev/null; then st=$(status_of "$n"); st=${st:-?}; fi
-  t=$(title_of "$n"); echo "$n $st ${t:--}"
+  t=$(title_of "$n"); echo "$n $(flat "$st") $(flat "${t:--}")"
   if [ "$st" != down ]; then tm capture-pane -p -S - -t "=ah_$n:" | { grep -v '^[[:space:]]*$' || true; } | tail -n "$k"; fi
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
 cmd_wait() {
-  local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2} orig=("$@")
-  declare -A idl=() last=()
-  while [ $# -gt 0 ]; do case $1 in --timeout) to=${2:-}; shift; [ $# -eq 0 ] || shift ;; *) ns+=("$1"); shift ;; esac; done
-  if [ ${#ns[@]} -eq 0 ] || ! [[ $to =~ ^[0-9]{1,9}$ ]]; then echo "crss: usage: crss wait NAME... [--timeout SECONDS]" >&2; return 2; fi
+  local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2} notify=''
+  local -a sw=()
+  declare -A idl=() last=() post=()
+  while [ $# -gt 0 ]; do case $1 in
+    --timeout) [ $# -ge 2 ] || { echo "crss: usage: crss wait NAME... [--timeout SECONDS] [--notify MAILBOX]" >&2; return 2; }; to=$2; sw+=(--timeout "$2"); shift 2 ;;
+    --notify) { [ $# -ge 2 ] && [ -n "$2" ] && [[ $2 != -* ]]; } || { echo "crss: usage: crss wait NAME... [--timeout SECONDS] [--notify MAILBOX]" >&2; return 2; }; notify=$2; shift 2 ;;
+    *) ns+=("$1"); sw+=("$1"); shift ;;
+  esac; done
+  if [ ${#ns[@]} -eq 0 ] || ! [[ $to =~ ^[0-9]{1,9}$ ]]; then echo "crss: usage: crss wait NAME... [--timeout SECONDS] [--notify MAILBOX]" >&2; return 2; fi
   to=$((10#$to))
   [[ $poll =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_POLL: $poll" >&2; return 2; }
-  if swarm_only "${ns[@]}"; then swarm_cli wait "${orig[@]}"; return; fi
+  if swarm_only "${ns[@]}"; then swarm_cli wait "${sw[@]}"; return; fi
   for n in "${ns[@]}"; do known "$n" || return 2; done # a misspelled name is not a session that went down
   sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || [ -n "$(transcript_of "$(field "$1" sessionId)")" ]; }
   while :; do
@@ -822,14 +873,24 @@ cmd_wait() {
     for n in "${ns[@]}"; do
       if ! tm has-session -t "=ah_$n" 2>/dev/null; then last[$n]=down; continue; fi
       st=$(status_of "$n"); last[$n]=${st:-?}
-      if { [ "$st" = idle ] || [ "$st" = parked ]; } && sent "$n"; then idl[$n]=$((${idl[$n]:-0} + 1)); else idl[$n]=0; fi
+      if { [ "$st" = idle ] || [ "$st" = parked ]; } && sent "$n"; then
+        idl[$n]=$((${idl[$n]:-0} + 1))
+        if [ "${idl[$n]}" -ge 2 ] && [ -n "$notify" ] && [ -z "${post[$n]:-}" ]; then
+          post[$n]=1
+          if command -v bus >/dev/null 2>&1; then
+            bus post "$notify" "$n $st" >/dev/null || echo "crss: wait: bus post failed for $n" >&2
+          else
+            echo "crss: wait: bus not found; cannot post $n $st to $notify" >&2
+          fi
+        fi
+      else idl[$n]=0; fi
       if [ "$st" != waiting ] && [ "${idl[$n]}" -lt 2 ]; then left=1; fi
     done
     [ "$left" = 1 ] || break
     if [ $((SECONDS - t0)) -ge "$to" ]; then rc=1; break; fi
     sleep "$poll"
   done
-  for n in "${ns[@]}"; do echo "$n ${last[$n]}"; [[ ${last[$n]} == @(idle|parked) ]] || [ "$rc" = 1 ] || rc=2; done
+  for n in "${ns[@]}"; do echo "$n $(flat "${last[$n]}")"; [[ ${last[$n]} == @(idle|parked) ]] || [ "$rc" = 1 ] || rc=2; done
   return $rc
 }
 
@@ -856,7 +917,7 @@ box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down
   # ignoring whitespace, NBSP and dim ESC[2m suggestion text; fails closed (no box, no rule, anything else)
   tm capture-pane -p -e -t "=ah_$1:" 2>/dev/null | sed -E $'s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\[[0-9;]*m//g; s/\xc2\xa0/ /g' |
     want=$2 awk '/^❯/ { b = substr($0, length("❯") + 1); on = 1; ok = 0; next } on && /^─/ { on = 0; ok = 1 } on { b = b $0 }
-      END { gsub(/[[:space:]]/, "", b); exit !(ok && b == ENVIRON["want"]) }'
+      END { gsub(/[[:space:]]/, "", b); w = ENVIRON["want"]; gsub(/[[:space:]]/, "", w); exit !(ok && b == w) }'
 }
 cmd_compact_idle() { # [NAME...]
   local n ns f t tok ttl age from to min
@@ -871,7 +932,8 @@ cmd_compact_idle() { # [NAME...]
     [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || continue
     if ! tm has-session -t "=ah_$n" 2>/dev/null || [ "$(status_of "$n")" != idle ]; then continue; fi
     IFS=$'\t' read -r t tok ttl < <(idle_ctx "$(jf "$(rec "$n")" sessionId)") || continue
-    age=$(($(date +%s) - t))
+    [[ $t =~ ^[0-9]{1,15}$ ]] || continue
+    age=$(($(date +%s) - 10#$t))
     if [ "$age" -lt "$from" ] || [ "$age" -ge "$to" ]; then continue; fi
     if [ "$tok" -lt "$min" ] || [ "$ttl" = 5m ]; then continue; fi
     box_is "$n" "" || { echo "$n: not compacting: its input box is not empty"; continue; }
@@ -898,8 +960,9 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   [[ $(<"$2") != /* ]] || return 0 # a slash command is not a task: /compact, /clear, /rename run as they are
   f=$(transcript_of "$3"); [ -n "$f" ] || return 0
   IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
-  [ $(($(date +%s) - t)) -ge "$idle" ] && [ "${tok:-0}" -ge "$min" ] || return 0
-  echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
+  [[ $t =~ ^[0-9]{1,15}$ ]] || return 0
+  [ $(($(date +%s) - 10#$t)) -ge "$idle" ] && [ "${tok:-0}" -ge "$min" ] || return 0
+  echo "crss: $n idle $((($(date +%s) - 10#$t) / 60))m with a ${tok}-token context: compacting first" >&2
   sz=$(wc -c <"$f"); c=$(mktemp) || return 2; printf /compact >"$c"
   box_is "$n" "" || { rm -f -- "$c"; echo "crss: $n: input box is not empty; could not paste /compact; message not sent" >&2; return 2; }
   paste_to "$n" "$c" box_is /compact || { rm -f -- "$c"; echo "crss: $n: could not paste /compact; message not sent" >&2; return 2; }
@@ -913,7 +976,7 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw='' orig=("$@")
+  local n=${1:-} f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 orig=("$@")
   if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
   known "$n" || return 2
   shift
@@ -941,16 +1004,24 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   # a dialog is open: pasted text and Enter would answer it
   [ "$before" = waiting ] && { echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
   [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || return 2
-  if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then # transcript size before the paste, for local_cmd
-    cw=${BASH_REMATCH[1]}; tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf")
-  fi
-  paste_to "$n" "$tmp" || { echo "crss: $n: could not paste the message; nothing sent" >&2; return 2; }
-  case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
+  tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf") # transcript size before the paste
+  if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then cw=${BASH_REMATCH[1]}; fi
   # /rename T and /clear run inside the TUI and never make the session busy: confirm them by the
   # title (trimmed, as Claude stores it) or by the new session id
   if [[ $(<"$tmp") == '/rename '?* ]]; then
     want=$(<"$tmp"); want=${want#/rename }; want=${want#"${want%%[![:space:]]*}"}; want=${want%"${want##*[![:space:]]}"}
+    title0=$(title_of "$n" "$sid0" 2>/dev/null || true)
   fi
+  if [[ $(<"$tmp") == *[![:space:]]* ]] && box_is "$n" "$(<"$tmp")"; then # a prior attempt left exactly this text in the box: submit it, never paste a second copy
+    tm send-keys -t "=ah_$n:" Enter || { echo "crss: $n: could not press Enter; message is in the input box, not sent" >&2; return 2; }
+  elif paste_to "$n" "$tmp"; then :; else
+    rc=$?
+    if [ "$rc" -eq 1 ]; then echo "crss: $n: could not paste the message; nothing sent" >&2
+    else echo "crss: $n: pasted the message but could not press Enter; it is in the input box, not sent" >&2
+    fi
+    return 2
+  fi
+  case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }
   follow "$sid0"
@@ -959,12 +1030,16 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     # a parked session already reads shell: it took the message once it stops being parked
     case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) echo delivered; return 0 ;; esac
     if [ -n "$s" ] && [ "$s" != "$sid0" ]; then follow "$s"; echo delivered; return 0; fi
-    if [ -n "$want" ] && [ "$(title_of "$n" "$s")" = "$want" ]; then echo delivered; return 0; fi
+    if [ -n "$want" ] && [ "$(title_of "$n" "$s" 2>/dev/null || true)" = "$want" ] &&
+      { [ "$title0" != "$want" ] || { [ -n "$tf" ] && new_title "$tf" "$sz" "$want"; }; }; then echo delivered; return 0; fi
     [ -z "$cw" ] || [ -n "$tf" ] || tf=$(transcript_of "$s") # no transcript before the paste: a file found now is all new
-    if [ -n "$tf" ] && local_cmd "$tf" "$sz" "$cw"; then return 0; fi
+    if [ -n "$tf" ]; then
+      if [ -n "$cw" ] && local_cmd "$tf" "$sz" "$cw"; then return 0; fi
+      if new_msg "$tf" "$sz" "$tmp"; then echo delivered; return 0; fi
+    fi
     sleep 0.25
   done
-  echo "UNVERIFIED: status stayed $before"; return 1
+  echo "UNVERIFIED: status stayed $(flat "$before")"; return 1
 }
 
 restart1() { # NAME WAIT
@@ -974,7 +1049,7 @@ restart1() { # NAME WAIT
   [ -n "$(field "$n" status)" ] || { echo "$n: skipped, no live claude"; return 0; }
   [ "$(field "$n" status)" = waiting ] && { echo "$n: skipped, waiting on a dialog"; return 0; }
   if working "$n"; then
-    [ -z "$2" ] && { p=$(status_of "$n"); echo "$n: skipped, ${p/shell/busy}"; return 0; }
+    [ -z "$2" ] && { p=$(flat "$(status_of "$n")"); echo "$n: skipped, ${p/shell/busy}"; return 0; }
     local bp=${CRSS_BUSY_POLL:-15}
     [[ $bp =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_BUSY_POLL: $bp" >&2; return 2; }
     for _ in $(seq 240); do working "$n" || break; if [ "$(status_of "$n")" = parked ]; then k=$((k + 1)); [ "$k" -lt 4 ] || break; else k=0; fi; sleep "$bp"; done
@@ -982,7 +1057,8 @@ restart1() { # NAME WAIT
     working "$n" && { echo "$n: skipped, still busy after 1h"; return 0; }
   fi
   old=$(cpid "$n"); f=$(mktemp); printf /exit >"$f"
-  paste_to "$n" "$f"; rm -f "$f"
+  if paste_to "$n" "$f"; then :; else rm -f -- "$f"; echo "$n: could not send /exit" >&2; return 2; fi
+  rm -f -- "$f"
   sleep 5
   if [[ $(tm capture-pane -p -t "=ah_$n:") == *'Exit and stop tasks'* ]]; then
     tm send-keys -t "=ah_$n:" Escape; echo "$n: skipped: has scheduled tasks"; return 0
@@ -990,7 +1066,7 @@ restart1() { # NAME WAIT
   for _ in $(seq 60); do
     p=$(cpid "$n")
     if [ -n "$p" ] && [ "$p" != "$old" ] && [ "$(field "$n" sessionId)" = "$SID" ]; then
-      echo "$n: $old -> $p version=$(field "$n" version) sessionId=$SID"; return 0
+      echo "$n: $old -> $p version=$(flat "$(field "$n" version)") sessionId=$SID"; return 0
     fi
     sleep 1
   done
@@ -1001,7 +1077,7 @@ cmd_restart() {
   for a in "$@"; do
     case $a in
       --wait-idle) w=1 ;;
-      --all) mapfile -t ns < <(names) ;;
+      --all) mapfile -t ns < <(for n in $(names); do grep -qs '^REAPED=' "$(envf "$n")" || echo "$n"; done) ;;
       -*) die "restart: unknown option: $a" ;;
       *) ns+=("$a") ;;
     esac
@@ -1012,7 +1088,7 @@ cmd_restart() {
 }
 
 cmd_reap() {
-  local n=${1:-} force='' gd ig a sz tmp=''
+  local n=${1:-} force='' gd ig a sz tmp='' p
   shift || true
   while [ $# -gt 0 ]; do
     case $1 in
@@ -1023,32 +1099,43 @@ cmd_reap() {
   done
   load "$n"
   if working "$n" && [ -z "$force" ]; then die "$n is busy (use --force)"; fi
+  if [ -n "$WT" ] && [ -d "$WT" ]; then
+    # stop the session before looking at its worktree: a running claude could still write files that the
+    # removal deletes. The env file stays, marked so the timer does not restart it, until the worktree is
+    # gone: a kept worktree must stay reapable
+    sync_sid "$n"; p=$(cpid "$n")
+    [ -n "$REAPED" ] || sed -i '$a REAPED=1' "$(envf "$n")"
+    tm kill-session -t "=ah_$n" 2>/dev/null || true
+    if [ -n "$p" ]; then
+      for _ in $(seq 40); do kill -0 "$p" 2>/dev/null || break; sleep 0.25; done
+      if kill -0 "$p" 2>/dev/null; then echo "kept $WT: claude $p is still running"; return 0; fi
+    fi
+    if [ -n "$(git -C "$WT" status --porcelain)" ]; then echo "kept $WT: uncommitted or untracked files"; return 0; fi
+    if [ -n "$(git -C "$WT" log HEAD --not --remotes --oneline)" ]; then echo "kept $WT: commits not on any remote"; return 0; fi
+    # git worktree remove deletes ignored files (an artifacts/ folder was lost this way): archive them first
+    ig=$(mktemp); git -C "$WT" ls-files -z -o -i --exclude-standard >"$ig"
+    if [ -s "$ig" ]; then
+      sz=$(cd -- "$WT" && xargs -0 -a "$ig" stat -c %s -- | awk '{s+=$1} END {print s+0}')
+      a=$HOME/backups/reaped-worktree-ignored/$n-$(date -u +%Y%m%dT%H%M%SZ).tgz
+      tmp=''
+      if [ "$sz" -le 2147483648 ] && mkdir -p -- "${a%/*}" &&
+        tmp=$(mktemp "${a%/*}/.$n.XXXXXX.tgz") &&
+        ( umask 077; tar -C "$WT" --null -T "$ig" -czf "$tmp" ) &&
+        chmod 600 -- "$tmp" && mv -fT -- "$tmp" "$a"; then
+        rm -f -- "$ig"; echo "archived ignored files to $a"
+      else
+        [ -z "$tmp" ] || rm -f -- "$tmp"
+        rm -f -- "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0
+      fi
+    fi
+    rm -f -- "$ig"
+    gd=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir) || { echo "kept $WT: could not find its repository"; return 0; }
+    git -C "$gd" worktree remove -- "$WT" || { echo "kept $WT: could not remove worktree"; return 0; }
+    echo "removed $WT (branch kept)"
+  fi
   rm -f -- "$(envf "$n")" "$CRSS_STATE/$n.brief"
   tm kill-session -t "=ah_$n" 2>/dev/null || true
   echo "$n: reaped"
-  [ -n "$WT" ] && [ -d "$WT" ] || return 0
-  if [ -n "$(git -C "$WT" status --porcelain)" ]; then echo "kept $WT: uncommitted or untracked files"; return 0; fi
-  if [ -n "$(git -C "$WT" log HEAD --not --remotes --oneline)" ]; then echo "kept $WT: commits not on any remote"; return 0; fi
-  # git worktree remove deletes ignored files (an artifacts/ folder was lost this way): archive them first
-  ig=$(mktemp); git -C "$WT" ls-files -z -o -i --exclude-standard >"$ig"
-  if [ -s "$ig" ]; then
-    sz=$(cd "$WT" && xargs -0 -a "$ig" stat -c %s -- | awk '{s+=$1} END {print s+0}')
-    a=$HOME/backups/reaped-worktree-ignored/$n-$(date -u +%Y%m%dT%H%M%SZ).tgz
-    if [ "$sz" -gt 2147483648 ]; then
-      rm -f -- "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0
-    fi
-    mkdir -p -- "${a%/*}" || { rm -f -- "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0; }
-    tmp=$(mktemp "${a%/*}/.$n.XXXXXX.tgz") || tmp=''
-    if [ -n "$tmp" ] && ( umask 077; tar -C "$WT" --null -T "$ig" -czf "$tmp" ) && chmod 600 -- "$tmp" && mv -fT -- "$tmp" "$a"; then
-      echo "archived ignored files to $a"
-    else
-      [ -z "$tmp" ] || rm -f -- "$tmp"
-      rm -f -- "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0
-    fi
-  fi
-  rm -f -- "$ig"
-  gd=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
-  git -C "$gd" worktree remove -- "$WT" && echo "removed $WT (branch kept)"
 }
 
 
