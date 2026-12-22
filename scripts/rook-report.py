@@ -98,7 +98,7 @@ def trunc(s, n=70):
 
 def mmdd_to_ts(mm, dd):
     m, d = int(mm), int(dd)
-    for year in range(UTC.year, UTC.year - 9, -1):  # a leap day can be up to 8 years back
+    for year in range(UTC.year + 1, UTC.year - 9, -1):  # a leap day can be up to 8 years back
         try:
             t = datetime(year, m, d, tzinfo=timezone.utc).timestamp()
         except ValueError:  # e.g. 02-29 in a non-leap year, or 02-30
@@ -232,13 +232,15 @@ def owner_cluster(owner, names):
 
 def deadlines():
     out = []
-    for i, ln in enumerate(lines(f"{LED}/DEADLINES.tsv", key="DEADLINES.tsv"), 1):
+    path = f"{LED}/DEADLINES.tsv"
+    for i, ln in enumerate(lines(path, key="DEADLINES.tsv"), 1):
         if not ln.strip() or ln.startswith("#"):
             continue
         p = ln.split("\t")
         try:
             t = datetime.strptime(p[0].strip(), "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
         except ValueError:
+            FAILED.setdefault("DEADLINES.tsv", f"UNAVAILABLE: {path}:{i} malformed deadline timestamp")
             continue
         out.append(dict(line=i, t=t, owner=p[1] if len(p) > 1 else "", what=p[2] if len(p) > 2 else ""))
     return out
@@ -330,7 +332,7 @@ def prs(cap=25, fetch=200):
         repo = p["repository"]["nameWithOwner"]
         try:
             v = json.loads(sh("gh", "pr", "view", str(p["number"]), "-R", repo, "--json",
-                              "statusCheckRollup,reviewDecision,mergeable") or "{}")
+                              "statusCheckRollup,reviewDecision") or "{}")
             if not isinstance(v, dict): raise ValueError("not an object")
             rollup = v.get("statusCheckRollup")
             if rollup is not None:
@@ -342,10 +344,7 @@ def prs(cap=25, fetch=200):
             rev = v.get("reviewDecision")
             if rev is not None and not isinstance(rev, str):
                 raise ValueError("bad reviewDecision")
-        except ValueError as e:
-            FAILED.setdefault("gh", f"UNAVAILABLE: gh pr view malformed output: {e}")
-            v = {}
-        except RecursionError as e:
+        except (ValueError, RecursionError) as e:
             FAILED.setdefault("gh", f"UNAVAILABLE: gh pr view malformed output: {e}")
             v = {}
         try:
@@ -390,7 +389,7 @@ def sec_clusters(S, A):
     cs = sorted({s["cl"] for s in S} | set(oc))
     for c in cs:
         g = [s for s in S if s["cl"] == c]
-        n = lambda f: sum(1 for s in g if f(s))
+        n = lambda f, group=g: sum(1 for s in group if f(s))
         ids = oc.get(c, [])
         print(f"  {c:<14} idle {n(lambda s: not working(s) and not parked(s))}  busy {n(working)}  "
               f"parked {n(parked)}  | open asks {len(ids)}" + (f" (#{', #'.join(ids[:8])}{'..' if len(ids)>8 else ''})" if ids else ""))

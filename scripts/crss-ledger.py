@@ -8,10 +8,10 @@ Subcommands (all stdlib, read each ledger once):
   repeats --desk P [--limit N]             repeated operator rules for a desk (P/K/S/F)
   tool    NAME                             rows of tool-index.md matching NAME
 
-Env: LAUNCHER_LEDGER, CRSS_HOME, CRSS_TOOL_INDEX, CRSS_REPEATS, CRSS_STATE, CRSS_NAME.
+Env: LAUNCHER_LEDGER, CRSS_HOME, CRSS_TOOL_INDEX, CRSS_REPEATS, CRSS_STATE, CRSS_NAME, CRSS_NOW.
 """
 import argparse, json, os, re, signal, subprocess, sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
@@ -24,8 +24,10 @@ STATE = Path(os.environ.get("CRSS_STATE") or f"{os.environ.get('XDG_STATE_HOME')
 REPEATS = Path(os.environ.get("CRSS_REPEATS") or CRSS_HOME / "operator-repeats.md")
 DEFAULT_REPEATS = Path(f"{H}/agent-memory/agents/claude/public/operator-repeats.md")
 
-CLOSED = re.compile(r"^\W*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED|VERIFIED)\b", re.I)
-OPEN = re.compile(r"\b(OPEN|PARTIAL|PARTLY|REOPENED|PENDING|BLOCKED|TODO|STILL DUE|WAITING|IN PROGRESS)\b", re.I)
+DONE_WORDS = r"DONE|CLOSED|VERIFIED|MERGED|COMPLETED"
+DONE = re.compile(rf"\b(?:{DONE_WORDS})\b", re.I)
+CLOSED = re.compile(rf"^\W*(?:DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|{DONE_WORDS})\b", re.I)
+OPEN = re.compile(rf"\b(?:OPEN|PARTIAL|PARTLY|REOPENED|PENDING|BLOCKED|TODO|STILL DUE|WAITING|IN PROGRESS|NOT (?:YET )?(?:{DONE_WORDS}))\b", re.I)
 
 
 def flat(s):
@@ -51,15 +53,40 @@ def owner_match(cell, who):
     return any(t == w or t.startswith(w + "-") for t in toks)
 
 
+def split_row(s):
+    r"""Split a markdown pipe row, keeping escaped \| inside a cell."""
+    s = s.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith(r"\|"):
+        s = s[:-1]
+    cells, cur, esc = [], [], False
+    for ch in s:
+        if esc:
+            cur.append(ch if ch == "|" else "\\" + ch)
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == "|":
+            cells.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if esc:
+        cur.append("\\")
+    cells.append("".join(cur).strip())
+    return cells
+
+
 def table_rows(text):
-    """Yield (line-no, cells) for markdown pipe tables and tab-separated rows, once."""
+    """Yield (line-no, cells, header) for markdown pipe tables and tab-separated rows, once."""
     header = None
     for n, line in enumerate(text.splitlines(), 1):
         s = line.strip()
         if not s or s.startswith("#"):
             continue
         if s.startswith("|"):
-            cells = [x.strip() for x in s.strip("|").split("|")]
+            cells = split_row(s)
             if all(re.fullmatch(r":?-+:?", x.replace(" ", "")) for x in cells):
                 continue
         elif "\t" in s:
@@ -75,8 +102,9 @@ def table_rows(text):
 def col(header, cells, names, default):
     if header:
         for i, h in enumerate(header):
-            if h in names and i < len(cells):
-                return cells[i]
+            if h in names:
+                return cells[i] if i < len(cells) else ""
+        return ""
     return cells[default] if default < len(cells) else ""
 
 
@@ -224,10 +252,11 @@ def fleet_from_raw(text):
         c = [x.strip() for x in line.rstrip().removesuffix("|").split("|", 5)]
         state = c[-1] if len(c) >= 6 else ""
         checked = m.group(1).lower() == "x"
-        opened = re.search(r"\b(OPEN|PARTIAL|PARTLY|REOPENED|PENDING|BLOCKED|STILL DUE|NOT (?:YET )?(?:DONE|CLOSED|VERIFIED|MERGED|COMPLETED))\b", state, re.I)
-        if checked and not opened and re.search(r"\b(DONE|CLOSED|VERIFIED|MERGED|COMPLETED)\b", state, re.I):
+        opened = bool(OPEN.search(state))
+        done = bool(DONE.search(state))
+        if checked and not opened and done:
             continue
-        label = "TWO STATES" if (checked and opened) or re.search(r"\b(DONE|CLOSED|VERIFIED|MERGED|COMPLETED)\b", state, re.I) else "OPEN" if m.group(1) == " " else "AMBIGUOUS"
+        label = "TWO STATES" if (checked and opened) or done else "OPEN" if m.group(1) == " " else "AMBIGUOUS"
         rows.append((m.group(2), cut(c[2], 120) if len(c) > 2 else "—", c[3] if len(c) > 3 else "unassigned", label, f"[L{n}](FLEET_TASKS.md#L{n})"))
     return rows
 
@@ -266,8 +295,22 @@ def parse_date(s):
     m = re.match(r"(?:(\d{4})-)?(\d\d)-(\d\d)", s.strip())
     if not m:
         return None
-    year = int(m.group(1) or datetime.now(timezone.utc).year)
-    return (year, int(m.group(2)), int(m.group(3)))
+    month, day = int(m.group(2)), int(m.group(3))
+    if m.group(1):
+        year = int(m.group(1))
+    else:
+        now_s = os.environ.get("CRSS_NOW", "")
+        try:
+            ref = date.fromisoformat(now_s[:10]) if now_s else datetime.now(timezone.utc).date()
+        except ValueError:
+            ref = datetime.now(timezone.utc).date()
+        year = ref.year
+        try:
+            if date(year, month, day) > ref + timedelta(days=1):
+                year -= 1
+        except ValueError:
+            pass
+    return (year, month, day)
 
 
 def cmd_repeats(args):
@@ -283,20 +326,21 @@ def cmd_repeats(args):
         return 1
     rows = []
     for line in text.splitlines():
-        parts = line.split("|")
-        if len(parts) < 11 or parts[0].strip() or not parts[1].strip().isdigit():
+        s = line.strip()
+        if not s.startswith("|"):
             continue
-        c = [x.strip() for x in parts]
-        if not c[9].startswith("RECURRED"):
+        c = split_row(s)
+        if len(c) < 10 or not c[0].isdigit() or not c[8].startswith("RECURRED"):
             continue
-        m = re.search(rf"\b{desk} ([\d,-]+)", c[10])
+        m = re.search(rf"\b{desk} ([\d,-]+)", c[9])
         if not m:
             continue
-        dates = [d for raw in m.group(1).split(",") if (d := parse_date(raw))]
+        parts = [x.strip() for x in m.group(1).split(",") if x.strip()]
+        dates = [d for raw in parts if (d := parse_date(raw))]
         if not dates:
             continue
-        shown_dates = ",".join(re.sub(r"^\d{4}-", "", x.strip()) for x in m.group(1).split(",") if x.strip())
-        rows.append((max(dates), c[1], c[9], desk + " " + shown_dates, c[2]))
+        shown_dates = ",".join(re.sub(r"^\d{4}-", "", x) for x in parts)
+        rows.append((max(dates), c[0], c[8], desk + " " + shown_dates, c[1]))
     rows.sort(key=lambda r: r[0], reverse=True)
     limit = args.limit if args.limit is not None else 12
     shown = rows[: limit or None]
