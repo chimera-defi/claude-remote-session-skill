@@ -11,7 +11,8 @@ CRSS_CLAUDE=${CRSS_CLAUDE:-claude}
 
 usage() {
   cat <<'H'
-crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [-- extra claude args]
+crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [--via-swarm [--lane L] [--wait]] [-- extra claude args]
+crss spawn NAME DIR --via-swarm [--brief FILE] [--lane L] [--wait]   queue a swarm brief (source: caller; async unless --wait)
 crss up [NAME...]                 start sessions that have an env file but no tmux session
 crss compact-idle [NAME...]       compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it; skips a typed draft; off: CRSS_NO_PRECOMPACT_SWEEP; knobs CRSS_PRECOMPACT_SWEEP_FROM/_TO, CRSS_PRECOMPACT_TOKENS)
 crss ls [NAME...] [--json]        NAME STATUS VERSION SID DIR TITLE (also ah_* sessions started by other tools); --json adds by (who spawned it); exit 2 for an unknown NAME
@@ -32,6 +33,9 @@ crss fleet --mine [--owner X] [--limit N]   open fleet tasks assigned to this se
 crss repeats --desk P [--limit N]           repeated operator rules for a desk (P/K/S/F)
 crss tool NAME                              rows of tool-index.md matching NAME
 crss review BRANCH                 queue an rv-<id> swarm review brief for a branch ahead of base with a reviewable diff
+crss lanes                                  lanes, caps and meters from routing.json and swarm METERS.md, one line per lane
+crss lint-brief FILE                        run swarm lint-brief and card-lint --limits on a brief, print hits
+crss notify add PREFIX [--to MAILBOX] | ls | rm PREFIX   swarm notify watches (landed_notify)
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
 ~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
@@ -42,27 +46,25 @@ die() { echo "crss: $*" >&2; exit 1; }
 tm() { $CRSS_TMUX "$@"; }
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
-env_ok() { [ -f "$(envf "$1")" ] && [ ! -L "$(envf "$1")" ]; } # regular state files only: never source or edit through a symlink
+env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
 need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1"; }
 known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
 load() { need "$1"; DIR='' WT='' SID='' BRIEF='' CODE_MODE='' NAMES='' TITLE='' BY=''; CMD=() ARGS=() ENVS=(); . "$(envf "$1")"; }
 names() {
   if [ $# -gt 0 ]; then local n; for n; do valid_name "$n" || die "bad name: '$n'"; done; printf '%s\n' "$@"; return; fi
-  local f b; for f in "$CRSS_STATE"/*.env; do env_ok "$(basename "$f" .env)" || continue; b=$(basename "$f" .env); valid_name "$b" && printf '%s\n' "$b"; done; return 0
+  local f b; for f in "$CRSS_STATE"/*.env; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    b=${f##*/}; b=${b%.env}
+    valid_name "$b" && printf '%s\n' "$b"
+  done; return 0
 }
 
 # claude pid: the pane process or a descendant that has a session record
-declare -A _KIDS=()
-_PTREE_OK=0
-_load_ptree() { # one ps for every cpid lookup in this shell (child shells inherit the map)
-  [ "$_PTREE_OK" = 1 ] && return 0
-  local p pp
-  _KIDS=()
-  while read -r p pp; do
-    [ -n "$p" ] || continue
-    _KIDS[$pp]+=" $p"
-  done < <(ps -e -o pid=,ppid= 2>/dev/null || true)
-  _PTREE_OK=1
+declare -A PCH=()
+load_ptree() {
+  local p k
+  PCH=()
+  while IFS=$'\t' read -r p k; do [ -n "$p" ] && PCH[$p]=$k; done < <(ps -eo pid=,ppid= 2>/dev/null | awk '{ch[$2]=ch[$2] " " $1} END{for (p in ch) print p "\t" ch[p]}')
 }
 declare -a _TMLIST=()
 declare -A _TMSESS=() _TMPP=() _TMPATH=()
@@ -80,33 +82,40 @@ _load_tmsnap() { # one list-sessions + one list-panes per ls invocation
   _TMSNAP=1
 }
 cpid() {
-  local pp c g kids grand
-  # snapshots (_TMSNAP/_PTREE_OK) are loaded only by short single-pass commands (ls, up,
+  local pp c g kids
+  # snapshots (_TMSNAP/PCH) are loaded only by short single-pass commands (ls, up,
   # compact-idle): wait/send/restart poll for minutes and must see a respawned claude
   if [ "$_TMSNAP" = 1 ] && [ -n "${_TMPP[ah_$1]:-}" ]; then pp=${_TMPP[ah_$1]:-}; else pp=$(tm display-message -p -t "=ah_$1:" '#{pane_pid}' 2>/dev/null) || return 0; fi
   [ -n "$pp" ] || return 0
-  if [ "$_PTREE_OK" = 1 ]; then
-    kids=${_KIDS[$pp]:-}
-    grand=''
-    for g in $kids; do grand+=" ${_KIDS[$g]:-}"; done
-  else
-    kids=$(pgrep -P "$pp" || true)
-    grand=$(for g in $kids; do pgrep -P "$g" || true; done)
+  [ ! -f "$HOME/.claude/sessions/$pp.json" ] || { echo "$pp"; return 0; }
+  if [ ${#PCH[@]} -gt 0 ]; then
+    kids=${PCH[$pp]:-}
+    for c in $kids; do
+      if [ -f "$HOME/.claude/sessions/$c.json" ]; then echo "$c"; return 0; fi
+    done
+    for g in $kids; do
+      for c in ${PCH[$g]:-}; do
+        if [ -f "$HOME/.claude/sessions/$c.json" ]; then echo "$c"; return 0; fi
+      done
+    done
+    return 0
   fi
-  for c in "$pp" $kids $grand; do
+  while read -r c; do
+    [ -n "$c" ] || continue
     if [ -f "$HOME/.claude/sessions/$c.json" ]; then echo "$c"; return 0; fi
-  done
+  done < <(ps -eo pid=,ppid= 2>/dev/null | awk -v pp="$pp" '{ch[$2]=ch[$2] " " $1} END{k=ch[pp]; n=split(k,a," "); for(i=1;i<=n;i++) print a[i]; for(i=1;i<=n;i++){m=split(ch[a[i]],b," "); for(j=1;j<=m;j++) print b[j]}}')
   return 0
 }
 rec() { local p; p=$(cpid "$1"); if [ -n "$p" ]; then cat "$HOME/.claude/sessions/$p.json" 2>/dev/null || true; fi; }
 jf() { jq -r ".$2 // empty" <<<"$1" 2>/dev/null || true; } # RECORD-JSON KEY
-rec_fields() { # RECORD-JSON; sets RF_ST RF_V RF_X without splitting tabs or newlines
-  local -a f=()
-  mapfile -d '' -t f < <(jq -j '(.status // ""), "\u0000", (.version // ""), "\u0000", (.sessionId // "")' <<<"$1" 2>/dev/null || true)
-  RF_ST=${f[0]:-}; RF_V=${f[1]:-}; RF_X=${f[2]:-}
-}
 field() { jf "$(rec "$1")" "$2"; }
 working() { case $(field "$1" status) in busy | shell) return 0 ;; esac; return 1; } # shell: a shell command is running
+safe_sid() { [[ $1 =~ ^[A-Za-z0-9._-]+$ ]]; }
+transcript_of() { safe_sid "$1" || return 0; compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true; }
+num_env() { # NAME VALUE: validated decimal value without leading zeros, or 2 with a message
+  [[ $2 =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad $1: $2" >&2; return 2; }
+  printf '%s' "$((10#$2))"
+}
 # Claude's record says "shell" when a finished turn left a background command running (a waiter);
 # a command inside a turn read "busy" on CLI 2.1.325. To be safe "shell" is only reported as "parked"
 # when the transcript shows the turn is over: its last real message is an assistant one with
@@ -114,11 +123,138 @@ working() { case $(field "$1" status) in busy | shell) return 0 ;; esac; return 
 # a real message: not metadata, a sub-agent's (sidechain) message or a local command's lines
 UUID='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 REAL='def real_cond: (type == "object") and (.type == "assistant" or (.type == "user" and .isMeta != true)) and (.isSidechain != true) and (((.message.content? // null) | type == "string" and (startswith("<command-name>") or startswith("<local-command-stdout>"))) | not); def real: select(real_cond);'
-status_of() { # NAME [record json]
-  local r=${2-$(rec "$1")} st f
-  st=$(jf "$r" status)
+declare -A TPATHS=() TTITLE=() BYNAMES=()
+TPIDX=''
+tpath_of() { # SID
+  [ -n "$1" ] || return 0
+  if [ -n "$TPIDX" ]; then printf '%s\n' "${TPATHS[$1]:-}"; return 0; fi
+  transcript_of "$1"
+}
+title_for_sid() { # SID [fallback]
+  local t='' f=${2:-}
+  if [ -n "$1" ]; then t=${TTITLE[$1]:-}; fi
+  if [ -z "$t" ]; then f=${f//[$'\t\n']/ }; t=${f//[[:cntrl:]]/ }; fi
+  printf '%s\n' "$t"
+}
+index_paths() { # SID...
+  local k s v
+  TPATHS=(); TTITLE=(); BYNAMES=(); TPIDX=1
+  [ $# -gt 0 ] || return 0
+  while IFS=$'\x1f' read -r k s v; do
+    case $k in
+      P) TPATHS[$s]=$v ;;
+      T) TTITLE[$s]=$v ;;
+      B) BYNAMES[$s]=$v ;;
+    esac
+  done < <(
+    python3 - "$HOME/.claude/projects" "$CRSS_STATE" "$@" <<'PY'
+import json, os, re, sys
+proj, state = sys.argv[1:3]
+wanted = {s for s in sys.argv[3:] if s}
+byname = {}
+try:
+    for name in sorted(os.listdir(state)):
+        path = os.path.join(state, name)
+        if not name.endswith(".env") or os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if line.startswith("SID=") and len(line) > 4:
+                sid = line[4:]
+                wanted.add(sid)
+                if sid not in byname:
+                    byname[sid] = name[:-4]
+except OSError:
+    pass
+for sid, name in byname.items():
+    print("B\x1f" + sid + "\x1f" + name)
+matches = {}
+if wanted:
+    names = {s + ".jsonl": s for s in wanted}
+    try:
+        dirs = sorted(os.listdir(proj))
+    except OSError:
+        dirs = []
+    for d in dirs:
+        p = os.path.join(proj, d)
+        try:
+            entries = os.listdir(p)
+        except OSError:
+            continue
+        for e in entries:
+            sid = names.get(e)
+            if sid is not None and sid not in matches:
+                matches[sid] = os.path.join(p, e)
+for sid, path in matches.items():
+    print("P\x1f" + sid + "\x1f" + path)
+
+def tail_lines(path, n=400):
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            pos = fh.tell()
+            data = b""
+            while pos > 0 and data.count(b"\n") <= n:
+                step = min(65536, pos)
+                pos -= step
+                fh.seek(pos)
+                data = fh.read(step) + data
+    except OSError:
+        return []
+    lines = data.split(b"\n")
+    if lines and not lines[-1]:
+        lines.pop()
+    return lines[-n:]
+
+def tostring(v):
+    if isinstance(v, str):
+        return v
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    if v is None:
+        return ""
+    if isinstance(v, (int, float)):
+        return str(v)
+    return json.dumps(v, separators=(",", ":"))
+
+def title_of(path):
+    ct = at = None
+    for raw in tail_lines(path):
+        if not (raw.startswith(b'{"type":"custom-title"') or raw.startswith(b'{"type":"ai-title"')):
+            continue
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(obj, dict):
+            continue
+        v = obj.get("customTitle")
+        if v is not None and v is not False:
+            ct = tostring(v)
+        v = obj.get("aiTitle")
+        if v is not None and v is not False:
+            at = tostring(v)
+    t = ct if ct is not None else (at if at is not None else "")
+    return re.sub(r"[\x00-\x1f\x7f]", " ", t)
+
+for sid, path in matches.items():
+    t = title_of(path)
+    if t:
+        print("T\x1f" + sid + "\x1f" + t)
+PY
+  )
+}
+status_of() { # NAME [record json] [status] [session id]
+  local r st f
+  r=${2-$(rec "$1")}; st=${3-$(jf "$r" status)}
   if [ "$st" = shell ]; then
-    transcript_path "$(jf "$r" sessionId)"; f=$TP
+    f=$(tpath_of "${4-$(jf "$r" sessionId)}")
     # a half-written last line is dropped by fromjson?, so an older message could be read: stay shell
     [ -z "$f" ] || [ -n "$(tail -c1 "$f")" ] || [ "$(tail -n 200 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects | real] | last | .message.stop_reason? // empty' 2>/dev/null || true)" != end_turn ] || st=parked
   fi
@@ -139,51 +275,32 @@ local_cmd() { # FILE BYTES-BEFORE /WORD
   o=${t#*<local-command-stdout>}; o=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' <<<"${o%%</local-command-stdout>*}" | grep -m1 '[^[:space:]]' || true)
   [ -z "$o" ] || echo "  ${o:0:200}"
 }
-# transcript path for a session id, cached per shell; TP is empty when there is none
-declare -A _TPATH=() _TSEEN=()
-safe_sid() { [[ ${1:-} =~ ^[A-Za-z0-9._-]+$ ]]; } # one path component: no ../ or glob characters
-transcript_path() {
-  local a; TP=''
-  [ -n "${1:-}" ] || return 0
-  safe_sid "$1" || return 0
-  if [ -n "${_TSEEN[$1]:-}" ]; then TP=${_TPATH[$1]:-}; return 0; fi
-  a=("$HOME/.claude/projects"/*/"$1.jsonl")
-  TP=${a[0]:-}
-  # cache hits only: a transcript that appears mid-command (crss wait) must be found next time
-  [ -n "$TP" ] && [ -f "$TP" ] || { TP=''; return 0; }
-  _TPATH[$1]=$TP; _TSEEN[$1]=1
-  return 0
-}
-# title from a transcript file: latest custom title, else latest AI title, else the fallback; sets _TOUT
-title_from_file() { # FILE [FALLBACK]
+# title from a transcript file: latest custom title, else latest AI title, else the fallback
+title_file() { # FILE [FALLBACK]
   local t=${2:-} ls=''
-  [ -f "$1" ] || { t=${t//[$'\t\n']/ }; _TOUT=${t//[[:cntrl:]]/ }; return 0; }
+  [ -f "$1" ] || { t=${t//[$'\t\n']/ }; printf '%s\n' "${t//[[:cntrl:]]/ }"; return 0; }
   ls=$(tail -n 400 "$1" | { grep -E '^\{"type":"(custom|ai)-title"' || true; } || true)
   [ -z "$ls" ] || t=$(jq -rRn '[inputs | fromjson?] | (map(.customTitle // empty) | last) // (map(.aiTitle // empty) | last) // empty' <<<"$ls" 2>/dev/null || true)
-  t=${t:-${2:-}}; t=${t//[$'\t\n']/ }; _TOUT=${t//[[:cntrl:]]/ }
-}
-title_file() { # FILE [FALLBACK]
-  title_from_file "$1" "${2-}"; printf '%s\n' "$_TOUT"
-}
-title_for() { # SID [fallback]; sets _TOUT
-  transcript_path "${1:-}"
-  title_from_file "$TP" "${2-}"
+  t=${t:-${2:-}}; t=${t//[$'\t\n']/ }; printf '%s\n' "${t//[[:cntrl:]]/ }"
 }
 # session title: from the transcript tail, else the spawn title
 title_of() { # NAME [session id]; with or without an env file
-  local sid='' title=''
-  if [ -f "$(envf "$1")" ]; then load "$1"; sid=$SID title=$TITLE; else sid=${2-$(field "$1" sessionId)}; fi
-  title_for "$sid" "$title"
-  printf '%s\n' "$_TOUT"
+  local SID='' TITLE='' f=''
+  if [ -f "$(envf "$1")" ]; then load "$1"; else SID=${2-$(field "$1" sessionId)}; fi
+  if [ -n "$TPIDX" ]; then title_for_sid "$SID" "$TITLE"; return 0; fi
+  [ -z "$SID" ] || f=$(tpath_of "$SID")
+  title_file "$f" "$TITLE"
 }
-by_set() { # recorded caller: a crss session's NAME, else a transcript title, else the raw value; sets _BOUT
-  local f
-  _BOUT=''
-  [ -n "$1" ] || return 0
+by_of() { # recorded caller: a crss session's NAME, else a transcript title, else the raw value
+  local f t; [ -n "$1" ] || return 0
+  if [ -n "$TPIDX" ]; then
+    t=${BYNAMES[$1]:-}
+    if [ -n "$t" ]; then printf '%s\n' "$t"; return 0; fi
+    t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; return 0
+  fi
   f=$(grep -lxF "SID=$1" "$CRSS_STATE"/*.env 2>/dev/null | head -1 || true)
-  if [ -n "$f" ]; then _BOUT=$(basename "$f" .env); else title_for "$1" ''; _BOUT=${_TOUT:-$1}; fi
+  if [ -n "$f" ]; then basename "$f" .env; else t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"; fi
 }
-by_of() { by_set "$1"; [ -z "$_BOUT" ] || printf '%s\n' "$_BOUT"; }
 flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; s=${s//$'\r'/ }; printf '%s' "${s//[[:cntrl:]]/ }"; }
 paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
   tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
@@ -284,16 +401,39 @@ caller() { # who runs this: a given name, the caller's conversation id, or the s
   printf '%s\n' "${by//[[:space:]]/ }" # printf: echo would eat a value like -n
 }
 
+swarm_cli() { local sw=${CRSS_SWARM:-swarm}; command -v "$sw" >/dev/null 2>&1 || return 1; "$sw" "$@"; }
+swarm_job() { # NAME: a swarm job when no crss session has that name
+  [ -n "$1" ] || return 1
+  local o
+  o=$(swarm_cli ls --json 2>/dev/null) || return 1
+  [[ $o == *"\"$1\""* ]]
+}
+swarm_only() { # NAME...: none is a crss session and the first names a swarm job
+  local a; for a; do known "$a" 2>/dev/null && return 1; done; swarm_job "$1"
+}
+
+spawn_via_swarm() { # NAME DIR LANE WAIT BRIEF [TASK...]
+  local n=$1 dir=$2 lane=${3:-any} wait=$4 brief=$5 body src by
+  shift 5
+  command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "via-swarm: swarm CLI not found (set CRSS_SWARM)"
+  if [ -n "$brief" ]; then body=$(<"$brief"); elif [ $# -gt 0 ]; then body="$*"; else die "via-swarm: give --brief FILE or a task after --"; fi
+  [ -n "$body" ] || die "via-swarm: empty task"
+  by=$(caller); src=${by:-claude}; src=${src//[^A-Za-z0-9._-]/-}
+  printf 'cwd: %s\nlane: %s\nsource: %s\n\n%s\n' "$dir" "$lane" "$src" "$body" | swarm_cli add /dev/stdin --id "$n" || die "via-swarm: swarm add failed for $n"
+  if [ -n "$by" ]; then swarm_cli notify add "$n" --to "$by" >/dev/null || echo "crss: via-swarm: wake not registered for $n" >&2; else swarm_cli notify add "$n" >/dev/null || echo "crss: via-swarm: wake not registered for $n" >&2; fi
+  if [ -n "$wait" ]; then swarm_cli wait "$n" --json; fi
+}
+
 has_model() { local a; for a; do case $a in --model | --model=*) return 0 ;; esac; done; return 1; }
 
 cmd_spawn() {
-  local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' extra=() args=() sid nm=${CRSS_NAMES:-auto}
+  local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' via='' vwait='' lane='' extra=() args=() sid nm=${CRSS_NAMES:-auto}
   [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
   [ -d "$dir" ] || die "no such dir: $dir"
   shift 2
   while [ $# -gt 0 ]; do
-    case $1 in --model | --effort | --title | --brief) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
-    case $1 in --model | --effort | --brief) [[ $2 != -* ]] || die "$1 needs a value" ;; esac
+    case $1 in --model | --effort | --title | --brief | --lane) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
+    case $1 in --model | --effort | --brief | --lane) [[ $2 != -* ]] || die "$1 needs a value" ;; esac
     case $1 in
       --model) model=$2; shift 2 ;;
       --effort) effort=$2; shift 2 ;;
@@ -301,6 +441,9 @@ cmd_spawn() {
       --worktree) wt=1; shift ;;
       --code-mode) cm=1; shift ;;
       --brief) brief=$2; { [ -r "$brief" ] && [ ! -d "$brief" ]; } || die "cannot read $brief"; shift 2 ;;
+      --via-swarm) via=1; shift ;;
+      --wait) vwait=1; shift ;;
+      --lane) lane=$2; shift 2 ;;
       --) shift; extra=("$@"); break ;;
       *) die "unknown option: $1" ;;
     esac
@@ -309,6 +452,11 @@ cmd_spawn() {
   [[ $title != -* ]] || die "--title cannot start with '-'" # claude would read it as an option
   if [ -n "$title" ]; then nm=auto; fi
   dir=$(cd -- "$dir" && pwd -P)
+  if [ -z "$via" ] && { [ -n "$vwait" ] || [ -n "$lane" ]; }; then die "--lane and --wait need --via-swarm"; fi
+  if [ -n "$via" ]; then
+    spawn_via_swarm "$n" "$dir" "$lane" "$vwait" "$brief" "${extra[@]}"
+    return 0
+  fi
   mkdir -p "$CRSS_STATE"
   local lockfd
   if command -v flock >/dev/null 2>&1; then
@@ -483,7 +631,7 @@ cmd_loop() {
       rc=0; "${CMD[@]}" || rc=$?
     else
       trust "$DIR" || echo "crss: could not pre-trust $DIR; answer the trust dialog"
-      first=1; transcript_path "$SID"; [ -z "$TP" ] || first=''
+      first=1; if [ -n "$(transcript_of "$SID")" ]; then first=''; fi
       a=("${ARGS[@]}")
       # NAMES=auto: a bare --remote-control lets Claude title the session (-n would stop that). The
       # flag takes an optional value, so --resume or --session-id must follow it directly.
@@ -518,7 +666,7 @@ cmd_loop() {
 # resuming a huge transcript costs a large slice of the weekly quota: say so once, then carry on
 big_transcript_note() { # SID
   local f bytes mb
-  transcript_path "$1"; f=$TP
+  f=$(transcript_of "$1")
   [ -n "$f" ] || return 0
   bytes=$(wc -c <"$f")
   [ "$bytes" -gt $((50 * 1024 * 1024)) ] || return 0
@@ -528,7 +676,7 @@ big_transcript_note() { # SID
 
 cmd_up() {
   local n ns cmd scope=() p
-  _load_ptree
+  load_ptree
   # own scope: stopping a unit must not kill the shared tmux server
   if [ -z "${CRSS_NO_SYSTEMD:-}" ] && command -v systemd-run >/dev/null && [ -S "/run/user/$(id -u)/bus" ]; then
     scope=(systemd-run --user --scope --quiet --collect --)
@@ -580,7 +728,9 @@ cmd_adopt() { # SID NAME [DIR]
 }
 
 cmd_ls() {
-  local n r st v x json='' filt=() rows='' rc=0 a b c d e f g all='' hrs=30 tmp='' orows=''
+  local n r st v x json='' filt=() rows='' rc=0 a b c d e f g all='' hrs=30 tmp='' orows='' orig=("$@")
+  local -a rn=() rst=() rv=() rsid=() rpath=() rdir=() rby=() rfall=() rmark=() rloose=() rrec=() qsids=()
+  local i sid byraw fall mark rdirv
   while [ $# -gt 0 ]; do
     case $1 in
       --json) json=1 ;; --all) all=1 ;; --tmp) all=1 tmp=1 ;;
@@ -591,22 +741,25 @@ cmd_ls() {
     shift
   done
   [ -z "$all" ] || [ ${#filt[@]} -eq 0 ] || die "ls: --all takes no NAME"
+  if [ ${#filt[@]} -gt 0 ] && swarm_only "${filt[@]}"; then swarm_cli ls "${orig[@]}"; return; fi
   want() { [ ${#filt[@]} -eq 0 ] || [[ " ${filt[*]} " == *" $1 "* ]]; }
-  _load_ptree # one ps for all rows' cpid lookups
+  load_ptree # one ps for all rows' cpid lookups
   _load_tmsnap # one list-sessions + one list-panes for all rows
   for n in $(names); do
     want "$n" || continue
     ( load "$n" ) || { echo "$n: bad env file, skipped" >&2; continue; }
     load "$n"
+    r=''
     if [ -n "${_TMSESS[ah_$n]:-}" ] || tm has-session -t "=ah_$n" 2>/dev/null; then
-      r=$(rec "$n") # one record lookup per row: it walks the process tree
-      rec_fields "$r"; st=$RF_ST v=$RF_V x=$RF_X
-      [ "$st" != shell ] || st=$(status_of "$n" "$r")
-      sync_sid "$n" "$x"
+      r=$(rec "$n")
+      st='' v='' x=''
+      [ -z "$r" ] || IFS=$'\x1f' read -r st v x < <(jq -r '[((.status // "")|tostring), ((.version // "")|tostring), ((.sessionId // "")|tostring)] | map(gsub("[[:cntrl:]]"; " ")) | join("\u001f")' <<<"$r" 2>/dev/null || true)
+      if [[ $x =~ $UUID ]] && [ "$x" != "$SID" ]; then sync_sid "$n" "$x"; SID=$x; fi
     else st=down v='' x=''; fi
-    by_set "$BY"
-    title_for "$SID" "$TITLE"
-    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "$SID")	$(flat "$DIR")	@$(flat "$_BOUT")	$(flat "$_TOUT")	${CODE_MODE:+ [code-mode]}"$'\n'
+    rn+=("$n"); rst+=("$st"); rv+=("$v"); rsid+=("$SID"); rpath+=("$SID"); rdir+=("$DIR"); rby+=("$BY"); rfall+=("$TITLE"); rmark+=("${CODE_MODE:+ [code-mode]}"); rloose+=(''); rrec+=("$r")
+    [ -z "$SID" ] || qsids+=("$SID")
+    [ -z "$BY" ] || qsids+=("$BY")
+    [ -z "$x" ] || qsids+=("$x")
   done
   for s in "${_TMLIST[@]}"; do # no env file: send reaches it, restart and reap don't
     case $s in ah_*) n=${s#ah_} ;; *) continue ;; esac
@@ -614,10 +767,20 @@ cmd_ls() {
     [ -e "$(envf "$n")" ] && continue
     want "$n" || continue
     r=$(rec "$n")
-    rec_fields "$r"; st=$RF_ST v=$RF_V x=$RF_X
-    [ "$st" != shell ] || st=$(status_of "$n" "$r")
-    title_for "$x" ''
-    rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "${x:--}")	$(flat "${_TMPATH[ah_$n]:-}")	@	$(flat "$_TOUT")"$'\n'
+    st='' v='' x=''
+    [ -z "$r" ] || IFS=$'\x1f' read -r st v x < <(jq -r '[((.status // "")|tostring), ((.version // "")|tostring), ((.sessionId // "")|tostring)] | map(gsub("[[:cntrl:]]"; " ")) | join("\u001f")' <<<"$r" 2>/dev/null || true)
+    rn+=("$n"); rst+=("$st"); rv+=("$v"); rsid+=("${x:--}"); rpath+=("$x"); rdir+=("${_TMPATH[ah_$n]:-$(tm display-message -p -t "=ah_$n:" '#{pane_current_path}')}"); rby+=(''); rfall+=(''); rmark+=(''); rloose+=('1'); rrec+=("$r")
+    [ -z "$x" ] || qsids+=("$x")
+  done
+  index_paths ${qsids[@]+"${qsids[@]}"}
+  for i in "${!rn[@]}"; do
+    n=${rn[$i]} st=${rst[$i]} v=${rv[$i]} sid=${rsid[$i]} rdirv=${rdir[$i]} byraw=${rby[$i]} fall=${rfall[$i]} mark=${rmark[$i]}
+    if [ "$st" = shell ]; then st=$(status_of "$n" "${rrec[$i]}" "$st" "${rpath[$i]}"); fi
+    if [ -n "${rloose[$i]}" ]; then
+      rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "$sid")	$(flat "$rdirv")	@	$(flat "$(title_for_sid "${rpath[$i]}" "")")"$'\n'
+    else
+      rows+="$n	$(flat "${st:-?}")	$(flat "${v:--}")	$(flat "$sid")	$(flat "$rdirv")	@$(flat "$(by_of "$byraw")")	$(flat "$(title_for_sid "$sid" "$fall")")	${mark}"$'\n'
+    fi
   done
   [ -z "$all" ] || orows=$(others "$hrs" "$tmp" "$(cut -f4 <<<"$rows" | tr '\n' ' ')")
   if [ -n "$json" ]; then
@@ -637,6 +800,7 @@ cmd_peek() { # exit 2 when there is no such session
   local n=${1:-} k=${2:-30} st=down t
   [ $# -le 2 ] || { echo "crss: usage: crss peek NAME [LINES]" >&2; return 2; }
   [[ $k =~ ^[0-9]{1,7}$ ]] || { echo "crss: peek: LINES must be a non-negative number" >&2; return 2; }
+  if swarm_only "$n"; then swarm_cli peek "$@"; return; fi
   known "$n" || return 2
   if tm has-session -t "=ah_$n" 2>/dev/null; then st=$(status_of "$n"); st=${st:-?}; fi
   t=$(title_of "$n"); echo "$n $st ${t:--}"
@@ -644,14 +808,15 @@ cmd_peek() { # exit 2 when there is no such session
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
 cmd_wait() {
-  local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2}
+  local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2} orig=("$@")
   declare -A idl=() last=()
   while [ $# -gt 0 ]; do case $1 in --timeout) to=${2:-}; shift; [ $# -eq 0 ] || shift ;; *) ns+=("$1"); shift ;; esac; done
   if [ ${#ns[@]} -eq 0 ] || ! [[ $to =~ ^[0-9]{1,9}$ ]]; then echo "crss: usage: crss wait NAME... [--timeout SECONDS]" >&2; return 2; fi
   to=$((10#$to))
   [[ $poll =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_POLL: $poll" >&2; return 2; }
+  if swarm_only "${ns[@]}"; then swarm_cli wait "${orig[@]}"; return; fi
   for n in "${ns[@]}"; do known "$n" || return 2; done # a misspelled name is not a session that went down
-  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || { transcript_path "$(field "$1" sessionId)"; [ -n "$TP" ]; }; }
+  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || [ -n "$(transcript_of "$(field "$1" sessionId)")" ]; }
   while :; do
     left=0
     for n in "${ns[@]}"; do
@@ -673,7 +838,7 @@ cmd_wait() {
 # answer's cache TTL (5m when it only wrote 5-minute cache entries, else 1h).
 idle_ctx() { # SESSION-ID
   local f t tok ttl
-  transcript_path "$1"; f=$TP; [ -n "$f" ] || return 1
+  f=$(transcript_of "$1"); [ -n "$f" ] || return 1
   IFS=$'\t' read -r t tok ttl < <(tail -n 400 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects] as $l
     | ($l | (map(.subtype? == "compact_boundary") | rindex(true) // -1) as $b | .[$b + 1:] | map(select(.type == "assistant" and .isSidechain != true and (.message | objects | .usage | objects)) | .message.usage) | last // {}) as $u
     | [($l | map(real) | map((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // empty) | last // 0),
@@ -696,12 +861,10 @@ box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down
 cmd_compact_idle() { # [NAME...]
   local n ns f t tok ttl age from to min
   [ -z "${CRSS_NO_PRECOMPACT:-}${CRSS_NO_PRECOMPACT_SWEEP:-}" ] || return 0
-  _load_ptree
-  from=${CRSS_PRECOMPACT_SWEEP_FROM:-3000} to=${CRSS_PRECOMPACT_SWEEP_TO:-3420} min=${CRSS_PRECOMPACT_TOKENS:-120000}
-  [[ $from =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_SWEEP_FROM: $from" >&2; return 2; }
-  [[ $to =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_SWEEP_TO: $to" >&2; return 2; }
-  [[ $min =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_TOKENS: $min" >&2; return 2; }
-  from=$((10#$from)) to=$((10#$to)) min=$((10#$min))
+  load_ptree
+  from=$(num_env CRSS_PRECOMPACT_SWEEP_FROM "${CRSS_PRECOMPACT_SWEEP_FROM:-3000}") || return 2
+  to=$(num_env CRSS_PRECOMPACT_SWEEP_TO "${CRSS_PRECOMPACT_SWEEP_TO:-3420}") || return 2
+  min=$(num_env CRSS_PRECOMPACT_TOKENS "${CRSS_PRECOMPACT_TOKENS:-120000}") || return 2
   if [ $# -gt 0 ]; then local a; for a; do need "$a"; done; fi
   ns=$(names "$@") || return 1
   for n in $ns; do
@@ -729,13 +892,11 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   local n=$1 f t tok sz=0 c idle=3600 min=120000 wait=900
   [ -z "${CRSS_NO_PRECOMPACT:-}" ] || return 0
   [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || return 0
-  idle=${CRSS_PRECOMPACT_IDLE:-3600} min=${CRSS_PRECOMPACT_TOKENS:-120000} wait=${CRSS_PRECOMPACT_WAIT:-900}
-  [[ $idle =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_IDLE: $idle" >&2; return 2; }
-  [[ $min =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_TOKENS: $min" >&2; return 2; }
-  [[ $wait =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_WAIT: $wait" >&2; return 2; }
-  idle=$((10#$idle)) min=$((10#$min)) wait=$((10#$wait))
+  idle=$(num_env CRSS_PRECOMPACT_IDLE "${CRSS_PRECOMPACT_IDLE:-3600}") || return 2
+  min=$(num_env CRSS_PRECOMPACT_TOKENS "${CRSS_PRECOMPACT_TOKENS:-120000}") || return 2
+  wait=$(num_env CRSS_PRECOMPACT_WAIT "${CRSS_PRECOMPACT_WAIT:-900}") || return 2
   [[ $(<"$2") != /* ]] || return 0 # a slash command is not a task: /compact, /clear, /rename run as they are
-  transcript_path "$3"; f=$TP; [ -n "$f" ] || return 0
+  f=$(transcript_of "$3"); [ -n "$f" ] || return 0
   IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
   [ $(($(date +%s) - t)) -ge "$idle" ] && [ "${tok:-0}" -ge "$min" ] || return 0
   echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
@@ -752,7 +913,8 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw=''
+  local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw='' orig=("$@")
+  if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
   known "$n" || return 2
   shift
   while [ $# -gt 0 ]; do
@@ -780,7 +942,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ "$before" = waiting ] && { echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
   [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || return 2
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then # transcript size before the paste, for local_cmd
-    cw=${BASH_REMATCH[1]}; transcript_path "$sid0"; tf=$TP; [ -z "$tf" ] || sz=$(wc -c <"$tf")
+    cw=${BASH_REMATCH[1]}; tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf")
   fi
   paste_to "$n" "$tmp" || { echo "crss: $n: could not paste the message; nothing sent" >&2; return 2; }
   case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
@@ -798,7 +960,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) echo delivered; return 0 ;; esac
     if [ -n "$s" ] && [ "$s" != "$sid0" ]; then follow "$s"; echo delivered; return 0; fi
     if [ -n "$want" ] && [ "$(title_of "$n" "$s")" = "$want" ]; then echo delivered; return 0; fi
-    [ -z "$cw" ] || [ -n "$tf" ] || { transcript_path "$s"; tf=$TP; } # no transcript before the paste: a file found now is all new
+    [ -z "$cw" ] || [ -n "$tf" ] || tf=$(transcript_of "$s") # no transcript before the paste: a file found now is all new
     if [ -n "$tf" ] && local_cmd "$tf" "$sz" "$cw"; then return 0; fi
     sleep 0.25
   done
@@ -889,7 +1051,7 @@ cmd_reap() {
   git -C "$gd" worktree remove -- "$WT" && echo "removed $WT (branch kept)"
 }
 
-swarm_cli() { local sw=${CRSS_SWARM:-swarm}; command -v "$sw" >/dev/null 2>&1 || return 1; "$sw" "$@"; }
+
 cmd_review() {
   local arg=${1:-} br='' top='' path='' base='' b='' mb='' ahead='' numstat='' summary='' reviewable=0 rid='' name='' brief='' out=''
   [ $# -eq 1 ] || die "review: usage: crss review BRANCH"
@@ -932,6 +1094,53 @@ cmd_review() {
   brief=$(printf 'cwd: %s\nlane: any\nIndependent review of commits %s..HEAD in this repo. Read the diff and run the tests it touches. Fix real defects only (wrong logic, data loss, leaks); skip style and extra tests. End with: VERDICT: land | drop, one reason, and the commands you ran.' "$path" "${mb:0:10}")
   out=$(printf '%s\n' "$brief" | swarm_cli add /dev/stdin --id "$rid" 2>&1) || die "review: swarm add failed for $rid${out:+: $out}"
   printf '%s\n' "$rid"
+}
+
+cmd_lanes() {
+  local routing=${CRSS_ROUTING:-${SWARM_ROUTING:-${XDG_CONFIG_HOME:-$HOME/.config}/crss/routing.json}}
+  local meters=${CRSS_METERS:-$HOME/.sessions/launcher-ledger/swarm/METERS.md}
+  [ $# -eq 0 ] || die "lanes: unexpected argument: $1"
+  [ -r "$routing" ] || die "lanes: no routing file at $routing"
+  python3 - "$routing" "$meters" <<'PY'
+import json, sys
+routing, meters = sys.argv[1], sys.argv[2]
+try:
+    lanes = json.load(open(routing)).get("lanes", {})
+except (OSError, ValueError) as e:
+    print(f"crss: lanes: cannot read {routing}: {e}", file=sys.stderr); sys.exit(1)
+latest = {}
+try:
+    lines = open(meters, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    lines = []
+for line in lines:
+    s = line.strip()
+    if not s or s.startswith("#"):
+        continue
+    lane, _, rest = s.partition(" ")
+    latest[lane] = rest.strip() or "-"
+for name, cfg in lanes.items():
+    cap = cfg.get("cap", "-") if isinstance(cfg, dict) else "-"
+    print(f"{name:<14} cap={str(cap):<3} meters={latest.get(name, '-')}")
+PY
+}
+cmd_lint_brief() {
+  local f=${1:-} cl rc=0
+  [ $# -eq 1 ] || die "lint-brief: usage: crss lint-brief FILE"
+  [ -r "$f" ] && [ ! -d "$f" ] || die "lint-brief: cannot read $f"
+  command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "lint-brief: swarm CLI not found (set CRSS_SWARM)"
+  swarm_cli lint-brief "$f" || rc=$?
+  if [ -n "${CRSS_CARD_LINT:-}" ]; then cl=$CRSS_CARD_LINT
+  elif [ -r "$HOME/.claude/skills/card-audit/card-lint.py" ]; then cl=$HOME/.claude/skills/card-audit/card-lint.py
+  else cl=$(command -v card-lint || true); fi
+  if [ -n "$cl" ]; then
+    if [ -x "$cl" ]; then "$cl" --limits "$f" || rc=1; else python3 "$cl" --limits "$f" || rc=1; fi
+  else echo "crss: lint-brief: card-lint not found (set CRSS_CARD_LINT)" >&2; fi
+  return "$rc"
+}
+cmd_notify() {
+  command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "notify: swarm CLI not found (set CRSS_SWARM)"
+  swarm_cli notify "$@"
 }
 
 cmd_fable() {
@@ -1109,6 +1318,9 @@ case $c in
   reap) cmd_reap "$@" ;;
   fable) cmd_fable "$@" ;;
   review) cmd_review "$@" ;;
+  lanes) cmd_lanes "$@" ;;
+  lint-brief) cmd_lint_brief "$@" ;;
+  notify) cmd_notify "$@" ;;
   handoff) cmd_handoff "$@" ;;
   tasks | asks | fleet | repeats | tool)
     lhp=$(ledger_helper) || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"
