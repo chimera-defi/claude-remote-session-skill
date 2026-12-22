@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""15 unit tests for the pre-wake filter (stdlib only)."""
-import inspect, pathlib, sys
+"""Unit tests for the pre-wake filter (stdlib only)."""
+import copy, inspect, pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 import pre_wake_filter as pwf
 
@@ -97,6 +97,101 @@ def test_15_partial_ack_only_unacked_rows():
     rows = [row(1, acked=True), row(2), row(3, acknowledged_at=900), row(4)]
     dec, sent = tick(pwf.new_state(), req(rows), NOW)
     assert dec.action == "wake" and len(sent) == 1 and [r["sequence"] for r in sent[0].rows] == [2, 4]
+
+def test_16_acked_while_pending_not_woken():
+    state = pwf.new_state()
+    _, s1 = tick(state, req([row(1)]), 1000)
+    d2, s2 = tick(state, req([row(2)]), 1100)
+    assert len(s1) == 1 and d2.action == "pending" and not s2
+    dec, sent = tick(state, req([row(2, acked_at=1150)]), 1200)
+    assert dec.action == "skip" and not sent and "s1" not in state["pending"]
+    dec3, sent3 = tick(state, req([row(3)]), 1700)
+    assert dec3.action == "wake" and [[r["sequence"] for r in w.rows] for w in sent3] == [[3]]
+
+
+def test_17_pass_rows_bypass_caps_while_normal_row_stays_blocked():
+    state = pwf.new_state(); state["wakes_last_hour"]["s1"] = [NOW - 1, NOW - 2]
+    rows = [row(5, kind="decision_request"), row(6), row(7, session="s-other")]
+    dec, sent = tick(state, req(rows), NOW, hard_caps=("usage_limit",))
+    assert dec.action == "wake"
+    assert [(w.reason, [r["sequence"] for r in w.rows]) for w in sent] == [
+        ("always_pass", [5]), ("always_pass", [7])]
+    assert [r["sequence"] for e in state["pending"]["s1"] for r in e["rows"]] == [6]
+
+
+def test_18_pass_row_matches_exact_session_keys_only():
+    assert pwf._pass_row({"session": "s1"}) and pwf._pass_row({"session_name": "s1"})
+    assert pwf._pass_row({"kind": "decision_request"})
+    for row_bad in ({"session_id": "s1"}, {"from_session": "s1"}, {"target_session": "s1"},
+                    {"sessions": ["s1"]}, {"session_count": 2}, {"session": ""}, {"session": 123}):
+        assert not pwf._pass_row(row_bad), row_bad
+    state = pwf.new_state()
+    dec, sent = tick(state, req([row(1, session_id="s1"), row(2, target_session="s1")]), NOW,
+                     hard_caps=("usage_limit",))
+    assert not sent and dec.action == "suppressed"
+    assert [r["sequence"] for e in state["pending"]["s1"] for r in e["rows"]] == [1, 2]
+
+
+def test_19_pass_row_closing_receipt_keeps_reason():
+    state = pwf.new_state(); state["last_wake_ts"]["s1"] = NOW - 100
+    dec, sent = tick(state, req([row(5, kind="RECEIPT", ask_id="ASK-1", session="s-other")]), NOW,
+                     open_asks={"ASK-1"}, hard_caps=("usage_limit",))
+    assert dec.action == "wake" and len(sent) == 1 and sent[0].reason == "closing_receipt"
+    assert [r["sequence"] for r in sent[0].rows] == [5]
+
+
+def test_20_pass_failure_queues_once_and_retries_cleanly():
+    state = pwf.new_state(); request = req([row(5, kind="decision_request")])
+    d1, _ = tick(state, request, NOW, ok=False)
+    assert not d1.wakes and state["last_seq"].get("box", 0) == 0
+    assert [r["sequence"] for e in state["pending"]["s1"] for r in e["rows"]] == [5]
+    d2, _ = tick(state, request, NOW + 1, ok=False)
+    assert not d2.wakes
+    assert [r["sequence"] for e in state["pending"]["s1"] for r in e["rows"]] == [5]
+    d3, s3 = tick(state, request, NOW + 2)
+    assert d3.action == "wake" and [[r["sequence"] for r in w.rows] for w in s3] == [[5]]
+    assert "s1" not in state["pending"] and state["last_seq"]["box"] == 5
+
+
+def test_21_dry_run_pass_rows_do_not_touch_state():
+    state = pwf.new_state(); snapshot = copy.deepcopy(state); calls = []
+    dec = pwf.pre_wake_filter(req([row(5, kind="decision_request"), row(6)]), state, now=NOW,
+                              send=lambda w: calls.append(w) or True, hard_caps=("usage_limit",))
+    assert dec.dry_run and [w.reason for w in dec.wakes] == ["always_pass"]
+    assert all(w.dry_run for w in dec.wakes) and not calls and state == snapshot
+
+
+def test_22_pass_rows_do_not_advance_cursor_over_skipped_row():
+    state = pwf.new_state()
+    rows = [row(1, kind="DECISION_REQUEST"), row(2), row(3, kind="DECISION_REQUEST")]
+    dec, sent = tick(state, req(rows), NOW, hard_caps=("usage_limit",))
+    assert [w.reason for w in sent] == ["always_pass", "always_pass"]
+    assert [w.rows[0]["sequence"] for w in sent] == [1, 3]
+    assert [w.cursor_to for w in sent] == [1, 1] and state["last_seq"]["box"] == 1
+    assert [r["sequence"] for e in state["pending"]["s1"] for r in e["rows"]] == [2]
+    dec2, sent2 = tick(state, req([row(2)]), NOW + 3601)
+    assert [[r["sequence"] for r in w.rows] for w in sent2] == [[2]]
+    assert state["last_seq"]["box"] == 3 and "s1" not in state["pending"]
+
+
+def test_23_acked_row_leaving_request_does_not_stall_cursor():
+    state = pwf.new_state()
+    tick(state, req([row(1)]), NOW)
+    dec, sent = tick(state, req([row(2, acked=True)]), NOW + 50)
+    assert dec.action == "skip" and not sent
+    dec2, sent2 = tick(state, req([row(3), row(4), row(5)]), NOW + 700)
+    assert len(sent2) == 1 and [r["sequence"] for r in sent2[0].rows] == [3, 4, 5]
+    assert state["last_seq"]["box"] == 5 and state["delivered"]["box"] == []
+
+
+def test_24_queued_pass_row_retry_bypasses_caps_on_empty_tick():
+    state = pwf.new_state()
+    d1, _ = tick(state, req([row(5, kind="decision_request")]), NOW, ok=False)
+    assert not d1.wakes and [r["sequence"] for e in state["pending"]["s1"] for r in e["rows"]] == [5]
+    dec, sent = tick(state, req([]), NOW + 1, hard_caps=("usage_limit",))
+    assert dec.action == "wake" and [(w.reason, [r["sequence"] for r in w.rows]) for w in sent] == [("always_pass", [5])]
+    assert "s1" not in state["pending"] and state["last_seq"]["box"] == 5
+
 
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
