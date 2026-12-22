@@ -97,6 +97,8 @@ pid first, and don't reopen an adopted conversation in the app. The rules are `o
 - **reap** refuses a busy session unless `--force`, removes the worktree only when nothing is
   uncommitted or unpushed (ignored files are archived to `~/backups/reaped-worktree-ignored/`
   first; over 2 GB of them keeps the worktree), and never deletes a branch.
+  The session is stopped either way. A kept worktree keeps its state file, marked reaped: run `reap`
+  again once it is clean and pushed, or `crss up NAME` to resume the session.
 
 ## Handing work to another session
 

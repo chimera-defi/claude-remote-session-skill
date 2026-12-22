@@ -4,7 +4,8 @@
 Lists open PRs by `@me` (`gh search prs`), reads each one's checks and review decision (`gh pr view`), compares with
 the state file. Routine changes (new PR, checks red or green, review decision changed, merged or closed) go as ONE
 digest per run to the digest command (default: bus post to claude-launcher), never to the operator's phone. The first run only writes the state file. A gh failure exits 1 and sends nothing, and the
-state file keeps its old content.
+state file keeps its old content. A failed state lookup for one PR gone from the search keeps that entry, still handles the
+rest, and exits 1.
 Completion loop: when a PR goes merged it (a) is tracked under state key `_deploy` if the repo has a deploy/pages workflow, and
 flagged once if the latest successful deploy run is not at or past the merge commit after one more run (dropped after 7 days);
 (b) is checked against the ASKS table for rows still open that mention it.
@@ -88,20 +89,17 @@ def snapshot():
     return snap
 
 def final_state(ref):
-    """(state, merge sha) once merged/closed, else None."""
+    """(state, merge sha) once merged/closed, else None. A gh or shape error raises, never 'still open'."""
     repo, _, n = ref.rpartition("#")
-    try:
-        v = gh("pr", "view", n, "-R", repo, "--json", "state,mergeCommit")
-        if not isinstance(v, dict) or not isinstance(v.get("state"), str):
-            return None
-        mc = v.get("mergeCommit")
-        if mc is not None and not isinstance(mc, dict):
-            return None
-        oid = (mc or {}).get("oid") or ""
-        if not isinstance(oid, str):
-            return None
-    except (RuntimeError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
-        return None
+    v = gh("pr", "view", n, "-R", repo, "--json", "state,mergeCommit")
+    if not isinstance(v, dict) or not isinstance(v.get("state"), str):
+        raise ValueError("pr view state response is not an object with a state string")
+    mc = v.get("mergeCommit")
+    if mc is not None and not isinstance(mc, dict):
+        raise ValueError("mergeCommit is not an object")
+    oid = (mc or {}).get("oid") or ""
+    if not isinstance(oid, str):
+        raise ValueError("mergeCommit oid is not a string")
     st = v["state"].lower()
     return (st, oid) if st in ("merged", "closed") else None
 
@@ -176,8 +174,8 @@ def open_asks(ref):
     return out[:3]
 
 def changes(old, new):
-    """(messages, entries kept from old, merged [(ref, title, sha)]): a PR gone from the search is reported only when a lookup says merged/closed."""
-    out, keep, merged = [], {}, []
+    """(messages, entries kept from old, merged [(ref, title, sha)], failed lookups): a PR gone from the search is reported only when a lookup says merged/closed."""
+    out, keep, merged, unavailable = [], {}, [], 0
     for ref, n in new.items():
         o = old.get(ref)
         if o is None:
@@ -188,12 +186,18 @@ def changes(old, new):
             out.append(f"{ref} review {o['review'].lower()} -> {n['review'].lower()}: {n['title']}")
     for ref, o in old.items():
         if ref not in new and not ref.startswith("_"):
-            st = final_state(ref)
+            try:
+                st = final_state(ref)
+            except (RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as err:
+                unavailable += 1  # one unreachable PR (repo deleted, access lost) must not mute the others
+                print(f"pr-watch: UNAVAILABLE: state lookup for {ref}: {err}", file=sys.stderr)
+                keep[ref] = o
+                continue
             if st:
                 out.append(f"{ref} {st[0]}: {o['title']}")
                 if st[0] == "merged": merged.append((ref, o["title"], st[1]))
             else: keep[ref] = o
-    return out, keep, merged
+    return out, keep, merged, unavailable
 
 def digest_text(lines):
     """(text, lines used): join lines, cut on a line boundary under DIGEST_MAX, append '+N more' for the unsent rest."""
@@ -219,20 +223,26 @@ def main():
     try:
         new = snapshot()
         old = None
+        if os.path.islink(STATE):
+            raise ValueError("state is a symlink")
         if os.path.exists(STATE):
             with open(STATE) as f: old = json.load(f)
             if not isinstance(old, dict):
                 raise ValueError("state is not an object")
             if not isinstance(old.get("_deploy", {}), dict) or not isinstance(old.get("_pending", []), list):
                 raise ValueError("state _deploy or _pending has the wrong type")
+            refpat = re.compile(r"^[^\s#]+#[0-9]+$")
             for ref, ent in old.items():
                 if ref.startswith("_"):
                     continue
-                if not isinstance(ent, dict) or not all(isinstance(ent.get(k), str) for k in ("title", "checks", "review")):
+                if not refpat.fullmatch(ref) or not isinstance(ent, dict) or not all(
+                        isinstance(ent.get(k), str) for k in ("title", "checks", "review")):
                     raise ValueError(f"state entry {ref} is malformed")
                 ent["title"] = clean(ent["title"])
             for ref, e in old.get("_deploy", {}).items():
-                if not (isinstance(e, dict) and isinstance(e.get("sha"), str) and isinstance(e.get("title"), str)
+                if not (refpat.fullmatch(ref) and isinstance(e, dict)
+                        and isinstance(e.get("sha"), str) and re.fullmatch(r"[A-Za-z0-9._-]+", e["sha"])
+                        and isinstance(e.get("title"), str)
                         and isinstance(e.get("wf"), (int, str)) and not isinstance(e.get("wf"), bool)
                         and isinstance(e.get("seen"), int) and not isinstance(e.get("seen"), bool)
                         and isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool)):
@@ -249,16 +259,16 @@ def main():
                 old["_pending"] = [clean(x) for x in old["_pending"]]
         dep = (old or {}).pop("_deploy", {}) if old is not None else {}
         pending = (old or {}).pop("_pending", []) if old is not None else []
-        msgs, keep, merged = changes(old, new) if old is not None else ([], {}, [])
+        msgs, keep, merged, lookups_failed = changes(old, new) if old is not None else ([], {}, [], 0)
         new.update(keep)
         flags, cache = [], {}
         for ref, title, sha in merged:
             flags += open_asks(ref)
             wf = deploy_wf(ref.rpartition("#")[0], cache) if sha else None
             if wf: dep[ref] = dict(sha=sha, title=title, seen=0, wf=wf, t=time.time())
-        unavailable = deploy_check(dep, flags)
+        unavailable = lookups_failed + deploy_check(dep, flags)
         new["_deploy"] = dep
-    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as e:
+    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, OSError, re.error, subprocess.SubprocessError) as e:
         print(f"pr-watch: UNAVAILABLE: {type(e).__name__}: {e}", file=sys.stderr); return 1
     def send(cmd, m):
         try: return subprocess.run(cmd + [m], check=False, timeout=SEND_TIMEOUT).returncode == 0

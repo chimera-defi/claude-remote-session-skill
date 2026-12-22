@@ -7,6 +7,7 @@ set -euo pipefail
 CRSS=${CRSS_BIN:-$(dirname "$(readlink -f "$0")")/crss}
 [ -x "$CRSS" ] || CRSS=$CRSS.sh
 die() { echo "$(basename "$0"): $*" >&2; exit 2; }
+git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false "$@"; } # never run repo config hooks/helpers while scanning
 base() { local n=${1#ah_}; echo "${n#ah-}"; } # tmux ah_NAME or phone ah-NAME -> NAME
 ls_json() { # print crss ls --json after checking it is a session array
   local j; j=$("$CRSS" ls --json) || die "crss ls --json failed"
@@ -43,8 +44,9 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
     esac
   done
   [ -n "$folder" ] || die "usage: new-session FOLDER [workspace|sessions|auto] [--alias A] [--task-file F]"
-  local ws=${CRSS_WORKSPACE:-$HOME/workspace}/$folder ss=$HOME/.sessions/$folder
-  case "/$folder/" in */../*) die "folder escapes its root: $folder" ;; esac
+  case "/$folder/" in *"/../"*|*"/./"*) die "folder escapes its root: $folder" ;; esac
+  [[ $folder != /* ]] || die "folder escapes its root: $folder"
+  local ws=${CRSS_WORKSPACE:-$HOME/workspace}/$folder ss=$HOME/.sessions/$folder base
   case $type in
     workspace) dir=$ws; base=${CRSS_WORKSPACE:-$HOME/workspace} ;;
     sessions) dir=$ss; base=$HOME/.sessions ;;

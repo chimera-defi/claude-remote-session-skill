@@ -6,6 +6,7 @@
 # Overrides for tests: CRSS_BIN_DIR, CRSS_UNIT_DIR, CRSS_CLAUDE_DIR, CRSS_INSTALL_ANY_REF=1.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false "$@"; } # do not run repo config hooks/helpers
 BIN="${CRSS_BIN_DIR:-$HOME/.local/bin}"
 UNITS="${CRSS_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
 CLAUDE_DIR="${CRSS_CLAUDE_DIR:-$HOME/.claude}"
@@ -24,16 +25,19 @@ if (( apply )) && [[ ${CRSS_INSTALL_ANY_REF:-0} != 1 ]]; then
     exit 3
   fi
   # A dirty tree at origin/main would deploy uncommitted edits.
-  if ! git -C "$ROOT" diff --quiet HEAD --; then
+  if ! git -C "$ROOT" diff --quiet HEAD -- || [ -n "$(git -C "$ROOT" --no-optional-locks status --porcelain --untracked-files=all -- scripts agents systemd hooks)" ]; then
     echo "refusing --apply: uncommitted changes in $ROOT (CRSS_INSTALL_ANY_REF=1 overrides)" >&2
     exit 3
   fi
 fi
 differs=0 units_changed=0
 one() {  # source target mode
-  local src=$1 dst=$2 mode=$3 name=${2##*/}
+  local src=$1 dst=$2 mode=$3 name=${2##*/} curmode=''
   if [[ -e $dst || -L $dst ]]; then
-    if cmp -s -- "$src" "$dst"; then printf 'same %s\n' "$name"; return; fi
+    curmode=$(stat -c %a -- "$dst" 2>/dev/null || true)
+    if [[ ! -L $dst && -f $dst && $curmode == "$mode" ]] && cmp -s -- "$src" "$dst"; then
+      printf 'same %s\n' "$name"; return
+    fi
     printf 'UPDATE %s\n' "$name"
     diff -u -- "$dst" "$src" || true
   else
@@ -41,7 +45,10 @@ one() {  # source target mode
   fi
   differs=1
   [[ $dst == "$UNITS"/* ]] && units_changed=1
-  (( apply )) && install -D -m "$mode" -- "$src" "$dst"
+  if (( apply )); then
+    [[ -L $dst ]] && rm -f -- "$dst"
+    install -D -m "$mode" -- "$src" "$dst"
+  fi
   return 0
 }
 link() {  # name -> crss-compat

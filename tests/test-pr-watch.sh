@@ -13,7 +13,7 @@ cat >"$T/bin/gh" <<'X'
 [ -f "$FAKE/viewopen" ] && case "$*" in *"--json state"*) true;; *) false;; esac && { echo '{"state":"OPEN"}'; exit 0; }
 case "$1 $2" in
   "search prs") cat "$FAKE/search.json" ;;
-  "pr view") case "$*" in *"--json state"*) echo '{"state":"MERGED","mergeCommit":{"oid":"abc1234def"}}' ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
+  "pr view") case "$*" in *"--json state"*) if [ -f "$FAKE/statejson" ]; then cat "$FAKE/statejson"; else echo '{"state":"MERGED","mergeCommit":{"oid":"abc1234def"}}'; fi ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
   "api repos/o/r/actions/workflows") [ -f "$FAKE/wfdown" ] && { echo "gh: api boom" >&2; exit 6; }; [ -f "$FAKE/wfbad" ] && { cat "$FAKE/wfbad"; exit 0; }; [ -f "$FAKE/wf" ] && echo '{"workflows":[{"id":5,"name":"Deploy site","path":".github/workflows/d.yml"}]}' || echo '{"workflows":[{"id":6,"name":"CI","path":"ci.yml"}]}' ;;
   "run list") echo '[{"headSha":"fff0000"}]' ;;
   api*) case "$2" in */compare/other123*) echo '{"status":"ahead"}' ;; */compare/*) [ -f "$FAKE/cmpdown" ] && { echo "gh: compare boom" >&2; exit 7; }; cat "$FAKE/cmp" ;; esac ;;
@@ -44,13 +44,21 @@ cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL state changed on fail
 rm "$T/down"; echo '[]' >"$T/search.json"
 python3 "$S" >/dev/null; chk "merged digests" "$(dcalls)" 2
 grep -q 'o/r#7 merged' "$T/digest" || { echo "FAIL merged text"; fail=1; }
-# blocker: a PR missing from search whose lookup fails, or is still open, keeps its entry and sends nothing
+# blocker: a PR missing from search whose lookup fails, or is still open, keeps its entry and sends nothing;
+# a lookup error is a gh failure (exit 1, state untouched), while a still-open reply is not a change
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$T/search.json"
 python3 "$S" >/dev/null; n=$(dcalls)
-echo '[]' >"$T/search.json"; touch "$T/viewdown"
-python3 "$S" >/dev/null; chk "lookup fail silent" "$(dcalls)" "$n"
+echo '[]' >"$T/search.json"; touch "$T/viewdown"; cp "$PR_WATCH_STATE" "$T/state.before"
+python3 "$S" >/dev/null 2>"$T/err"; chk "lookup fail exit" $? 1
+chk "lookup fail silent" "$(dcalls)" "$n"
+grep -q 'UNAVAILABLE' "$T/err" || { echo "FAIL lookup fail no UNAVAILABLE"; fail=1; }
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL lookup fail wrote state"; fail=1; }
 grep -q 'o/r#7' "$PR_WATCH_STATE" || { echo "FAIL lookup fail dropped entry"; fail=1; }
-rm "$T/viewdown"; touch "$T/viewopen"
+printf '[]\n' >"$T/statejson"; cp "$PR_WATCH_STATE" "$T/state.before"
+python3 "$S" >/dev/null 2>"$T/err"; chk "lookup malformed exit" $? 1
+grep -q 'UNAVAILABLE' "$T/err" || { echo "FAIL lookup malformed no UNAVAILABLE"; fail=1; }
+cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL lookup malformed wrote state"; fail=1; }
+rm "$T/statejson" "$T/viewdown"; touch "$T/viewopen"
 python3 "$S" >/dev/null; chk "still open silent" "$(dcalls)" "$n"
 grep -q 'o/r#7' "$PR_WATCH_STATE" || { echo "FAIL still-open dropped entry"; fail=1; }
 rm "$T/viewopen"

@@ -455,7 +455,7 @@ def glob_match(pat, text):
 
 
 def names_rm(words):
-    """rm as a word, or a glob word bash could expand to a path ending in rm (/bin/r[m], /usr/bin/r?)."""
+    """rm as a word, or a glob word bash could expand to a path ending in rm (/bin/r[m], /bin/r[[:alpha:]])."""
     if re.search(r"(?<![\w.-])rm(?![\w.-])", words):
         return True
     cand = set(re.split(r"[\s;&|()<>]+", words)) | set(re.split(r"[\s;&|<>]+", words))

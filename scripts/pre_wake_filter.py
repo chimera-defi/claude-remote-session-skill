@@ -218,10 +218,11 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
                                         if s > last_seq)
     delivered = set(work["delivered"].get(box) or ())
     live = [r for r in rows if not _acked(r, now)]
-    if rows and not live: return _skip("all_acked", dry_run)
-    fresh = [r for r in live if _seq(r) is None or (_seq(r) > last_seq and _seq(r) not in delivered)]
-    if rows and not fresh: return _skip("already_delivered", dry_run)
     queued = _entry(work, session, "mailbox", mailbox=box)
+    pending_before = bool(queued and queued.get("rows"))
+    if rows and not live and not pending_before: return _skip("all_acked", dry_run)
+    fresh = [r for r in live if _seq(r) is None or (_seq(r) > last_seq and _seq(r) not in delivered)]
+    if rows and not fresh and not pending_before: return _skip("already_delivered", dry_run)
     retry = [r for r in (queued or {}).get("rows", []) if _pass_row(r) and not _acked(r, now) and r not in fresh]
     classified = [(r, _urgent(r, open_asks), _pass_row(r)) for r in fresh + retry]
     normal = [r for r, why, bypass in classified if not why and not bypass]
