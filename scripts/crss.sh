@@ -154,10 +154,11 @@ wanted = {s for s in sys.argv[3:] if s}
 byname = {}
 try:
     for name in sorted(os.listdir(state)):
-        if not name.endswith(".env"):
+        path = os.path.join(state, name)
+        if not name.endswith(".env") or os.path.islink(path) or not os.path.isfile(path):
             continue
         try:
-            with open(os.path.join(state, name), errors="replace") as fh:
+            with open(path, errors="replace") as fh:
                 text = fh.read()
         except OSError:
             continue
