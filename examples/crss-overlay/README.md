@@ -48,6 +48,7 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CRSS_CONFIG` | `crss`, `crss-compat` | the env file sourced first (`~/.config/crss/crss.env`) |
 | `CRSS_STATE` | `crss` | folder for per-session state files (`${XDG_STATE_HOME:-~/.local/state}/crss`) |
 | `CRSS_DEFAULT_ARGS` | `crss spawn`, `crss adopt` | launch arguments every new session starts with; copied into the session's state file at spawn |
+| `CRSS_SPAWN_GAP` | `crss spawn` | minimum seconds between local spawns; `0` disables (2) |
 | `CRSS_MODEL` | `crss spawn`, `crss-compat` | host default model when none is named (no `--model` flag, after `--` or in `CRSS_DEFAULT_ARGS`); `new-session` uses it for untiered sessions (unset: `claude` picks; `new-session`: Opus) |
 | `CRSS_CLAUDE` | restart loop | the claude command (`claude`) |
 | `CRSS_TMUX` | `crss` | the tmux command (`env -u TMUX tmux`: always the default server) |

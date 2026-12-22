@@ -36,7 +36,7 @@ crss lanes                                  lanes, caps and meters from routing.
 crss lint-brief FILE                        run swarm lint-brief and card-lint --limits on a brief, print hits
 crss notify add PREFIX [--to MAILBOX] | ls | rm PREFIX   swarm notify watches (landed_notify)
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
-~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named). CRSS_NO_SYSTEMD=1 skips systemd-run.
+~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named), CRSS_SPAWN_GAP (minimum seconds between local spawns; default 2). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
 CRSS_NAMES=auto|plain (spawn; default auto): Claude titles the session itself, or ah-NAME. Rename: crss send NAME "/rename T"
 H
@@ -407,8 +407,27 @@ spawn_via_swarm() { # NAME DIR LANE WAIT BRIEF [TASK...]
 
 has_model() { local a; for a; do case $a in --model | --model=*) return 0 ;; esac; done; return 1; }
 
+spawn_pace() { # GAP: wait until GAP seconds after the last local spawn, then record this one
+  local gap=$1 stamp="$CRSS_STATE/.spawn-last" last='' now delay tmp
+  now=$(date +%s%N)
+  [[ $now =~ ^[0-9]{1,19}$ ]] || return 0
+  if [ "$gap" -gt 0 ] && [ -f "$stamp" ] && [ ! -L "$stamp" ]; then
+    read -r last <"$stamp" || true
+    if [[ ${last:-} =~ ^[0-9]{1,19}$ ]]; then
+      delay=$((last + gap * 1000000000 - now))
+      if [ "$delay" -gt 0 ]; then
+        sleep "$((delay / 1000000000)).$(printf '%09d' $((delay % 1000000000)))"
+      fi
+    fi
+  fi
+  now=$(date +%s%N)
+  [[ $now =~ ^[0-9]{1,19}$ ]] || return 0
+  tmp=$(mktemp "$CRSS_STATE/.spawn-last.XXXXXX") || die "cannot record spawn time"
+  printf '%s\n' "$now" >"$tmp" && mv -fT -- "$tmp" "$stamp" || { rm -f -- "$tmp"; die "cannot record spawn time"; }
+}
+
 cmd_spawn() {
-  local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' via='' vwait='' lane='' extra=() args=() sid nm=${CRSS_NAMES:-auto}
+  local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' via='' vwait='' lane='' extra=() args=() sid gap nm=${CRSS_NAMES:-auto}
   [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
   [ -d "$dir" ] || die "no such dir: $dir"
   shift 2
@@ -430,6 +449,7 @@ cmd_spawn() {
     esac
   done
   case $nm in auto | plain) ;; *) die "CRSS_NAMES must be auto or plain, not '$nm'" ;; esac
+  gap=$(num_env CRSS_SPAWN_GAP "${CRSS_SPAWN_GAP:-2}") || return 2
   [[ $title != -* ]] || die "--title cannot start with '-'" # claude would read it as an option
   if [ -n "$title" ]; then nm=auto; fi
   dir=$(cd -- "$dir" && pwd -P)
@@ -467,6 +487,7 @@ cmd_spawn() {
   fi
   [ -n "$effort" ] && args+=(--effort "$effort")
   args+=("${extra[@]}")
+  spawn_pace "$gap"
   sid=$(python3 -c 'import uuid;print(uuid.uuid4())')
   start_session "$n" "$dir" "$sid" "$nm" args "$wt" "$cm" "$title" "$brief"
 }
