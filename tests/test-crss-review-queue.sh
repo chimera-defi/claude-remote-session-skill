@@ -31,4 +31,14 @@ printf 'base  \n\n' >"$R/a.txt"; git -C "$R" commit -qam whitespace
 out=$(cd "$R" && CRSS_SWARM=$T/swarm FAKE_LOG=$T/log FAKE_BRIEF=$T/brief.md "$C" review session/ws 2>&1); rc=$?
 check "review: whitespace-only diff against base is refused without queuing" bash -c '[ "$1" = 1 ] && [[ $2 == *"no reviewable diff"* ]] && [ ! -s "$3" ]' _ "$rc" "$out" "$T/log"
 
+git -C "$R" checkout -qb session/empty "$BASE"
+: >"$T/log"; : >"$T/brief.md"
+out=$(cd "$R" && CRSS_SWARM=$T/swarm FAKE_LOG=$T/log FAKE_BRIEF=$T/brief.md "$C" review session/empty 2>&1); rc=$?
+check "review: branch not ahead of base is refused without queuing" bash -c '[ "$1" = 1 ] && [[ $2 == *"not ahead"* ]] && [ ! -s "$3" ]' _ "$rc" "$out" "$T/log"
+
+git -C "$R" checkout -q main
+: >"$T/log"; : >"$T/brief.md"
+out=$(cd "$R" && CRSS_SWARM=$T/swarm FAKE_LOG=$T/log FAKE_BRIEF=$T/brief.md "$C" review session/demo 2>&1); rc=$?
+check "review: branch without a worktree is refused without queuing" bash -c '[ "$1" = 1 ] && [[ $2 == *"not checked out"* ]] && [ ! -s "$3" ]' _ "$rc" "$out" "$T/log"
+
 [ "$F" = 0 ] && echo "ok test-crss-review-queue" || exit 1

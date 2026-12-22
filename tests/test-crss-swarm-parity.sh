@@ -55,4 +55,45 @@ check "notify: add/ls/rm pass through to swarm notify" bash -c '[ "$1$2$3" = 000
 out=$(CRSS_SWARM=$T/nope "$C" notify ls 2>&1); rc=$?
 check "notify: missing swarm CLI is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"swarm CLI not found"* ]]' _ "$rc" "$out"
 
+cat >"$T/tmux-down" <<'SH'
+#!/usr/bin/env bash
+case ${1:-} in has-session) exit 1 ;; esac
+exit 0
+SH
+chmod +x "$T/tmux-down"
+mkdir -p "$HOME/.claude/projects/p" "$T/down-dir" "$T/dirty"
+git -C "$T/dirty" init -q
+printf x >"$T/dirty/untracked"
+recent=11111111-1111-4111-8111-111111111111
+old=22222222-2222-4222-8222-222222222222
+dirty=33333333-3333-4333-8333-333333333333
+gone=44444444-4444-4444-8444-444444444444
+goneold=55555555-5555-4555-8555-555555555555
+nodir=66666666-6666-4666-8666-666666666666
+notx=77777777-7777-4777-8777-777777777777
+for s in "$recent" "$old" "$dirty" "$gone" "$goneold" "$nodir"; do printf '{"type":"assistant"}\n' >"$HOME/.claude/projects/p/$s.jsonl"; done
+touch -d '10 days ago' "$HOME/.claude/projects/p/$old.jsonl" "$HOME/.claude/projects/p/$dirty.jsonl" "$HOME/.claude/projects/p/$goneold.jsonl"
+printf 'DIR=%s\nSID=%s\n' "$T/down-dir" "$recent" >"$CRSS_STATE/down1.env"
+printf 'DIR=%s\nSID=%s\n' "$T/down-dir" "$old" >"$CRSS_STATE/down2.env"
+printf 'DIR=%s\nWT=%s\nSID=%s\n' "$T/down-dir" "$T/dirty" "$dirty" >"$CRSS_STATE/down3.env"
+printf 'DIR=%s\nSID=%s\n' "$T/gone" "$gone" >"$CRSS_STATE/down4.env"
+printf 'DIR=%s\nSID=%s\n' "$T/gone" "$goneold" >"$CRSS_STATE/down5.env"
+printf 'DIR=\nSID=%s\n' "$nodir" >"$CRSS_STATE/down6.env"
+printf 'DIR=%s\nSID=%s\n' "$T/gone" "$notx" >"$CRSS_STATE/down7.env"
+out=$(CRSS_TMUX=$T/tmux-down "$C" gc 2>&1); rc=$?
+check "gc: lists a down session with transcript age and worktree state" bash -c '[ "$1" = 0 ] && grep -q "^down1 *down .*no worktree$" <<<"$2"' _ "$rc" "$out"
+check "gc: listing leaves a down session resumable" [ -e "$CRSS_STATE/down1.env" ]
+out=$(CRSS_TMUX=$T/tmux-down "$C" gc --reap --days 7 2>&1); rc=$?
+check "gc --reap --days 7: a recent down session survives" bash -c '[ "$1" = 0 ] && [ -e "$2" ] && grep -q "^down1: kept" <<<"$3"' _ "$rc" "$CRSS_STATE/down1.env" "$out"
+check "gc --reap --days 7: an idle down session is removed" [ ! -e "$CRSS_STATE/down2.env" ]
+check "gc --reap --days 7: a recent session whose DIR is missing is kept" bash -c '[ -e "$1" ] && grep -q "^down4: kept" <<<"$2"' _ "$CRSS_STATE/down4.env" "$out"
+check "gc --reap --days 7: a recent session with an empty DIR is kept" bash -c '[ -e "$1" ] && grep -q "^down6: kept" <<<"$2"' _ "$CRSS_STATE/down6.env" "$out"
+check "gc --reap --days 7: an idle session whose DIR is missing is removed" [ ! -e "$CRSS_STATE/down5.env" ]
+check "gc --reap --days 7: a missing DIR and no transcript is kept" bash -c '[ -e "$1" ] && grep -q "^down7: kept (no transcript" <<<"$2"' _ "$CRSS_STATE/down7.env" "$out"
+check "gc --reap --days 7: a dirty worktree keeps the session and worktree" bash -c '[ -e "$1" ] && [ -d "$2" ] && grep -q "^down3: kept (worktree not removable)" <<<"$3"' _ "$CRSS_STATE/down3.env" "$T/dirty" "$out"
+out=$(CRSS_TMUX=$T/tmux-down "$C" gc --reap 2>&1); rc=$?
+check "gc: --reap without --days is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"--reap needs --days"* ]]' _ "$rc" "$out"
+out=$(CRSS_TMUX=$T/tmux-down "$C" gc --force 2>&1); rc=$?
+check "gc: --force is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"--force is not supported"* ]]' _ "$rc" "$out"
+
 [ "$F" = 0 ] && echo "ok test-crss-swarm-parity" || exit 1

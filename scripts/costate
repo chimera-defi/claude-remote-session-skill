@@ -7,9 +7,9 @@ Prints bus seq and unacked counts per mailbox, the open-ask count and newest
 ask id, and the number of READY swarm branches. Replaces dumping ASKS.md,
 TASKS.md and the bus CLI to find a few rows.
 
-Env: COSTATE_MAILBOXES (default "co-orch-1214 co-orch-1129"), COORD_DB,
-LAUNCHER_LEDGER, COSTATE_STATE_ROOT (default ~/.sessions),
-COSTATE_LAND_READY (default swarm/land_ready.py).
+Env: COSTATE_MAILBOXES (space-separated mailboxes, no default), COORD_DB (default
+$CRSS_HOME/state.sqlite), LAUNCHER_LEDGER, COSTATE_STATE_ROOT (default
+~/.sessions), COSTATE_LAND_READY (default <LAUNCHER_LEDGER>/swarm/land_ready.py).
 """
 import json
 import os
@@ -23,11 +23,12 @@ from pathlib import Path
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 H = os.path.expanduser("~")
-DB = Path(os.environ.get("COORD_DB") or f"{H}/agent-host-chat-control/state/state.sqlite")
+CRSS_HOME = Path(os.environ.get("CRSS_HOME") or f"{os.environ.get('XDG_CONFIG_HOME') or H + '/.config'}/crss")
+DB = Path(os.environ.get("COORD_DB") or CRSS_HOME / "state.sqlite")
 LEDGER = Path(os.environ.get("LAUNCHER_LEDGER") or f"{H}/.sessions/launcher-ledger")
 STATE_ROOT = Path(os.environ.get("COSTATE_STATE_ROOT") or f"{H}/.sessions")
-LAND_READY = os.environ.get("COSTATE_LAND_READY") or f"{H}/.sessions/launcher-ledger/swarm/land_ready.py"
-MAILBOXES = (os.environ.get("COSTATE_MAILBOXES") or "co-orch-1214 co-orch-1129").split()
+LAND_READY = os.environ.get("COSTATE_LAND_READY") or str(LEDGER / "swarm/land_ready.py")
+MAILBOXES = (os.environ.get("COSTATE_MAILBOXES") or "").split()
 
 
 def seq_of(name):
