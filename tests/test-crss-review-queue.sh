@@ -8,7 +8,7 @@ check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
 export HOME=$T/home CRSS_STATE=$T/state CRSS_CONFIG=$T/none CRSS_TMUX=true CRSS_NO_SYSTEMD=1
 mkdir -p "$HOME/.claude/sessions" "$CRSS_STATE"
 R=$T/repo; git init -q -b main "$R"
-git -C "$R" config user.email t@example.invalid; git -C "$R" config user.name T
+git -C "$R" config user.email t@t; git -C "$R" config user.name T
 printf 'base\n' >"$R/a.txt"; git -C "$R" add a.txt; git -C "$R" commit -qm base
 BASE=$(git -C "$R" rev-parse HEAD)
 git -C "$R" checkout -qb session/demo
