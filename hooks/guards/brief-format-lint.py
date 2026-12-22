@@ -41,12 +41,17 @@ def read_brief(name, args):
             return edited(name, fp, args)
         return None
     if name in ("Bash", "bash", "Shell", ""):
-        try:
-            lex = shlex.shlex(command(args), posix=True, punctuation_chars=True)
-            lex.whitespace_split = True
-            toks = list(lex)
-        except ValueError:
-            toks = []
+        toks = []
+        # '#' inside a word is part of the filename; the second pass is for a quote inside a real comment
+        for commenters in ("", "#"):
+            try:
+                lex = shlex.shlex(command(args), posix=True, punctuation_chars=True)
+                lex.whitespace_split = True
+                lex.commenters = commenters
+                toks = list(lex)
+                break
+            except ValueError:
+                pass
         for i, tok in enumerate(toks):
             if os.path.basename(tok) != "swarm" or i + 1 >= len(toks) or toks[i + 1] != "add":
                 continue
