@@ -439,7 +439,6 @@ tx a0000001 '-5 hours' /srv/demo claude-desktop "$END"; echo '{"pid":'"$LP"',"se
 tx d0000001 '-5 hours' /srv/demo cli "$END"; echo '{"pid":'"$DP"',"sessionId":"d0000001'"$X"'","status":"idle"}' >"$HOME/.claude/sessions/$DP.json"
 tx a0000002 '-10 seconds' /srv/demo cli "$USR"; tx f0000001 '-40 hours' /srv/demo cli "$END"
 tx b0000001 '-2 hours' /srv/demo/scratchpad/x cli "$END"; tx b0000002 '-2 hours' /tmp/x cli "$END"; tx b0000003 '-2 hours' /srv/demo sdk-cli "$END"
-tx b0000004 '-10 seconds' /tmp/x cli "$END"; tx b0000005 '-10 seconds' /srv/demo sdk-cli "$END"
 all() { "$C" ls --all "$@" 2>/dev/null | grep '^- '; }
 row() { all "${@:2}" | awk -v s="$1" '$4 == s { print $2 }'; } # SID8 [ls options]: the STATE column
 out=$(all)
@@ -451,8 +450,10 @@ check "ls --all: a message under 2 minutes old is live" [ "$(row a0000002)" = li
 check "ls --all: a record whose process is gone is not live" [ "$(row d0000001)" = ended ]
 check "ls --all: sub-agent files, temp and scratchpad folders, headless runs and old transcripts are left out" bash -c '! grep -qE "/srv/sub|b000000[123]|f0000001" <<<"$1"' _ "$out"
 check "ls --all --tmp: temp, scratchpad and headless rows show; sub-agent files never" [ "$(row b0000001 --tmp)$(row b0000002 --tmp)$(row b0000003 --tmp)$(all --tmp | grep -c /srv/sub)" = endedendedended0 ]
-check "ls --all: live temp and headless runs are left out until --tmp" [ -z "$(row b0000004)$(row b0000005)" ]
-check "ls --all --tmp: live temp and headless runs show" [ "$(row b0000004 --tmp)$(row b0000005 --tmp)" = "livelive" ]
+fresh_live_tmp() { tx b0000004 '-1 second' /tmp/x cli "$END"; tx b0000005 '-1 second' /srv/demo sdk-cli "$END"; }
+live_tmp() { fresh_live_tmp; [ "$(row b0000004 --tmp)$(row b0000005 --tmp)" = "livelive" ]; }
+check "ls --all: live temp and headless runs are left out until --tmp" wait_for 5 'live_tmp && [ -z "$(row b0000004)$(row b0000005)" ]'
+check "ls --all --tmp: live temp and headless runs show" wait_for 5 live_tmp
 check "ls --all --hours: a wider window shows the older one" [ "$(row f0000001 --hours 48)" = ended ]
 check "ls --all: a crss session's transcript is not listed twice" [ -z "$(row "$(sidf p1 | cut -c1-8)" --tmp)" ]
 check "ls: without --all there are no extra rows or keys" bash -c "[ \"\$('$C' ls 2>/dev/null | grep -c '^- ')\" = 0 ] && '$C' ls --json 2>/dev/null | jq -e 'all(.[]; has(\"age\") | not)' >/dev/null"

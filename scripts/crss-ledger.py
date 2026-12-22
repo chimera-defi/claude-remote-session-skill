@@ -3,7 +3,7 @@
 
 Subcommands (all stdlib, read each ledger once):
   tasks   --open [--owner X] [--limit N]   open rows from launcher-ledger/TASKS.md
-  asks    --open [--id N|6xx] [--limit N]  open asks from launcher-ledger/ASKS_OPEN.json
+  asks    --open [--owner X] [--id N|6xx] [--limit N]  open asks from launcher-ledger/ASKS_OPEN.json
   fleet   --mine [--owner X] [--limit N]   open fleet tasks owned by this session
   repeats --desk P [--limit N]             repeated operator rules for a desk (P/K/S/F)
   tool    NAME                             rows of tool-index.md matching NAME
@@ -146,6 +146,8 @@ def cmd_asks(args):
         cells = [flat(c) for c in cells] + [""] * 8
         rid = cells[0]
         if args.id and not id_match(rid, args.id):
+            continue
+        if not owner_match(cells[3], args.owner):
             continue
         rows.append((rid, cells[1], cells[3], r["open_status"], cells[2]))
 
@@ -342,6 +344,7 @@ def main(argv=None):
 
     a = sub.add_parser("asks", help="open asks from ASKS_OPEN.json")
     a.add_argument("--open", action="store_true", help="only open asks (ASKS_OPEN.json open_status)")
+    a.add_argument("--owner", help="match asks assigned to this owner")
     a.add_argument("--id", help="ask id, comma list, or prefix wildcard like 6xx")
     a.add_argument("--limit", type=int, help="max rows (default 15; 0 = all)")
     a.set_defaults(fn=cmd_asks)

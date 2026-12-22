@@ -27,7 +27,7 @@ crss reap NAME [--force]          drop the env file, kill tmux, remove a clean p
 crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
-crss asks --open [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
+crss asks --open [--owner X] [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
 crss fleet --mine [--owner X] [--limit N]   open fleet tasks assigned to this session
 crss repeats --desk P [--limit N]           repeated operator rules for a desk (P/K/S/F)
 crss tool NAME                              rows of tool-index.md matching NAME
