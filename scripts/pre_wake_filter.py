@@ -18,6 +18,7 @@ BLOCKS = ("BLOCKER", "ESCALATION", "USAGE_LIMIT", "USAGE_BLOCK", "PLAN_USAGE", "
           "METER_BLOCK", "METER BLOCK", "STALLED_BUS", "STALLED-BUS", "DEAD_OWNER", "DEAD-OWNER",
           "FAILED_GATE", "FAILED-GATE", "GATE_FAIL")
 KEYS = ("last_seq", "delivered", "seen_branch", "seen_task", "last_wake_ts", "pending", "wakes_last_hour")
+SESSION_KEYS = ("session", "session_name", "named_session")
 WINDOW, MAX_PENDING, MAX_HOUR = 600, 20, 2
 
 
@@ -84,6 +85,12 @@ def _urgent(row, open_asks):
     return "closing_receipt" if closes else None
 
 
+def _pass_row(row):
+    kind = str(row.get("kind", "")).strip().upper().replace("-", "_")
+    if kind == "DECISION_REQUEST": return True
+    return any(isinstance(row.get(k), str) and row[k].strip() for k in SESSION_KEYS)
+
+
 def _owner_err(req, registry):
     owner, session, mailbox = req.get("owner"), req.get("session"), req.get("mailbox")
     expected = req.get("registry_owner")
@@ -110,6 +117,14 @@ def _add_row(work, session, mailbox, owner, row):
         work, session, {"wake_kind": "mailbox", "mailbox": mailbox, "owner": owner, "rows": []})
     if _seq(row) not in {_seq(r) for r in entry["rows"]}: entry["rows"].append(row)
     return entry
+def _queue_rows(work, session, mailbox, owner, rows):
+    entry = _entry(work, session, "mailbox", mailbox=mailbox)
+    seen = {_seq(r) for r in (entry or {}).get("rows", []) if _seq(r) is not None}
+    for row in rows:
+        seq = _seq(row)
+        if seq is not None and seq in seen: continue
+        _add_row(work, session, mailbox, owner, row)
+        if seq is not None: seen.add(seq)
 def _block(caps, work, session, now):
     if caps: return caps[0]
     recent = [t for t in work["wakes_last_hour"].get(session, []) if t > now - 3600]
@@ -125,20 +140,36 @@ def _finish(wake, dry_run, send, commit):
     return True
 
 
-def _mcommit(work, session, mailbox, sent_rows, now):
+def _advance_floor(floor, handled, pending):
+    if not handled: return floor
+    start = min(handled | pending) if floor == 0 else floor + 1
+    cur, seq = floor, start
+    while seq in handled:
+        cur = seq
+        seq += 1
+    return max(floor, cur)
+def _next_floor(work, session, mailbox, sent_rows, extra_handled=()):
+    sent = [s for r in sent_rows for s in [_seq(r)] if s is not None]
+    handled = set(work["delivered"].get(mailbox) or ()) | set(sent) | {s for s in extra_handled if s is not None}
+    left = {s for e in work["pending"].get(session, []) if e.get("wake_kind") == "mailbox"
+            and e.get("mailbox") == mailbox for r in e.get("rows", []) if r not in sent_rows
+            for s in [_seq(r)] if s is not None}
+    return _advance_floor(work["last_seq"].get(mailbox, 0), handled, left)
+def _mcommit(work, session, mailbox, sent_rows, now, extra_handled=()):
     for e in list(work["pending"].get(session, [])):
         if e.get("wake_kind") == "mailbox" and e.get("mailbox") == mailbox:
             e["rows"] = [r for r in e.get("rows", []) if r not in sent_rows]
             if not e["rows"]: _drop(work, session, e)
-    left = [s for e in work["pending"].get(session, []) if e.get("wake_kind") == "mailbox"
-            and e.get("mailbox") == mailbox for r in e.get("rows", []) for s in [_seq(r)] if s is not None]
     sent = [s for r in sent_rows for s in [_seq(r)] if s is not None]
     delivered = set(work["delivered"].get(mailbox) or ()) | set(sent)
-    if sent and not any(s <= max(sent) for s in left):
-        work["last_seq"][mailbox] = max(work["last_seq"].get(mailbox, 0), max(sent))
-    floor = work["last_seq"].get(mailbox, 0)
+    handled = delivered | {s for s in extra_handled if s is not None}
+    left = {s for e in work["pending"].get(session, []) if e.get("wake_kind") == "mailbox"
+            and e.get("mailbox") == mailbox for r in e.get("rows", []) for s in [_seq(r)] if s is not None}
+    floor = _advance_floor(work["last_seq"].get(mailbox, 0), handled, left)
+    work["last_seq"][mailbox] = floor
     work["delivered"][mailbox] = sorted(s for s in delivered if s > floor)
     _record(work, session, now)
+    return floor
 
 
 def pre_wake_filter(request, state=None, *, now=None, dry_run=True, send=None, landed=(),
@@ -181,26 +212,32 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
     _prune_acked(work, session, box, rows, now)
     open_asks = set(_items(open_asks) or _items(req.get("open_asks")) or _items(work.get("open_asks")))
     last_seq = work["last_seq"].get(box, 0)
+    acked_seqs = {_seq(r) for r in rows if _acked(r, now) and _seq(r) is not None}
+    if acked_seqs:
+        work["delivered"][box] = sorted(s for s in set(work["delivered"].get(box) or ()) | acked_seqs
+                                        if s > last_seq)
     delivered = set(work["delivered"].get(box) or ())
     live = [r for r in rows if not _acked(r, now)]
     if rows and not live: return _skip("all_acked", dry_run)
     fresh = [r for r in live if _seq(r) is None or (_seq(r) > last_seq and _seq(r) not in delivered)]
     if rows and not fresh: return _skip("already_delivered", dry_run)
-    urgent = [(r, why) for r, why in ((r, _urgent(r, open_asks)) for r in fresh) if why]
-    normal = [r for r in fresh if not _urgent(r, open_asks)]
-    if normal:
-        entry = _entry(work, session, "mailbox", mailbox=box)
-        seen = {_seq(r) for r in (entry or {}).get("rows", []) if _seq(r) is not None}
-        for r in normal:
-            if _seq(r) not in seen: _add_row(work, session, box, owner, r)
+    classified = [(r, _urgent(r, open_asks), _pass_row(r)) for r in fresh]
+    normal = [r for r, why, bypass in classified if not why and not bypass]
+    immediate = [(r, why, bypass) for r, why, bypass in classified if why]
+    immediate.extend((r, "always_pass", True) for r, why, bypass in classified if bypass and not why)
+    immediate.sort(key=lambda item: (_seq(item[0]) is None, _seq(item[0]) if _seq(item[0]) is not None else 0))
+    _queue_rows(work, session, box, owner, normal)
     wakes = []
-    for r, why in urgent:
-        if _block(caps, work, session, now):
-            _add_row(work, session, box, owner, r)
+    def commit(wake, sent_rows):
+        wake.cursor_to = _mcommit(work, session, box, sent_rows, now, acked_seqs)
+    for r, why, bypass in immediate:
+        if not bypass and _block(caps, work, session, now):
+            _queue_rows(work, session, box, owner, [r])
             continue
-        wake = Wake("mailbox", session, owner=owner, rows=[r], cursor_to=_seq(r), reason=why)
-        if _finish(wake, dry_run, send, lambda r=r: _mcommit(work, session, box, [r], now)): wakes.append(wake)
-        else: _add_row(work, session, box, owner, r)
+        wake = Wake("mailbox", session, owner=owner, rows=[r],
+                    cursor_to=_next_floor(work, session, box, [r], acked_seqs), reason=why)
+        if _finish(wake, dry_run, send, lambda wake=wake, r=r: commit(wake, [r])): wakes.append(wake)
+        else: _queue_rows(work, session, box, owner, [r])
     entry = _entry(work, session, "mailbox", mailbox=box)
     pending_rows = sorted(entry["rows"], key=lambda r: (_seq(r) is None, _seq(r))) if entry else []
     if entry and not pending_rows: _drop(work, session, entry)
@@ -213,9 +250,9 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
     if blocked:
         return (Decision("wake", "", wakes, dry_run=dry_run, pending=True) if wakes
                 else Decision("suppressed", blocked, [], dry_run=dry_run, pending=True))
-    seqs = [_seq(r) for r in pending_rows if _seq(r) is not None]
-    wake = Wake("mailbox", session, owner=owner, rows=pending_rows, cursor_to=max(seqs) if seqs else None, reason="mailbox_batch")
-    if not _finish(wake, dry_run, send, lambda: _mcommit(work, session, box, pending_rows, now)):
+    wake = Wake("mailbox", session, owner=owner, rows=pending_rows,
+                cursor_to=_next_floor(work, session, box, pending_rows, acked_seqs), reason="mailbox_batch")
+    if not _finish(wake, dry_run, send, lambda wake=wake: commit(wake, pending_rows)):
         return Decision("pending", "send_failed", wakes, dry_run=dry_run, pending=True)
     wakes.append(wake)
     return Decision("wake", "", wakes, dry_run=dry_run, pending=bool(wakes[:-1]))
