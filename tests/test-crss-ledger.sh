@@ -78,6 +78,10 @@ chk "asks x wildcard includes 600" 0 "first open ask"
 no "asks x wildcard excludes 625" "late open ask"
 run asks --open --id 999
 chk "asks no id exits 0" 0 "0 matching"
+run asks --open --owner rook
+chk "asks owner exits 0" 0 "1 matching of 3 open"
+chk "asks owner lists 625" 0 "late open ask"
+no "asks owner hides other owner" "first open ask"
 mv "$T/led/ASKS_OPEN.json" "$T/led/ASKS_OPEN.good"
 run asks --open
 chk "asks missing snapshot exits 1" 1 "run asks-open"

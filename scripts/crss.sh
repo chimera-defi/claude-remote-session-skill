@@ -27,7 +27,7 @@ crss reap NAME [--force]          drop the env file, kill tmux, remove a clean p
 crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
-crss asks --open [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
+crss asks --open [--owner X] [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
 crss fleet --mine [--owner X] [--limit N]   open fleet tasks assigned to this session
 crss repeats --desk P [--limit N]           repeated operator rules for a desk (P/K/S/F)
 crss tool NAME                              rows of tool-index.md matching NAME
@@ -141,9 +141,11 @@ local_cmd() { # FILE BYTES-BEFORE /WORD
 }
 # transcript path for a session id, cached per shell; TP is empty when there is none
 declare -A _TPATH=() _TSEEN=()
+safe_sid() { [[ ${1:-} =~ ^[A-Za-z0-9._-]+$ ]]; } # one path component: no ../ or glob characters
 transcript_path() {
   local a; TP=''
   [ -n "${1:-}" ] || return 0
+  safe_sid "$1" || return 0
   if [ -n "${_TSEEN[$1]:-}" ]; then TP=${_TPATH[$1]:-}; return 0; fi
   a=("$HOME/.claude/projects"/*/"$1.jsonl")
   TP=${a[0]:-}
@@ -482,7 +484,7 @@ cmd_loop() {
       rc=0; "${CMD[@]}" || rc=$?
     else
       trust "$DIR" || echo "crss: could not pre-trust $DIR; answer the trust dialog"
-      first=1; if compgen -G "$HOME/.claude/projects/*/$SID.jsonl" >/dev/null; then first=''; fi
+      first=1; transcript_path "$SID"; [ -z "$TP" ] || first=''
       a=("${ARGS[@]}")
       # NAMES=auto: a bare --remote-control lets Claude title the session (-n would stop that). The
       # flag takes an optional value, so --resume or --session-id must follow it directly.
@@ -517,7 +519,7 @@ cmd_loop() {
 # resuming a huge transcript costs a large slice of the weekly quota: say so once, then carry on
 big_transcript_note() { # SID
   local f bytes mb
-  f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true)
+  transcript_path "$1"; f=$TP
   [ -n "$f" ] || return 0
   bytes=$(wc -c <"$f")
   [ "$bytes" -gt $((50 * 1024 * 1024)) ] || return 0
@@ -650,7 +652,7 @@ cmd_wait() {
   to=$((10#$to))
   [[ $poll =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_POLL: $poll" >&2; return 2; }
   for n in "${ns[@]}"; do known "$n" || return 2; done # a misspelled name is not a session that went down
-  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || compgen -G "$HOME/.claude/projects/*/$(field "$1" sessionId).jsonl" >/dev/null; }
+  sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || { transcript_path "$(field "$1" sessionId)"; [ -n "$TP" ]; }; }
   while :; do
     left=0
     for n in "${ns[@]}"; do
@@ -672,7 +674,7 @@ cmd_wait() {
 # answer's cache TTL (5m when it only wrote 5-minute cache entries, else 1h).
 idle_ctx() { # SESSION-ID
   local f t tok ttl
-  f=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | head -1 || true); [ -n "$f" ] || return 1
+  transcript_path "$1"; f=$TP; [ -n "$f" ] || return 1
   IFS=$'\t' read -r t tok ttl < <(tail -n 400 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects] as $l
     | ($l | (map(.subtype? == "compact_boundary") | rindex(true) // -1) as $b | .[$b + 1:] | map(select(.type == "assistant" and .isSidechain != true and (.message | objects | .usage | objects)) | .message.usage) | last // {}) as $u
     | [($l | map(real) | map((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // empty) | last // 0),
@@ -734,7 +736,7 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   [[ $wait =~ ^[0-9]{1,9}$ ]] || { echo "crss: bad CRSS_PRECOMPACT_WAIT: $wait" >&2; return 2; }
   idle=$((10#$idle)) min=$((10#$min)) wait=$((10#$wait))
   [[ $(<"$2") != /* ]] || return 0 # a slash command is not a task: /compact, /clear, /rename run as they are
-  f=$(compgen -G "$HOME/.claude/projects/*/$3.jsonl" | head -1 || true); [ -n "$f" ] || return 0
+  transcript_path "$3"; f=$TP; [ -n "$f" ] || return 0
   IFS=$'\t' read -r t tok _ < <(idle_ctx "$3") || return 0
   [ $(($(date +%s) - t)) -ge "$idle" ] && [ "${tok:-0}" -ge "$min" ] || return 0
   echo "crss: $n idle $((($(date +%s) - t) / 60))m with a ${tok}-token context: compacting first" >&2
@@ -778,7 +780,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ "$before" = waiting ] && { echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
   [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || return 2
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then # transcript size before the paste, for local_cmd
-    cw=${BASH_REMATCH[1]}; tf=$(compgen -G "$HOME/.claude/projects/*/$sid0.jsonl" | head -1 || true); [ -z "$tf" ] || sz=$(wc -c <"$tf")
+    cw=${BASH_REMATCH[1]}; transcript_path "$sid0"; tf=$TP; [ -z "$tf" ] || sz=$(wc -c <"$tf")
   fi
   paste_to "$n" "$tmp" || { echo "crss: $n: could not paste the message; nothing sent" >&2; return 2; }
   case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
@@ -796,7 +798,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) echo delivered; return 0 ;; esac
     if [ -n "$s" ] && [ "$s" != "$sid0" ]; then follow "$s"; echo delivered; return 0; fi
     if [ -n "$want" ] && [ "$(title_of "$n" "$s")" = "$want" ]; then echo delivered; return 0; fi
-    [ -z "$cw" ] || [ -n "$tf" ] || tf=$(compgen -G "$HOME/.claude/projects/*/$s.jsonl" | head -1 || true) # no transcript before the paste: a file found now is all new
+    [ -z "$cw" ] || [ -n "$tf" ] || { transcript_path "$s"; tf=$TP; } # no transcript before the paste: a file found now is all new
     if [ -n "$tf" ] && local_cmd "$tf" "$sz" "$cw"; then return 0; fi
     sleep 0.25
   done
