@@ -6,7 +6,7 @@ set -uo pipefail
 LED=${LAUNCHER_LEDGER:-$HOME/.sessions/launcher-ledger}
 PROJ=${CLAUDE_PROJECTS:-$HOME/.claude/projects}
 HOURS=${REAP_IDLE_HOURS:-2}
-[[ $HOURS =~ ^[0-9]+$ ]] || { echo "reap-idle-report: bad REAP_IDLE_HOURS: $HOURS" >&2; exit 2; }
+[[ $HOURS =~ ^[0-9]{1,6}$ ]] || { echo "reap-idle-report: bad REAP_IDLE_HOURS: $HOURS" >&2; exit 2; }
 HOURS=$((10#$HOURS)) # decimal: a leading zero (08) is not octal
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "$T"' EXIT

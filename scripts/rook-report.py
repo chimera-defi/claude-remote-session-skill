@@ -112,7 +112,9 @@ def sessions():
     try:
         raw = sh("crss", "ls", "--json")
         data = json.loads(raw) if "crss" not in FAILED else []
-        if not isinstance(data, list) or not all(isinstance(s, dict) and isinstance(s.get("name"), str) for s in data):
+        if not isinstance(data, list) or not all(
+                isinstance(s, dict) and isinstance(s.get("name"), str)
+                and re.fullmatch(r"[a-z0-9][a-z0-9-]*", s["name"]) for s in data):
             raise ValueError("malformed session rows")
     except (ValueError, TypeError, RecursionError) as e:
         FAILED.setdefault("crss", f"UNAVAILABLE: crss ls --json malformed output: {e}")
@@ -125,8 +127,11 @@ def sessions():
         model = (m.group(1) if m else "default").replace("claude-", "")
         d = s.get("dir") if isinstance(s.get("dir"), str) else ""
         slug = re.sub(r"[^A-Za-z0-9]", "-", d)  # Claude's project dir name: every non-alphanumeric becomes "-"
+        sid = s.get("sid")
         try:
-            idle = NOW - os.path.getmtime(f"{PROJ}/{slug}/{s['sid']}.jsonl")
+            if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", sid):
+                raise KeyError("sid")
+            idle = NOW - os.path.getmtime(f"{PROJ}/{slug}/{sid}.jsonl")
         except (OSError, KeyError, TypeError):
             idle = None
         out.append(dict(name=n, dir=d, status=s.get("status") if isinstance(s.get("status"), str) else "?", model=model, idle=idle,
