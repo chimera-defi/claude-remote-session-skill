@@ -31,6 +31,7 @@ crss asks --open [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
 crss fleet --mine [--owner X] [--limit N]   open fleet tasks assigned to this session
 crss repeats --desk P [--limit N]           repeated operator rules for a desk (P/K/S/F)
 crss tool NAME                              rows of tool-index.md matching NAME
+crss review BRANCH                 queue an rv-<id> swarm review brief for a branch ahead of base with a reviewable diff
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
 ~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
@@ -886,6 +887,51 @@ cmd_reap() {
   git -C "$gd" worktree remove -- "$WT" && echo "removed $WT (branch kept)"
 }
 
+swarm_cli() { local sw=${CRSS_SWARM:-swarm}; command -v "$sw" >/dev/null 2>&1 || return 1; "$sw" "$@"; }
+cmd_review() {
+  local arg=${1:-} br='' top='' path='' base='' b='' mb='' ahead='' numstat='' summary='' reviewable=0 rid='' name='' brief='' out=''
+  [ $# -eq 1 ] || die "review: usage: crss review BRANCH"
+  [ -n "$arg" ] || die "review: usage: crss review BRANCH"
+  top=$(git -C . rev-parse --show-toplevel 2>/dev/null) || die "review: not in a git repository"
+  command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "review: swarm CLI not found (set CRSS_SWARM)"
+  if git -C "$top" show-ref --verify --quiet "refs/heads/$arg"; then br=$arg
+  elif git -C "$top" show-ref --verify --quiet "refs/heads/session/$arg"; then br="session/$arg"
+  elif git -C "$top" rev-parse --verify -q "$arg" >/dev/null 2>&1; then br=$arg
+  else die "review: no such branch: $arg"; fi
+  path=$(git -C "$top" worktree list --porcelain | awk -v want="branch refs/heads/$br" '
+    /^worktree / { wt = substr($0, 10); next }
+    /^$/ { wt = ""; next }
+    $0 == want { print wt; exit }
+  ')
+  [ -n "$path" ] || path=$top
+  for b in origin/main origin/master main master; do
+    if git -C "$top" rev-parse --verify -q "$b" >/dev/null 2>&1; then base=$b; break; fi
+  done
+  [ -n "$base" ] || base=HEAD
+  ahead=$(git -C "$top" rev-list --count "$base..$br" 2>/dev/null || true)
+  [ -n "$ahead" ] && [ "$ahead" -gt 0 ] || die "review: $br is not ahead of $base"
+  mb=$(git -C "$top" merge-base "$base" "$br" 2>/dev/null || true)
+  [ -n "$mb" ] || mb=$(git -C "$top" rev-parse "$base" 2>/dev/null || true)
+  [ -n "$mb" ] || die "review: cannot find merge base of $br and $base"
+  numstat=$(git -C "$top" diff -w --ignore-blank-lines --numstat "$mb..$br" 2>/dev/null || true)
+  while IFS=$'\t' read -r a b _; do
+    [ -n "${a:-}" ] || continue
+    if [ "$a" != "0" ] || [ "${b:-0}" != "0" ]; then reviewable=1; break; fi
+  done <<<"$numstat"
+  if [ "$reviewable" -eq 0 ]; then
+    summary=$(git -C "$top" diff -w --ignore-blank-lines --summary "$mb..$br" 2>/dev/null || true)
+    [ -z "$summary" ] || reviewable=1
+  fi
+  [ "$reviewable" -eq 1 ] || die "review: $br has no reviewable diff against $base"
+  name=$br
+  if [[ $name == session/* ]]; then name=${name#session/}; else name=${name##*/}; name=${name%-swarm}; fi
+  name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._-' '-')
+  rid="rv-$name"
+  brief=$(printf 'cwd: %s\nlane: any\nIndependent review of commits %s..HEAD in this repo. Read the diff and run the tests it touches. Fix real defects only (wrong logic, data loss, leaks); skip style and extra tests. End with: VERDICT: land | drop, one reason, and the commands you ran.' "$path" "${mb:0:10}")
+  out=$(printf '%s\n' "$brief" | swarm_cli add /dev/stdin --id "$rid" 2>&1) || die "review: swarm add failed for $rid${out:+: $out}"
+  printf '%s\n' "$rid"
+}
+
 cmd_fable() {
   local uses=0 since='' file=''
   while [ $# -gt 0 ]; do
@@ -1060,6 +1106,7 @@ case $c in
   restart) cmd_restart "$@" ;;
   reap) cmd_reap "$@" ;;
   fable) cmd_fable "$@" ;;
+  review) cmd_review "$@" ;;
   handoff) cmd_handoff "$@" ;;
   tasks | asks | fleet | repeats | tool)
     lhp=$(ledger_helper) || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"
