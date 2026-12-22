@@ -184,6 +184,15 @@ def test_23_acked_row_leaving_request_does_not_stall_cursor():
     assert state["last_seq"]["box"] == 5 and state["delivered"]["box"] == []
 
 
+def test_24_queued_pass_row_retry_bypasses_caps_on_empty_tick():
+    state = pwf.new_state()
+    d1, _ = tick(state, req([row(5, kind="decision_request")]), NOW, ok=False)
+    assert not d1.wakes and [r["sequence"] for e in state["pending"]["s1"] for r in e["rows"]] == [5]
+    dec, sent = tick(state, req([]), NOW + 1, hard_caps=("usage_limit",))
+    assert dec.action == "wake" and [(w.reason, [r["sequence"] for r in w.rows]) for w in sent] == [("always_pass", [5])]
+    assert "s1" not in state["pending"] and state["last_seq"]["box"] == 5
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0
