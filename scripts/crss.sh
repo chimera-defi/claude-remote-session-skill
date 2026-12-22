@@ -890,13 +890,34 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   echo "crss: $n compact did not finish; message not sent (CRSS_NO_PRECOMPACT=1 skips it)" >&2; return 2
 }
 
-bus_mirror() { # RECIPIENT POSTED-TEXT KIND MESSAGE: one bus row per send, before the paste; prints bus #SEQ on stderr
-  local r=$1 t=$2 k=$3 m=$4 s key out seq
+watcher_send() { # true for a mailbox-watch wake or when mirroring is disabled; walking parents catches session-send exec
+  local p=${PPID:-} i=0 c
+  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] || return 0
+  while [ "$i" -lt 4 ] && [ -n "$p" ]; do
+    [ -r "/proc/$p/cmdline" ] || break
+    c=$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null || true)
+    case $c in *mailbox_watch*) return 0 ;; esac
+    p=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null || true)
+    i=$((i + 1))
+  done
+  return 1
+}
+
+bus_mirror() { # RECIPIENT POSTED-TEXT KIND MESSAGE [FILE]: one bus row per send that reaches a registered mailbox; prints bus #SEQ on stderr
+  local r=$1 t=$2 k=$3 m=$4 f=${5:-} s out seq mid
+  BUS_MIRROR_MID='' BUS_MIRROR_TO=''
+  [[ $m =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] && return 0 # local TUI slash command
+  watcher_send && return 0
+  case ${f##*/} in mailbox-watch-*) return 0 ;; esac
+  mailbox_registered "$r" || return 0
   command -v bus >/dev/null 2>&1 || { echo "crss: bus not found; send not mirrored" >&2; return 0; }
   s=${CRSS_NAME:-$(caller)}; s=${s//[^A-Za-z0-9._-]/-}; [ -n "$s" ] || s=crss
-  key="$s+$r+$(printf '%s' "$m" | sha256sum | cut -d' ' -f1)+$(date +%Y%m%d%H%M)"
-  if out=$(BUS_SENDER="$s" bus post "$r" "$t" "$k" --idempotency-key "$key"); then
-    seq=$(sed -n 's/.*#\([0-9][0-9]*\).*/\1/p' <<<"$out" | head -1)
+  if [ ${#t} -gt 4000 ]; then t="${t:0:3900} ... [truncated]"; fi
+  if out=$(BUS_SENDER="$s" bus post "$r" "$t" "$k"); then
+    seq=$(jq -r '.sequence // empty' <<<"$out" 2>/dev/null || true)
+    mid=$(jq -r '.message_id // empty' <<<"$out" 2>/dev/null || true)
+    BUS_MIRROR_TO=$(jq -r --arg d "$r" '.recipient // $d' <<<"$out" 2>/dev/null || printf '%s' "$r")
+    BUS_MIRROR_MID=$mid
     if [ -n "$seq" ]; then echo "bus #$seq" >&2; fi
   else
     echo "crss: bus post to $r failed; send not mirrored" >&2
@@ -904,14 +925,24 @@ bus_mirror() { # RECIPIENT POSTED-TEXT KIND MESSAGE: one bus row per send, befor
   return 0
 }
 
-mailbox_owner() { # NAME: mailbox NAME has an owner in ~/.config/agent-host/mailbox-owners.json
-  local f=$HOME/.config/agent-host/mailbox-owners.json
+bus_mirror_ack() { # ACK the row for a message that reached the pane, so mailbox-watch does not wake the recipient again
+  [ -n "${BUS_MIRROR_MID:-}" ] && [ -n "${BUS_MIRROR_TO:-}" ] || return 0
+  if ! bus ack "$BUS_MIRROR_TO" "$BUS_MIRROR_MID" "crss send delivered" >/dev/null 2>&1; then
+    echo "crss: bus ack for mirror row failed; mailbox-watch may wake $BUS_MIRROR_TO again" >&2
+  fi
+  BUS_MIRROR_MID='' BUS_MIRROR_TO=''
+  return 0
+}
+
+mailbox_registered() { # NAME: mailbox NAME is registered in the mailbox watcher's registry
+  local f=${CRSS_MAILBOX_OWNERS:-$HOME/.config/agent-host/mailbox-owners.json}
   [ -r "$f" ] || return 1
-  jq -e --arg n "$1" '.[$n] != null' "$f" >/dev/null 2>&1
+  jq -e --arg n "$1" '(.mailboxes | type == "array") and ([.mailboxes[]? | select(type == "object") | .mailbox] | index($n) != null)' "$f" >/dev/null 2>&1
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw='' orig=("$@") pt='' kind=note msg='' kp='' m2=''
+  local n=${1:-} f='' before tmp want='' r s sid0 tf='' sz=0 cw='' orig=("$@") pt='' kind=note msg='' m2=''
+  BUS_MIRROR_MID=''; BUS_MIRROR_TO=''
   shift
   while [ $# -gt 0 ]; do
     case $1 in
@@ -932,26 +963,25 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
   msg=$(<"$tmp"); m2=${msg%"${msg##*[![:space:]]}"}; case $m2 in *\?) kind=question ;; esac
   pt=$msg
-  if [ -n "$f" ]; then pt=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f")
-  elif [ ${#msg} -gt 4000 ]; then mkdir -p "$CRSS_STATE" 2>/dev/null; kp=$(mktemp "$CRSS_STATE/.send.XXXXXX" 2>/dev/null || true)
-    if [ -n "$kp" ]; then cat -- "$tmp" >"$kp" || true; chmod 600 "$kp" 2>/dev/null || true; pt=$kp; fi; fi
-  if swarm_only "$n"; then bus_mirror "$n" "$pt" "$kind" "$msg"; swarm_cli send "${orig[@]}"; return; fi
+  if [ -n "$f" ]; then pt=$(readlink -f -- "$f" 2>/dev/null || printf '%s' "$f"); fi
+  if swarm_only "$n"; then bus_mirror "$n" "$pt" "$kind" "$msg" "$f"; swarm_cli send "${orig[@]}"; return; fi
   known "$n" || return 2
   if ! tm has-session -t "=ah_$n" 2>/dev/null; then
-    if mailbox_owner "$n"; then bus_mirror "$n" "$pt" "$kind" "$msg"; fi
+    bus_mirror "$n" "$pt" "$kind" "$msg" "$f"
     echo "crss: $n is down (crss up $n)" >&2; return 2
   fi
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
   # no record means claude is starting or backing off: the text would sit in the terminal for the next launch
-  [ -n "$before" ] || { if mailbox_owner "$n"; then bus_mirror "$n" "$pt" "$kind" "$msg"; fi; echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
+  [ -n "$before" ] || { bus_mirror "$n" "$pt" "$kind" "$msg" "$f"; echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
   # a dialog is open: pasted text and Enter would answer it
-  [ "$before" = waiting ] && { bus_mirror "$n" "$pt" "$kind" "$msg"; echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
-  bus_mirror "$n" "$pt" "$kind" "$msg"
+  [ "$before" = waiting ] && { bus_mirror "$n" "$pt" "$kind" "$msg" "$f"; echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
+  bus_mirror "$n" "$pt" "$kind" "$msg" "$f"
   [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || return 2
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then # transcript size before the paste, for local_cmd
     cw=${BASH_REMATCH[1]}; tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf")
   fi
   paste_to "$n" "$tmp" || { echo "crss: $n: could not paste the message; nothing sent" >&2; return 2; }
+  bus_mirror_ack
   case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
   # /rename T and /clear run inside the TUI and never make the session busy: confirm them by the
   # title (trimmed, as Claude stores it) or by the new session id
