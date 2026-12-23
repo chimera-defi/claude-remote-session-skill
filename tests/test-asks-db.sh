@@ -115,7 +115,8 @@ fresh() { # dir: a ledger copy and its DB
   D=$T/$1; rm -rf "${D:?}"; mkdir -p "$D"; cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$D/"
   ASKS_OPEN_BIN=$STUB python3 "$A" build --ledger "$D" --db "$D/db" >/dev/null 2>&1 || { echo "FAIL build $1"; fail=1; }
 }
-run() { OUT=$(ASKS_OPEN_BIN=$STUB timeout 60 python3 "$A" "$@" 2>&1); RC=$?; }
+TMO=(timeout 60)  # emptied for non-UTF-8 arguments, which uutils timeout refuses
+run() { OUT=$(ASKS_OPEN_BIN=$STUB "${TMO[@]}" python3 "$A" "$@" 2>&1); RC=$?; }
 sum() { cat "$@" | sha256sum; }
 refused() { # name file...: last run failed and the files still hold $before
   [ "$RC" != 0 ] || { echo "FAIL $1: accepted"; fail=1; }
@@ -384,10 +385,10 @@ for eol in '\n' '\r\n'; do
     "$(printf '%b' "# h$eol| 7 | a |$eol| 950e | b |$eol| 951 | $TODAY | x |  |  | OPEN |  |  |" | od -An -c | tr -d ' \n')"
 done
 
-fresh e5; before=$(state)
+fresh e5; before=$(state); TMO=()
 for bad in "" $'two\nlines' $'a\rb' $'\377'; do
   ed note 1 "$bad"; chk "bad note text" 1 "note:"; ed add "$bad"; chk "bad add text" 1 "add:"
-done
+done; TMO=(timeout 60)
 for bad in "" nonsense "bus:1 and more" $'bus:1\nx'; do ed close 1 --receipt "$bad"; chk "bad receipt '$bad'" 1 "close:"; done
 ed note 12345 x; chk "unknown id" 1 "exactly one row"; ed close 939 --receipt bus:1; chk "duplicate id" 1 "exactly one row"
 same "refused edits"
