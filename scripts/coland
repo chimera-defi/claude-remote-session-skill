@@ -40,15 +40,6 @@ def git(repo, *args, check=True):
     return r
 
 
-def checkout_of(repo, branch):
-    """Path of the worktree that has <branch> checked out, or None."""
-    for block in git(repo, "worktree", "list", "--porcelain").stdout.split("\n\n"):
-        lines = block.splitlines()
-        if f"branch refs/heads/{branch}" in lines and not any(ln.startswith("prunable") for ln in lines):
-            return lines[0].removeprefix("worktree ")
-    return None
-
-
 def resolve_repo(arg):
     if not arg or not arg.strip():
         raise SystemExit(f"coland: not a git repo: {arg}")
@@ -200,9 +191,9 @@ def main(argv=None):
         else:
             if git(repo, "rev-parse", a.base).stdout.strip() != base_before:
                 raise RuntimeError(f"base {a.base} moved during test")
-            held = checkout_of(repo, a.base)
-            if held:
-                git(held, "merge", "--ff-only", sha)
+            cur = git(repo, "branch", "--show-current").stdout.strip()
+            if cur == a.base:
+                git(repo, "merge", "--ff-only", sha)
             else:
                 git(repo, "update-ref", "refs/heads/" + a.base, sha, base_before)
             now = git(repo, "rev-parse", a.base).stdout.strip()
