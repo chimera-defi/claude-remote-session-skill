@@ -151,26 +151,33 @@ printf '| 1 | \377 |\n' >"$D/ASKS.md"; run build --ledger "$D" --db "$D/new"
 [ "$RC" != 0 ] || { echo "FAIL invalid UTF-8 accepted"; fail=1; }
 eq "failed build leaves nothing" "$(find "$D" -name new -o -name '.asksdb-*')" ""
 
-for name in ASKS.md OPERATOR_TODO.md; do
-  fresh r2; echo "appended after build" >>"$D/$name"
-  before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
-  run render --db "$D/db" --out "$D"; refused "render over a changed $name" "$D/ASKS.md" "$D/OPERATOR_TODO.md"
-  run render --db "$D/db" --out "$D/elsewhere"
-  if [ "$RC" = 0 ] || [ -e "$D/elsewhere/ASKS.md" ]; then echo "FAIL render from a changed source $name"; fail=1; fi
-done
+fresh r2; echo "appended after build" >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "render merges append after build" 0 "merged 1"
+grep -q '| 940 | .*| appended after build |' "$D/ASKS.md" || { echo "FAIL appended line not imported as row"; fail=1; }
+fresh r2; echo "appended after build" >>"$D/OPERATOR_TODO.md"
+before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+run render --db "$D/db" --out "$D"; refused "render over a changed OPERATOR_TODO.md" "$D/ASKS.md" "$D/OPERATOR_TODO.md"
+run render --db "$D/db" --out "$D/elsewhere"
+if [ "$RC" = 0 ] || [ -e "$D/elsewhere/ASKS.md" ]; then echo "FAIL render from a changed OPERATOR_TODO.md"; fail=1; fi
 fresh r2; sql "delete from meta where key='schema_version'"
 before=$(sum "$D/ASKS.md"); run render --db "$D/db" --out "$D"; refused "render without a completed build" "$D/ASKS.md"
 run render --db "$D/nodb" --out "$D"
 if [ "$RC" = 0 ] || [ -e "$D/nodb" ]; then echo "FAIL render created a missing DB"; fail=1; fi
 
-# Atomic replace: a new inode, the old mode, no temp files.
+# In place under the lock: same inode, old mode, no temp files; an fd opened
+# before the render still writes into the live file, not a stranded old inode.
 fresh r3; chmod 640 "$D/ASKS.md"; ino=$(stat -c %i "$D/ASKS.md")
+exec 9>>"$D/ASKS.md"
 setcell 1 5 'OPEN a|b'
 run render --db "$D/db" --out "$D"; chk "render in place" 0 "render"
-[ "$(stat -c %i "$D/ASKS.md")" != "$ino" ] || { echo "FAIL written in place, not replaced"; fail=1; }
+eq "inode kept by render" "$(stat -c %i "$D/ASKS.md")" "$ino"
+printf '| 950 | 12-09 | old fd writer | a | us | OPEN | e | - |\n' >&9
+exec 9>&-
+grep -qF 'old fd writer' "$D/ASKS.md" || { echo "FAIL a writer on the old inode lost its row"; fail=1; }
 eq "mode kept" "$(stat -c %a "$D/ASKS.md")" 640
 eq "no temp files" "$(find "$D" -name '.ASKS.md.*' -o -name '.OPERATOR_TODO.md.*')" ""
 grep -qF 'OPEN a\|b' "$D/ASKS.md" || { echo "FAIL pipe not escaped"; fail=1; }
+sed -i '/old fd writer/d' "$D/ASKS.md"
 run build --ledger "$D" --db "$D/db"
 eq "piped cell reads back" "$(q "$D/db" "select state from asks where id='1'")" 'OPEN a|b'
 
@@ -193,7 +200,7 @@ printf '#!/bin/sh\nexit 3\n' >"$T/broken"; chmod +x "$T/broken"
 OUT=$(ASKS_OPEN_BIN=$T/broken python3 "$A" build --ledger "$L" --db "$T/fallback.db" 2>&1 >/dev/null); RC=$?
 chk "fallback is announced" 0 "fallback"
 
-# Locks: render waits for a holder, then sees what the holder appended.
+# Locks: render waits for a holder, then merges an ASKS.md append (and refuses a TODO change).
 for held in ledger todo; do
   fresh r6
   if [ "$held" = ledger ]; then lock=$D/ASKS.md file=$D/ASKS.md; else lock=$ASKS_TODO_LOCK file=$D/OPERATOR_TODO.md; fi
@@ -204,7 +211,12 @@ for held in ledger todo; do
   echo "row added by the lock holder" >>"$file"
   exec 9<&-
   wait "$pid"; RC=$?
-  [ "$RC" != 0 ] || { echo "FAIL $held lock: stale render accepted: $(cat "$D/log")"; fail=1; }
+  if [ "$held" = ledger ]; then
+    [ "$RC" = 0 ] || { echo "FAIL ledger lock merge exit $RC: $(cat "$D/log")"; fail=1; }
+    grep -q "merged 1" "$D/log" || { echo "FAIL ledger lock merge count: $(cat "$D/log")"; fail=1; }
+  else
+    [ "$RC" != 0 ] || { echo "FAIL todo lock: stale render accepted: $(cat "$D/log")"; fail=1; }
+  fi
   grep -q "added by the lock holder" "$file" || { echo "FAIL $held lock: holder's row lost"; fail=1; }
 done
 
@@ -230,7 +242,9 @@ done
 fresh r7; setcell 1 5 DONE; run render --db "$D/db" --out "$D"; echo appended >>"$D/ASKS.md"
 run build --ledger "$D" --db "$D/db"; chk "rebuild after render and append" 0 "asks 9"
 fresh r7; setcell 1 5 DONE; echo appended >>"$D/ASKS.md"
-run render --db "$D/db" --out "$D"; chk "stale render warns of loss" 1 "would lose"
+run render --db "$D/db" --out "$D"; chk "stale render merges append" 0 "merged 1"
+grep -q '| 1 |.*| DONE |' "$D/ASKS.md" || { echo "FAIL DB edit not rendered beside append"; fail=1; }
+grep -q '| 940 | .*| appended |' "$D/ASKS.md" || { echo "FAIL appended line not a new row"; fail=1; }
 
 fresh r7; setcell 1 5 A; run render --db "$D/db" --out "$D"; setcell 1 5 B; run render --db "$D/db" --out "$D"
 chk "second edit renders" 0 "render"
@@ -244,21 +258,29 @@ for suffix in wal journal; do
   run build --ledger "$D" --db "$D/db"; refused "build beside a -$suffix" "$D/db"; chk "-$suffix message" 1 "close the editor"
 done
 
-# The second replace fails; the same render then finishes.
+# The second replace fails; both files are restored and the same render then finishes.
 fresh r9; setcell 1 5 DONE; sql "update todo set checked=1 where body like 'first%'"
-ASKS_OPEN_BIN=$STUB python3 - "$A" render --db "$D/db" --out "$D" >/dev/null 2>&1 <<'PY'
-import os, runpy, sys
-real = os.replace
-def replace(a, b):
-    if str(b).endswith("OPERATOR_TODO.md"):
+before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" "$D" >/dev/null 2>&1 <<'PY'
+import importlib.util, sys
+script, db, out = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("asks_hr", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+real = asks.write_in_place
+def write(target, data):
+    if str(target).endswith("OPERATOR_TODO.md"):
         raise OSError("injected")
-    real(a, b)
-os.replace = replace
-sys.argv = sys.argv[1:]
-runpy.run_path(sys.argv[0], run_name="__main__")
+    real(target, data)
+asks.write_in_place = write
+try:
+    asks.main(["render", "--db", db, "--out", out])
+except OSError:
+    pass
 PY
-grep -q '| DONE |' "$D/ASKS.md" || { echo "FAIL half render: first file not replaced"; fail=1; }
+eq "failed second write restores both files" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
+[ ! -e "$D/db-render-pending.json" ] || { echo "FAIL failed render left a pending marker after restoring both files"; fail=1; }
 run render --db "$D/db" --out "$D"; chk "retry after half render" 0 "render"
+grep -q '| DONE |' "$D/ASKS.md" || { echo "FAIL retry did not finish ASKS.md"; fail=1; }
 grep -qF -- '- [x] first step' "$D/OPERATOR_TODO.md" || { echo "FAIL retry did not finish"; fail=1; }
 
 fresh r10; python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("PRAGMA journal_mode=WAL"); c.close()' "$D/db"
@@ -351,16 +373,21 @@ run render --db "$D/db" --out "$D"; chk "render after an outside revert" 1 "chan
 same "outside revert"
 # A half render after an earlier one still finishes: the second file holds the built bytes.
 fresh e15; ed note 1 first; setcell 1 3 me; sql "update todo set checked=1 where body like 'first%'"
-ASKS_OPEN_BIN=$STUB python3 - "$A" render --db "$D/db" --out "$D" >/dev/null 2>&1 <<'PY'
-import os, runpy, sys
-real = os.replace
-def replace(a, b):
-    if str(b).endswith("OPERATOR_TODO.md"):
+ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" "$D" >/dev/null 2>&1 <<'PY'
+import importlib.util, sys
+script, db, out = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("asks_hr", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+real = asks.write_in_place
+def write(target, data):
+    if str(target).endswith("OPERATOR_TODO.md"):
         raise OSError("injected")
-    real(a, b)
-os.replace = replace
-sys.argv = sys.argv[1:]
-runpy.run_path(sys.argv[0], run_name="__main__")
+    real(target, data)
+asks.write_in_place = write
+try:
+    asks.main(["render", "--db", db, "--out", out])
+except OSError:
+    pass
 PY
 run render --db "$D/db" --out "$D"; chk "half render after a render finishes" 0 "render"
 
@@ -418,23 +445,26 @@ done
 # A failure after the DB edit, or after a file was replaced, undoes both.
 inject() { # what cmd...
   OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$1" "$A" "${@:2}" --db "$D/db" 2>&1 <<'PY'
-import os, runpy, sqlite3, sys
-what = sys.argv[1]
-sys.argv = sys.argv[2:]
-real_replace, real_connect, fired = os.replace, sqlite3.connect, []
-def replace(a, b):
-    if str(b).endswith(what) and not fired:
+import importlib.util, sqlite3, sys
+what, script, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+spec = importlib.util.spec_from_file_location("asks_inj", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+real_write, real_connect, fired = asks.write_in_place, sqlite3.connect, []
+def write(target, data):
+    if what in ("ASKS.md", "OPERATOR_TODO.md") and str(target).endswith(what) and not fired:
         fired.append(1)
         raise OSError("injected")
-    real_replace(a, b)
+    real_write(target, data)
 class Con(sqlite3.Connection):
-    def execute(self, sql, *args):
-        if sql == what:
+    def execute(self, sql, *a):
+        if what not in ("ASKS.md", "OPERATOR_TODO.md") and sql == what and not fired:
+            fired.append(1)
             raise sqlite3.OperationalError("injected")
-        return super().execute(sql, *args)
-os.replace = replace
+        return super().execute(sql, *a)
+asks.write_in_place = write
 sqlite3.connect = lambda *a, **k: real_connect(*a, factory=Con, **k)
-runpy.run_path(sys.argv[0], run_name="__main__")
+sys.argv = [script] + args
+sys.exit(asks.main())
 PY
 ); RC=$?
 }
@@ -467,6 +497,274 @@ exec 9<&-; wait "$pid" || { echo "FAIL edit after todo lock"; fail=1; }
 # The stand-in asks-open reads the edited file.
 OUT=$("$STUB" --json "$D/ASKS.md"); RC=$?
 chk "asks-open reads the new rows" 0 '"941"'
+
+# 3. A source restored to an earlier render is refused, not overwritten.
+fresh rv; setcell 1 5 DONE; run render --db "$D/db" --out "$D"
+cp "$D/ASKS.md" "$T/earlier_render"
+setcell 1 5 OPEN; run render --db "$D/db" --out "$D"
+cp "$T/earlier_render" "$D/ASKS.md"; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+run render --db "$D/db" --out "$D"; refused "render over an earlier restored source" "$D/ASKS.md" "$D/OPERATOR_TODO.md"
+chk "restored source message" 1 "changed since build"
+
+# 4. An explicit markdown status column is imported on rebuild.
+H=$T/h; mkdir -p "$H"
+cat >"$H/ASKS.md" <<'X'
+# ASKS status column
+| id | date | their words | owner | owed-by | state | evidence | next | status |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 12-01 | plain open | rook | us | OPEN | e | - | open |
+X
+printf '# todo\n' >"$H/OPERATOR_TODO.md"
+run build --ledger "$H" --db "$H/db"; chk "status column build" 0 "asks 1"
+eq "status column imported open" "$(q "$H/db" "select status from asks where id='1'")" open
+sed -i 's/| open |$/| closed |/' "$H/ASKS.md"
+run build --ledger "$H" --db "$H/db"; chk "status column rebuild" 0 "asks 1"
+eq "status-column-only edit imported" "$(q "$H/db" "select status from asks where id='1'")" closed
+
+# 5. DB edits plus an outside ASKS.md append merge on render, ids by max+1.
+fresh m1; setcell 1 5 DONE
+printf '| 950 | 12-09 | outside ask | rook | us | OPEN | e | - |\n' >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "table-row append merges" 0 "merged 1"
+grep -q '^| 1 |.*| DONE |' "$D/ASKS.md" || { echo "FAIL DB edit lost in append merge"; fail=1; }
+grep -q '^| 940 | 12-09 | outside ask | rook | us | OPEN | e | - |$' "$D/ASKS.md" \
+  || { echo "FAIL appended row id not max+1"; fail=1; }
+eq "merged row in DB" "$(q "$D/db" "select count(*) from asks where id='940'")" 1
+fresh m2; setcell 1 5 DONE; echo "freeform outside ask" >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "freeform append merges" 0 "merged 1"
+grep -q "^| 940 | $TODAY | freeform outside ask |  |  | OPEN |  |  |$" "$D/ASKS.md" \
+  || { echo "FAIL freeform append not a new row"; fail=1; }
+fresh m3; sed -i 's/plain open/edited in markdown/' "$D/ASKS.md"; before=$(sum "$D/ASKS.md")
+run render --db "$D/db" --out "$D"; refused "render refuses a non-append edit" "$D/ASKS.md"
+chk "non-append edit message" 1 "changed since build"
+
+# 5b. An append rendered to another folder is consumed once, not merged twice.
+fresh m4; setcell 1 5 DONE
+printf '| 950 | 12-09 | outside ask | rook | us | OPEN | e | - |\n' >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D/preview1"; chk "append to preview merges" 0 "merged 1"
+run render --db "$D/db" --out "$D/preview2"; chk "second preview no duplicate" 0 "render"
+eq "append imported once in DB" "$(q "$D/db" "select count(*) from asks where words='outside ask'")" 1
+eq "preview outputs agree" "$(cmp -s "$D/preview1/ASKS.md" "$D/preview2/ASKS.md" && echo same)" same
+run render --db "$D/db" --out "$D"; chk "render source after previews" 0 "render"
+eq "still one appended row" "$(q "$D/db" "select count(*) from asks where words='outside ask'")" 1
+
+# 2. A locked or read-only DB: render leaves both files untouched.
+fresh w1; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+python3 - "$D/db" <<'PY' &
+import sqlite3, sys, time
+c = sqlite3.connect(sys.argv[1])
+c.execute("BEGIN IMMEDIATE")
+time.sleep(4)
+PY
+holder=$!
+sleep 1
+run render --db "$D/db" --out "$D"; refused "render with locked DB" "$D/ASKS.md" "$D/OPERATOR_TODO.md"
+chk "locked DB message" 1 "locked or read-only"
+wait "$holder" || true
+fresh w1; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+inject "UPDATE meta SET value=value WHERE key='schema_version'" render --out "$D"
+refused "render with read-only DB" "$D/ASKS.md" "$D/OPERATOR_TODO.md"
+chk "read-only DB message" 1 "locked or read-only"
+
+# 6. A hard kill between writing the files and COMMIT is detected and recovered.
+fresh k1; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" >/dev/null 2>&1 <<'PY'
+import importlib.util, os, signal, sqlite3, sys
+script, db = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("asks_kill", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+real_connect = sqlite3.connect
+class Con(sqlite3.Connection):
+    def execute(self, sql, *a):
+        if sql == "COMMIT":
+            os.kill(os.getpid(), signal.SIGKILL)
+        return super().execute(sql, *a)
+sqlite3.connect = lambda *a, **k: real_connect(*a, factory=Con, **k)
+sys.argv = [script, "note", "1", "killed note", "--db", db]
+asks.main()
+PY
+RC=$?
+[ "$RC" != 0 ] || { echo "FAIL kill wrapper survived"; fail=1; }
+[ -f "$D/db-render-pending.json" ] || { echo "FAIL killed render left no pending marker"; fail=1; }
+grep -q "killed note" "$D/ASKS.md" || { echo "FAIL killed render files not ahead of DB"; fail=1; }
+eq "killed note not committed in DB" "$(q "$D/db" "select count(*) from asks where words like '%killed note%'")" 0
+run render --db "$D/db" --out "$D"; chk "next run recovers killed render" 0 "render"
+eq "recovered files match DB" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
+[ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after recovery"; fail=1; }
+# A row appended after a mid-write kill survives the next render.
+fresh k3; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" >/dev/null 2>&1 <<'PY'
+import importlib.util, os, signal, sys
+script, db = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("asks_kill_mid", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+real = asks.write_in_place
+def write(target, data):
+    if str(target).endswith("OPERATOR_TODO.md"):
+        os.kill(os.getpid(), signal.SIGKILL)
+    real(target, data)
+asks.write_in_place = write
+sys.argv = [script, "note", "1", "mid-write note", "--db", db]
+asks.main()
+PY
+RC=$?
+[ "$RC" != 0 ] || { echo "FAIL mid-write kill wrapper survived"; fail=1; }
+[ -f "$D/db-render-pending.json" ] || { echo "FAIL mid-write kill left no pending marker"; fail=1; }
+grep -q "mid-write note" "$D/ASKS.md" || { echo "FAIL mid-write kill did not write the first file"; fail=1; }
+printf '| 950 | 12-09 | loop row | a | us | OPEN | e | - |\n' >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "render after mid-write kill and append" 0 "render"
+grep -q '^| 940 | 12-09 | loop row | a | us | OPEN | e | - |$' "$D/ASKS.md" \
+  || { echo "FAIL row appended after mid-write kill was clobbered"; fail=1; }
+eq "appended row imported after kill" "$(q "$D/db" "select count(*) from asks where words='loop row'")" 1
+eq "uncommitted note rolled back after kill" "$(grep -c 'mid-write note' "$D/ASKS.md")" 0
+[ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after mid-write recovery"; fail=1; }
+# A write killed part way leaves a prefix of the new bytes; the next run restores the old files.
+fresh k4; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" >/dev/null 2>&1 <<'PY'
+import importlib.util, os, signal, sys
+script, db = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("asks_kill_partial", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+def write(target, data):
+    if str(target).endswith("ASKS.md"):
+        with open(target, "wb") as fh:
+            fh.write(data[:8])
+        os.kill(os.getpid(), signal.SIGKILL)
+    asks._write_in_place(target, data)
+asks.write_in_place = write
+sys.argv = [script, "note", "1", "partial note", "--db", db]
+asks.main()
+PY
+RC=$?
+[ "$RC" != 0 ] || { echo "FAIL partial-write kill wrapper survived"; fail=1; }
+[ -f "$D/db-render-pending.json" ] || { echo "FAIL partial-write kill left no pending marker"; fail=1; }
+[ "$(wc -c <"$D/ASKS.md")" = 8 ] || { echo "FAIL partial-write kill did not truncate ASKS.md"; fail=1; }
+run render --db "$D/db" --out "$D"; chk "render after a partial write" 0 "render"
+eq "partial write restored" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
+[ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after a partial-write recovery"; fail=1; }
+# A kill after COMMIT (before the marker is removed) keeps the committed files.
+fresh k2
+ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" >/dev/null 2>&1 <<'PY'
+import importlib.util, os, signal, sys
+script, db = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("asks_kill2", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+def clear(db_path):
+    os.kill(os.getpid(), signal.SIGKILL)
+asks.clear_pending = clear
+sys.argv = [script, "note", "1", "committed note", "--db", db]
+asks.main()
+PY
+[ -f "$D/db-render-pending.json" ] || { echo "FAIL post-commit kill left no marker"; fail=1; }
+run render --db "$D/db" --out "$D"; chk "next run finishes a committed render" 0 "render"
+eq "committed note kept once" "$(grep -c 'committed note' "$D/ASKS.md")" 1
+[ ! -e "$D/db-render-pending.json" ] || { echo "FAIL post-commit pending marker left"; fail=1; }
+
+# 6b. A failed in-place write restores its target instead of truncating the ledger.
+fresh p1; before=$(state); dbsum=$(sha256sum <"$D/db")
+OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" <<'PY'
+import importlib.util, pathlib, sys
+script, db = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("asks_partial", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+def partial(target, data):
+    pathlib.Path(target).write_bytes(data[:8])
+    raise OSError("injected partial")
+asks.write_in_place = partial
+sys.argv = [script, "note", "1", "doomed", "--db", db]
+try:
+    asks.main()
+except OSError as e:
+    print(e)
+PY
+); RC=$?
+chk "partial write note reports" 0 "injected partial"
+eq "partial write note leaves files" "$(state)" "$before"
+eq "partial write note leaves DB" "$(sha256sum <"$D/db")" "$dbsum"
+fresh p2; setcell 1 5 DONE; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" "$D" <<'PY'
+import importlib.util, pathlib, sys
+script, db, out = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("asks_partial_render", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+def partial(target, data):
+    if str(target).endswith("ASKS.md"):
+        pathlib.Path(target).write_bytes(data[:8])
+        raise OSError("injected partial")
+    asks._write_in_place(target, data)
+asks.write_in_place = partial
+sys.argv = [script, "render", "--db", db, "--out", out]
+try:
+    asks.main()
+except OSError as e:
+    print(e)
+PY
+); RC=$?
+chk "partial render reports" 0 "injected partial"
+eq "partial render leaves files" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
+run render --db "$D/db" --out "$D"; chk "retry partial render" 0 "render"
+grep -q '| 1 |.*| DONE |' "$D/ASKS.md" || { echo "FAIL retry did not render edit"; fail=1; }
+
+# 7. tidy lists refused open rows and a proposed tidy, computed on a copy.
+fresh t1
+before=$(state); dbsum=$(sha256sum <"$D/db")
+run tidy --db "$D/db"; chk "tidy runs" 0 "nothing changed"
+grep -qF 'id 101: close would still read open; tidy:' <<<"$OUT" || { echo "FAIL tidy missed would-read-open row: $OUT"; fail=1; }
+grep -qF 'id 901e: 6 cells, not 8; tidy: | 901e | 12-03 | suffix id | rook | us | OPEN: wait |  |  |' <<<"$OUT" \
+  || { echo "FAIL tidy missed short row: $OUT"; fail=1; }
+grep -qF 'id 939: id appears 2 times; tidy:' <<<"$OUT" || { echo "FAIL tidy missed duplicate id: $OUT"; fail=1; }
+eq "tidy left files" "$(state)" "$before"
+eq "tidy left DB" "$(sha256sum <"$D/db")" "$dbsum"
+D=$T/t2; mkdir -p "$D"
+printf '# h\n| 2 | 12-01 | OPEN thing | rook | us | waiting | e | - |\n' >"$D/ASKS.md"
+printf '# t\n' >"$D/OPERATOR_TODO.md"
+ASKS_OPEN_BIN=$STUB python3 "$A" build --ledger "$D" --db "$D/db" >/dev/null 2>&1
+run tidy --db "$D/db"; chk "tidy on no-state-word row" 0 "nothing changed"
+grep -qF 'id 2: no state word; tidy: | 2 | 12-01 | OPEN thing | rook | us | OPEN: waiting | e | - |' <<<"$OUT" \
+  || { echo "FAIL tidy missed no-state-word row: $OUT"; fail=1; }
+
+# 8. Closing an already closed row is a no-op with a message.
+fresh n1; ed close 1 --receipt bus:7; chk "first close" 0 "closed 1"
+before=$(state)
+ed close 1 --receipt bus:8; chk "second close" 0 "already closed"; same "second close is a no-op"
+eq "one state-before-close note" "$(grep -c 'state before close' "$D/ASKS.md")" 1
+grep -q 'bus:7' "$D/ASKS.md" || { echo "FAIL first receipt lost"; fail=1; }
+! grep -q 'bus:8' "$D/ASKS.md" || { echo "FAIL second receipt written"; fail=1; }
+
+# 9. A DB built by an older asks.py (schema 1, as built by 5027488) is refused until rebuilt.
+fresh v1; sql "update meta set value='1' where key='schema_version'"
+before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+for c in "render --db $D/db --out $D" "open --db $D/db" "counts --db $D/db" "tidy --db $D/db" \
+         "note 1 x --db $D/db" "add x --db $D/db"; do
+  # shellcheck disable=SC2086
+  run $c
+  [ "$RC" != 0 ] || { echo "FAIL old schema accepted: $c"; fail=1; }
+  grep -q "older asks.py" <<<"$OUT" || { echo "FAIL old schema message for $c: $OUT"; fail=1; }
+done
+eq "old schema left files untouched" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
+run build --ledger "$D" --db "$D/db"; chk "rebuild old-schema DB" 0 "asks 9"
+chk "old-schema rebuild message" 0 "schema 1 -> 3"
+run render --db "$D/db" --out "$D"; chk "render after old-schema rebuild" 0 "render"
+# A schema-1 DB built before the tool marker existed still names the older schema and rebuilds.
+fresh v1b; sql "delete from meta where key='tool'"; sql "update meta set value='1' where key='schema_version'"
+before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+for c in "render --db $D/db --out $D" "open --db $D/db" "counts --db $D/db" "tidy --db $D/db" \
+         "note 1 x --db $D/db" "add x --db $D/db"; do
+  # shellcheck disable=SC2086
+  run $c
+  [ "$RC" != 0 ] || { echo "FAIL schema-1-no-tool accepted: $c"; fail=1; }
+  grep -q "older asks.py" <<<"$OUT" || { echo "FAIL schema-1-no-tool message for $c: $OUT"; fail=1; }
+done
+eq "schema-1-no-tool left files untouched" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
+run build --ledger "$D" --db "$D/db"; chk "rebuild schema-1-no-tool DB" 0 "asks 9"
+chk "schema-1-no-tool rebuild message" 0 "schema 1 -> 3"
+
+# An old-schema DB holding unrendered edits is refused like a current one.
+fresh v2; sql "update meta set value='2' where key='schema_version'"
+sql "update asks set cells=replace(cells,'plain open','edited'), words='edited' where id='1'"
+before=$(sum "$D/db")
+run build --ledger "$D" --db "$D/db"; refused "rebuild old-schema DB over edits" "$D/db"
+chk "old-schema unrendered message" 1 "holds unrendered edits"
+run build --ledger "$D" --db "$D/db" --force; chk "forced old-schema rebuild" 0 "asks 9"
 
 LIVE=${LAUNCHER_LEDGER:-$HOME/.sessions/launcher-ledger}
 if [ -f "$LIVE/ASKS.md" ] && [ -f "$LIVE/OPERATOR_TODO.md" ]; then
