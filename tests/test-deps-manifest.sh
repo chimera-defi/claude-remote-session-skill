@@ -10,8 +10,8 @@ fail=0
 [[ -f "$MANIFEST" ]] || { echo "FAIL deps/apt.txt missing"; exit 1; }
 
 # Keep the file xargs-friendly for the install line in deps/README.
-if grep -qE '^[[:space:]]*(#|$)' "$MANIFEST"; then
-  echo "FAIL deps/apt.txt has blank or comment lines; xargs would pass them to apt-get"
+if grep -q '#' "$MANIFEST"; then
+  echo "FAIL deps/apt.txt has comment lines; xargs would pass them to apt-get"
   fail=1
 fi
 
