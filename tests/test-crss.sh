@@ -70,7 +70,7 @@ case ${1:-} in
   *) echo "usage: bus post TO SUMMARY [KIND]" >&2; exit 2 ;;
 esac
 SH
-chmod +x "$T/bin/bus"
+chmod +x "$T/bin/bus"; cp "$T/bin/bus" "$T/bus-contract"
 export PATH="$T/bin:$PATH"
 : >"$BUSLOG"
 
@@ -657,6 +657,7 @@ check "twin guard: the loop starts no second copy of a live id" bash -c '[ ! -s 
 tmux -L "$SOCK-old" kill-server 2>/dev/null; rm -f "$HOME/.claude/sessions"/*.json
 check "twin guard: the loop starts it once the old claude is gone" wait_for 15 'grep -q "$TWS2" "$FAKE_LOG.args"'
 # 11. the send to bus mirror: one row per send, real bus CLI args, acked when it reached the pane
+cp "$T/bus-contract" "$T/bin/bus" # the review section above put its own stub there
 : >"$BUSLOG"
 "$C" spawn bs1 "$T/work" >/dev/null; idle bs1
 out=$("$C" send bs1 hello there 2>"$T/err"); check "bus mirror: receipt unchanged" [ "$out" = delivered ]
@@ -689,6 +690,11 @@ check "bus mirror: watcher temp-file wake is not mirrored" bash -c '[ "$(grep -c
 n1=$(grep -c '^BUS|post|' "$BUSLOG")
 CRSS_NO_BUS_MIRROR=1 "$C" send bs1 optout >/dev/null 2>&1
 check "bus mirror: CRSS_NO_BUS_MIRROR skips mirroring" bash -c '[ "$(grep -c "^BUS|post|" "$1")" = "$2" ]' _ "$BUSLOG" "$n1"
+mkdir -p "$T/mods/agent_host"; printf 'import subprocess, sys\nsubprocess.run(sys.argv[1:])\n' >"$T/mods/agent_host/mailbox_watch.py"
+PYTHONPATH="$T/mods" python3 -m agent_host.mailbox_watch "$C" send bs1 from-watcher >/dev/null 2>&1
+check "bus mirror: a send by the watcher itself is not mirrored" bash -c '[ "$(grep -c "^BUS|post|" "$1")" = "$2" ]' _ "$BUSLOG" "$n1"
+bash -c ': brief that names mailbox-watch and mailbox_watch; "$1" send bs1 from-prose; :' _ "$C" >/dev/null 2>&1
+check "bus mirror: a parent that only mentions the watcher is mirrored" grep -qF "BUS|post|bs1|from-prose|note|orch" "$BUSLOG"
 idle bs1
 out=$("$C" send bs9 hi 2>/dev/null); rc=$?
 check "bus mirror dead registered: refused, row posted unacked to original recipient" bash -c '[ "$2" = 2 ] && grep -qE "^BUS\|post\|bs9\|hi\|note\|orch$" "$3" && ! grep -q "^BUS|ack|bs9|" "$3"' _ "$out" "$rc" "$BUSLOG"

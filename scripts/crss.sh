@@ -1000,11 +1000,13 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
 }
 
 watcher_send() { # true when an ancestor is mailbox-watch: its wake must not become a new row for the mailbox it wakes
-  local p=${PPID:-} c
+  local p=${PPID:-} a x
   for _ in 1 2 3 4; do
     [ -n "$p" ] && [ -r "/proc/$p/cmdline" ] || return 1
-    c=$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null || true)
-    case $c in *mailbox_watch* | *mailbox-watch*) return 0 ;; esac
+    mapfile -t -d '' a <"/proc/$p/cmdline" 2>/dev/null || return 1
+    for x in "${a[@]:0:4}"; do # the program or module itself: a claude's brief may only mention the watcher
+      case ${x##*/} in mailbox_watch | mailbox-watch | *.mailbox_watch | mailbox_watch.py | mailbox-watch.py) return 0 ;; esac
+    done
     p=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null || true)
   done
   return 1
