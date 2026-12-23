@@ -6,6 +6,9 @@ C="$ROOT/scripts/costate"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 F=0
 fail() { echo "FAIL $1"; F=1; }
+# never the host's own crss.env
+export HOME="$T/home"; mkdir -p "$HOME"
+unset CRSS_CONFIG CRSS_HOME XDG_CONFIG_HOME CRSS_AUDIT_BUS_DIR COSTATE_MAILBOXES
 out=''; rc=0
 run() { out=$("$@" 2>&1); rc=$?; }
 has() { grep -q -- "$2" <<<"$out" || fail "$1: missing '$2'"; }
@@ -73,6 +76,28 @@ mkdir -p "$T/overlay"
 cp "$T/db.sqlite" "$T/overlay/state.sqlite"
 run env -u COORD_DB CRSS_HOME="$T/overlay" "$C" box-a
 has "default DB follows CRSS_HOME" 'box-a seq 42 unacked 1'
+
+# the overlay's crss.env is shell: logic, quoting and a failing line must not stop it, nor its output leak
+mkdir -p "$T/bus/state" "$HOME/.config/crss"
+cp "$T/db.sqlite" "$T/bus/state/state.sqlite"
+cat > "$HOME/.config/crss/crss.env" <<E
+echo noise
+false
+if [ "\${1:-}" = send ]; then set -- other; fi
+BUS_ROOT="$T/bus"
+CRSS_AUDIT_BUS_DIR=\$BUS_ROOT
+COSTATE_MAILBOXES="box-a box-b"
+E
+run env -u COORD_DB "$C"
+has "crss.env mailboxes and bus dir" '^bus: box-a seq 42 unacked 1 | box-b seq ? unacked 1$'
+lacks "crss.env output" 'noise'
+run env -u COORD_DB COSTATE_MAILBOXES=box-b "$C"
+has "environment wins over crss.env" '^bus: box-b seq ? unacked 1$'
+echo "COORD_DB='$T/none.sqlite'" >> "$HOME/.config/crss/crss.env"
+run env -u COORD_DB "$C" box-a
+has "COORD_DB in crss.env wins over the bus dir" 'box-a seq 42 unacked ?'
+run env -u COORD_DB CRSS_CONFIG="$T/other.env" CRSS_HOME="$T/overlay" "$C" box-a
+has "CRSS_CONFIG replaces crss.env" 'box-a seq 42 unacked 1'
 
 run env -u COORD_DB -u LAUNCHER_LEDGER -u COSTATE_STATE_ROOT -u COSTATE_LAND_READY \
   -u COSTATE_MAILBOXES -u CRSS_HOME -u XDG_CONFIG_HOME HOME="$T/empty" "$C"
