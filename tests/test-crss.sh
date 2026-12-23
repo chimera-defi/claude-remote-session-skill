@@ -44,10 +44,35 @@ clean_stale_servers
 start_run
 F=0
 export HOME=$T/home CRSS_STATE=$T/state CRSS_TMUX="tmux -L $SOCK" CRSS_CLAUDE=$T/claude CRSS_CONFIG=$T/none
-export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_NO_SYSTEMD=1 FAKE_LOG=$T/log TERM=xterm
+export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_SPAWN_GAP=0 CRSS_NO_SYSTEMD=1 FAKE_LOG=$T/log TERM=xterm
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 unset CRSS_MODEL CLAUDE_SESSION_MODEL TMUX CLAUDE_CODE_SESSION_ID CRSS_BY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE; export CRSS_CGROUP=/dev/null; mkdir -p "$HOME/.claude" "$T/work" "$T/proj"; echo '{}' >"$HOME/.claude.json"
 ln -s "$T/proj" "$HOME/.claude/projects" # a symlink, as on a host that keeps transcripts elsewhere
+unset BUS_SENDER; export CRSS_NAME=orch BUSLOG=$T/log.bus
+mkdir -p "$T/bin" "$HOME/.config/agent-host"
+printf '%s\n' '{"mailboxes":[{"mailbox":"a1","owner_session_prefix":"ah_a1","launcher":"claude-launcher"},{"mailbox":"bs1","owner_session_prefix":"ah_bs1","launcher":"claude-launcher"}]}' >"$HOME/.config/agent-host/mailbox-owners.json"
+cat >"$T/bin/bus" <<'SH'
+#!/bin/sh
+# Same argument contract as the installed bus wrapper: post TO SUMMARY [KIND], unknown flags/extra args exit 2.
+case ${1:-} in
+  post)
+    shift
+    case ${1:-} in -*|'') echo "usage: bus post TO SUMMARY [KIND]" >&2; exit 2 ;; esac
+    if [ $# -lt 2 ] || [ $# -gt 3 ] || [ -z "${BUS_SENDER:-}" ]; then echo "usage: bus post TO SUMMARY [KIND]" >&2; exit 2; fi
+    if [ ${#2} -gt 4000 ]; then echo "summary ${#2} chars, max 4000" >&2; exit 2; fi
+    printf 'BUS|post|%s|%s|%s|%s\n' "$1" "$2" "${3:-report}" "$BUS_SENDER" >>"$BUSLOG"
+    printf '{"message_id":"msg-test17","sequence":17,"recipient":"%s","duplicate":false}\n' "$1" ;;
+  ack)
+    shift
+    if [ $# -lt 2 ] || [ $# -gt 3 ]; then echo "usage: bus ack NAME MESSAGE_ID [note]" >&2; exit 2; fi
+    printf 'BUS|ack|%s|%s\n' "$1" "$2" >>"$BUSLOG"
+    printf '{"ok":true}\n' ;;
+  *) echo "usage: bus post TO SUMMARY [KIND]" >&2; exit 2 ;;
+esac
+SH
+chmod +x "$T/bin/bus"; cp "$T/bin/bus" "$T/bus-contract"
+export PATH="$T/bin:$PATH"
+: >"$BUSLOG"
 
 cat >"$T/claude" <<'PY'
 #!/usr/bin/env python3
@@ -172,6 +197,7 @@ check "send: receipt delivered" [ "$out" = delivered ]
 check "send: 3 lines arrive as one message" wait_for 5 '[ "$(tail -1 "$FAKE_LOG")" = "\"l1\\nl2\\nl3\"" ]'
 idle a1; out=$("$C" send a1 run-shell); check "send: shell status counts as delivered" [ "$out" = delivered ]
 out=$("$C" send a1 behind); check "send: queued behind a shell command" [ "$out" = "queued (session shell)" ]
+check "bus mirror: a queued-behind send still gets a row" grep -qF "BUS|post|a1|behind|note|orch" "$BUSLOG"
 S0=$(sid a1); P0=$(ls "$HOME/.claude/sessions")
 idle a1
 out=$("$C" restart a1)
@@ -378,6 +404,7 @@ out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw1 "$T/work" --via-swarm --bri
 check "spawn --via-swarm: brief, source, wake and async add" bash -c '[[ $1 = "queued sw1" && ! -e "$2/sw1.env" ]] && cmp -s "$3" "$4" && ! grep -q "^wait " "$5" && [[ $(sed -n "1,2p" "$5") = $'"'"'add /dev/stdin --id sw1\nnotify add sw1 --to orch1'"'"' ]]' _ "$out" "$CRSS_STATE" "$FAKE_LOG.brief" "$T/brief.want" "$FAKE_LOG.swarm"
 out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw2 "$T/work" --via-swarm --lane deepseek --wait --brief "$T/brief-swarm")
 check "spawn --via-swarm --wait and ls/peek/wait/send delegate to swarm" bash -c '[[ $1 == *"\"id\":\"sw2\""* ]] && grep -qx "wait sw2 --json" "$2" && grep -q "^lane: deepseek" "$3" && [[ $(CRSS_SWARM=$5 "$4" ls sw9) == *"\"id\":\"sw9\""* && $(CRSS_SWARM=$5 "$4" peek sw9 5) = "peek sw9" && $(CRSS_SWARM=$5 "$4" send sw9 hello there) = "sent sw9 hello there" && $(CRSS_SWARM=$5 "$4" wait sw9 --timeout 10) == *"\"id\":\"sw9\""* ]]' _ "$out" "$FAKE_LOG.swarm" "$FAKE_LOG.brief" "$C" "$SWARM"
+check "bus mirror: unregistered swarm recipient is not mirrored" bash -c '! grep -q "^BUS|post|sw9|" "$1"' _ "$BUSLOG"
 "$C" wait b1 --timeout 3 >/dev/null; check "wait: idle before the brief landed is not done" [ $? = 1 ]
 echo '{}' >"$HOME/.claude/projects/p/$(sidf b1).jsonl"; "$C" wait b1 --timeout 10 >/dev/null
 check "wait: done once the brief has a transcript" [ $? = 0 ]
@@ -629,4 +656,66 @@ tmux -L "$SOCK" new-session -d -s ah_tw2 "$C _loop tw2"; sleep 4
 check "twin guard: the loop starts no second copy of a live id" bash -c '[ ! -s "$1.args" ]' _ "$FAKE_LOG"
 tmux -L "$SOCK-old" kill-server 2>/dev/null; rm -f "$HOME/.claude/sessions"/*.json
 check "twin guard: the loop starts it once the old claude is gone" wait_for 15 'grep -q "$TWS2" "$FAKE_LOG.args"'
+# 11. the send to bus mirror: one row per send, real bus CLI args, acked when it reached the pane
+cp "$T/bus-contract" "$T/bin/bus" # the review section above put its own stub there
+: >"$BUSLOG"
+"$C" spawn bs1 "$T/work" >/dev/null; idle bs1
+out=$("$C" send bs1 hello there 2>"$T/err"); check "bus mirror: receipt unchanged" [ "$out" = delivered ]
+check "bus mirror: prints bus #SEQ on stderr" grep -qx "bus #17" "$T/err"
+check "bus mirror: real bus post args and sender" grep -qE '^BUS\|post\|bs1\|hello there\|note\|orch$' "$BUSLOG"
+check "bus mirror: row acked after paste so watcher won't re-wake" grep -qx "BUS|ack|bs1|msg-test17" "$BUSLOG"
+check "bus stub rejects unknown post flags like installed bus" bash -c '"$1" post bs1 hi note --idempotency-key k >/dev/null 2>&1; [ $? = 2 ]' _ "$T/bin/bus"
+idle bs1
+out=$("$C" send bs1 ready? 2>/dev/null); check "bus mirror: question kind" grep -qE '^BUS\|post\|bs1\|ready\?\|question\|orch$' "$BUSLOG"
+idle bs1
+printf 'l1\nl2\n' >"$T/msg2"
+out=$("$C" send bs1 --file "$T/msg2" 2>/dev/null); check "bus mirror: --file posts the path and the text" grep -qF "BUS|post|bs1|$T/msg2: l1" "$BUSLOG"
+idle bs1
+big=$(head -c 5000 /dev/zero | tr '\0' x)
+out=$("$C" send bs1 "$big" 2>/dev/null)
+check "bus mirror: long text posts a capped summary" bash -c 'grep -qE "^BUS\|post\|bs1\|x{100}.* \[truncated\]" "$1" && awk -F"|" "\$1==\"BUS\" && \$2==\"post\" && length(\$4)>4000 {bad=1} END{exit bad}" "$1"' _ "$BUSLOG"
+idle bs1
+mkdir -p "$T/tmpd"; TMPDIR=$T/tmpd "$C" send bs1 tidy >/dev/null 2>&1
+check "bus mirror: no temp files left behind" bash -c '[ -z "$(ls -A "$1")" ]' _ "$T/tmpd"
+idle bs1
+bsid=$(sed -n 's/^SID=//p' "$CRSS_STATE/bs1.env")
+env -u CRSS_NAME CLAUDE_CODE_SESSION_ID="$bsid" "$C" send bs1 by-id >/dev/null 2>&1
+check "bus mirror: a conversation id is sent as its session name" grep -qxF "BUS|post|bs1|by-id|note|bs1" "$BUSLOG"
+idle bs1
+mv "$T/bin/bus" "$T/bus-hold"; printf '#!/bin/sh\necho "{\\"sequence\\":3}"\n' >"$T/bin/bus"; chmod +x "$T/bin/bus"
+"$C" send bs1 no-id >/dev/null 2>"$T/err"
+check "bus mirror: a row without an id is reported as posted, not acked" bash -c 'grep -qx "bus #3" "$1" && grep -q "bus row not acked" "$1"' _ "$T/err"
+mv -f "$T/bus-hold" "$T/bin/bus"
+idle bs1
+# slash commands and watcher wakes are not mirrored
+"$C" spawn bs9 "$T/work" >/dev/null; idle bs9
+mkdir -p "$HOME/.config/agent-host"; printf '%s\n' '{"mailboxes":[{"mailbox":"bs1","owner_session_prefix":"ah_bs1","launcher":"claude-launcher"},{"mailbox":"bs9","owner_session_prefix":"ah_bs9","launcher":"claude-launcher"}]}' >"$HOME/.config/agent-host/mailbox-owners.json"
+tmux -L "$SOCK" kill-session -t =ah_bs9
+n0=$(grep -c '^BUS|post|' "$BUSLOG")
+out=$("$C" send bs9 "/compact" 2>/dev/null); rc=$?
+check "bus mirror: slash commands are not mirrored" bash -c '[ "$2" = 2 ] && [ "$(grep -c "^BUS|post|" "$3")" = "$4" ]' _ "$out" "$rc" "$BUSLOG" "$n0"
+n1=$(grep -c '^BUS|post|' "$BUSLOG")
+printf 'wake\n' >"$T/mailbox-watch-test"
+"$C" send bs1 --file "$T/mailbox-watch-test" >/dev/null 2>&1
+check "bus mirror: watcher temp-file wake is not mirrored" bash -c '[ "$(grep -c "^BUS|post|" "$1")" = "$2" ]' _ "$BUSLOG" "$n1"
+n1=$(grep -c '^BUS|post|' "$BUSLOG")
+CRSS_NO_BUS_MIRROR=1 "$C" send bs1 optout >/dev/null 2>&1
+check "bus mirror: CRSS_NO_BUS_MIRROR skips mirroring" bash -c '[ "$(grep -c "^BUS|post|" "$1")" = "$2" ]' _ "$BUSLOG" "$n1"
+mkdir -p "$T/mods/agent_host"; printf 'import subprocess, sys\nsubprocess.run(sys.argv[1:])\n' >"$T/mods/agent_host/mailbox_watch.py"
+PYTHONPATH="$T/mods" python3 -m agent_host.mailbox_watch "$C" send bs1 from-watcher >/dev/null 2>&1
+check "bus mirror: a send by the watcher itself is not mirrored" bash -c '[ "$(grep -c "^BUS|post|" "$1")" = "$2" ]' _ "$BUSLOG" "$n1"
+bash -c ': brief that names mailbox-watch and mailbox_watch; "$1" send bs1 from-prose; :' _ "$C" >/dev/null 2>&1
+check "bus mirror: a parent that only mentions the watcher is mirrored" grep -qF "BUS|post|bs1|from-prose|note|orch" "$BUSLOG"
+idle bs1
+out=$("$C" send bs9 hi 2>/dev/null); rc=$?
+check "bus mirror dead registered: refused, row posted unacked to original recipient" bash -c '[ "$2" = 2 ] && grep -qE "^BUS\|post\|bs9\|hi\|note\|orch$" "$3" && ! grep -q "^BUS|ack|bs9|" "$3"' _ "$out" "$rc" "$BUSLOG"
+"$C" spawn bs8 "$T/work" >/dev/null; idle bs8
+out=$("$C" send bs8 hi 2>/dev/null); rc=$?
+check "bus mirror: unregistered mailbox is not mirrored" bash -c '[ "$2" = 0 ] && ! grep -q "^BUS|post|bs8|" "$1"' _ "$BUSLOG" "$rc"
+rm -f "$HOME/.config/agent-host/mailbox-owners.json"
+printf 'not json\n' >"$HOME/.config/agent-host/mailbox-owners.json"
+n2=$(grep -c '^BUS|post|' "$BUSLOG")
+out=$("$C" send bs1 malformed 2>/dev/null); rc=$?
+check "bus mirror: malformed mailbox registry fails closed" bash -c '[ "$2" = 0 ] && [ "$(grep -c "^BUS|post|" "$3")" = "$4" ]' _ "$out" "$rc" "$BUSLOG" "$n2"
+rm -f "$HOME/.config/agent-host/mailbox-owners.json"
 exit $F

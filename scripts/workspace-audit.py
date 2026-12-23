@@ -184,7 +184,7 @@ def proc_owner(p):
         cwd = os.readlink(p["d"] / "cwd")
     except OSError:
         return None
-    session = next((n for n, d in dirs.items() if d and in_root(cwd, d)), None)
+    session = live_session_for(cwd)
     if session: return session
     path = Path(cwd)
     tools = indexed.get(workspace_repo(path))
@@ -224,16 +224,21 @@ def scope_path(cg):
                 return parts[2].strip("/")
     return ""
 
+def live_session_for(cwd):
+    return next((n for n, d in dirs.items() if d and in_root(cwd, d)), None)
+
 def is_owner_proc(d):
     st = stat_fields(d)
     comm = rd(d / "comm").strip()
     if not st or st[0] == "Z" or not comm:
         return False
     args = proc_args(d)
+    try: cwd = os.readlink(d / "cwd")
+    except OSError: cwd = ""
     return bool(comm in OWNED
                 or (args and re.search(r"/\.claude/remote/(?:ccd-cli|srv)(?:/|$)", args[0]))
                 or any(os.path.basename(a) in OWNED for a in args[:2])
-                or sid_owner(d))
+                or sid_owner(d) or (cwd and live_session_for(cwd)))
 
 def scope_owned(cg, proc_root, self_pid):
     rel = scope_path(cg)
@@ -405,8 +410,8 @@ def proc_audit():
     elif reap:
         signalled_pids = set()
         for p in found:
-            if p.get("kind") not in ("chrome", "chrome-gpu") or not p.get("eligible"):
-                continue  # idle_check-only chrome ignores CRSS_AUDIT_CHROME_MIN and the DISPLAY guard
+            if p.get("kind") not in ("chrome", "chrome-gpu") or not p.get("eligible") or p.get("owner"):
+                continue  # idle_check-only or attributed and owned processes are not reaped
             age = f"{p['age']/60:.0f}m" if p["age"] < 3600 else f"{p['age']/3600:.0f}h"
             lines.append(f"proc: {terminate(p, signalled_pids)} pid={p['pid']} age={age} kind={p['kind']}")
     lines.append(f"procs: {len(found)} orphans, pytest={pytest} (max {pmax})")
@@ -436,15 +441,71 @@ if "--procs" in sys.argv:  # fast path for the 15-min timer: no git walk, no fil
     if BUS_DIR and "--no-post" not in sys.argv and LI: post_lanes("-p")
     sys.exit(0)
 
-def branch_created(repo, branch, commit_time):
-    # Reflog selectors end in @{unix_time}, newest first.
-    log = run("git", "reflog", "show", "--date=unix", "--format=%gD", f"refs/heads/{branch}", cwd=repo)
-    if log:
-        oldest = log.splitlines()[-1]
-        match = re.search(r"@\{(\d+)\}$", oldest)
-        if match:
-            return int(match[1])
-    return int(commit_time)
+GIT_STATUS_CACHE, WT_SAFE, REPO_META, REFLOG_CACHE = {}, {}, {}, {}
+
+def git_output(*a, cwd):
+    try:
+        r = subprocess.run(("git", *GIT_SAFE, *a), cwd=cwd, capture_output=True, text=True, errors="replace")
+    except OSError:
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+def git_status(path):
+    key = str(Path(path).resolve())
+    if key not in GIT_STATUS_CACHE:
+        out = git_output("--no-optional-locks", "status", "--porcelain", "-z", cwd=path)
+        entries = []
+        if out is not None:
+            fields = out.split("\0") if out else []
+            i = 0
+            while i < len(fields):
+                e = fields[i]; i += 1
+                if not e: continue
+                xy, pathname = e[:2], e[3:]
+                if "R" in xy or "C" in xy: i += 1
+                entries.append((xy, pathname))
+        GIT_STATUS_CACHE[key] = None if out is None else entries
+    return GIT_STATUS_CACHE[key]
+
+def safe_worktree(w):
+    key = str(Path(w).resolve())
+    if key not in WT_SAFE:
+        ok = False
+        if git_status(w) == [] and Path(w).is_dir():
+            up = git_output("rev-list", "-1", "HEAD", "--not", "--remotes", cwd=w)
+            ok = up is not None and not up.strip()
+        WT_SAFE[key] = ok
+    return WT_SAFE[key]
+
+def repo_meta(repo):
+    key = str(Path(repo).resolve())
+    if key in REPO_META: return REPO_META[key]
+    records = run("git", "worktree", "list", "--porcelain", "-z", cwd=repo)
+    roots, wtb = [], {}
+    for field in records.split("\0"):
+        if field.startswith("worktree "): roots.append(field[len("worktree "):])
+        elif field.startswith("branch refs/heads/"): wtb[field[len("branch refs/heads/"):]] = roots[-1]
+    primary = Path(roots[0]) if roots else repo
+    common = run("git", "rev-parse", "--git-common-dir", cwd=repo).rstrip("\n")
+    common_dir = (repo / common).resolve()
+    branches = run("git", "for-each-ref", "--format=%(refname:lstrip=2) %(committerdate:unix)", "refs/heads", cwd=repo)
+    info = primary, roots, wtb, common_dir, branches
+    REPO_META[key] = info
+    for r in roots:
+        REPO_META[str(Path(r).resolve())] = info
+    return info
+
+def branch_reflogs(repo, common_dir):
+    if common_dir not in REFLOG_CACHE:
+        log = run("git", "reflog", "show", "--date=unix", "--format=%gD", "--all", cwd=repo)
+        ages = {}
+        for line in log.splitlines():
+            m = re.fullmatch(r"refs/heads/(.+)@\{(\d+)\}", line)
+            if m:
+                b, t = m[1], int(m[2])
+                if b not in ages or t < ages[b]: ages[b] = t
+        REFLOG_CACHE[common_dir] = ages
+    return REFLOG_CACHE[common_dir]
 
 rows, now = [], time.time()
 seen_branches = set()
@@ -453,8 +514,8 @@ try:
 except OSError:
     ws_repos = []
 for repo in ws_repos:
-    st = run("git", "--no-optional-locks", "status", "--porcelain", cwd=repo).splitlines()
-    untracked = [l[3:].rstrip("/") for l in st if l.startswith("??")]
+    st = git_status(repo) or []
+    untracked = [p.rstrip("/") for xy, p in st if xy == "??"]
     old = big = 0
     def untracked_files(p):
         if p.is_symlink() or not p.exists():
@@ -484,28 +545,20 @@ for repo in ws_repos:
             if f.is_file():
                 old += now - s.st_mtime > OLD_DAYS * 86400
                 big += s.st_size > BIG
-    records = run("git", "worktree", "list", "--porcelain", "-z", cwd=repo)
-    roots, wtb = [], {}
-    for field in records.split("\0"):
-        if field.startswith("worktree "): roots.append(field[len("worktree "):])
-        elif field.startswith("branch refs/heads/"): wtb[field[len("branch refs/heads/"):]] = roots[-1]
-    primary = Path(roots[0]) if roots else repo
+    primary, roots, wtb, common_dir, branches = repo_meta(repo)
     wts = linked[primary] = set(roots[1:])
-    stray = [w for w in wts if not any(in_root(d, w) for d in dirs.values())]
+    stray = [w for w in wts if not any(in_root(d, w) for d in dirs.values() if d) and safe_worktree(w)]
     try:
         scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
     except FileNotFoundError:  # Worktree reaped during the audit.
         continue
-    common = run("git", "rev-parse", "--git-common-dir", cwd=repo).rstrip("\n")
-    common_dir = (repo / common).resolve()
-    branches = run("git", "for-each-ref", "--format=%(refname:lstrip=2) %(committerdate:unix)", "refs/heads", cwd=repo)
     for line in branches.splitlines():
         b, _, ct = line.rpartition(" ")
         key = (common_dir, b)
         if not TMPRE.search(b) or key in seen_branches:
             continue
         seen_branches.add(key)
-        age = now - branch_created(repo, b, ct)
+        age = now - branch_reflogs(repo, common_dir).get(b, int(ct))
         if age > 86400:
             owner = branch_owner(primary, b, wtb.get(b))
             count = run("git", "rev-list", "--count", f"refs/heads/{b}", "--not", "--remotes", cwd=repo).strip() or "?"
