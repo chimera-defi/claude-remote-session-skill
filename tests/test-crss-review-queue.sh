@@ -41,4 +41,9 @@ git -C "$R" checkout -q main
 out=$(cd "$R" && CRSS_SWARM=$T/swarm FAKE_LOG=$T/log FAKE_BRIEF=$T/brief.md "$C" review session/demo 2>&1); rc=$?
 check "review: branch without a worktree is refused without queuing" bash -c '[ "$1" = 1 ] && [[ $2 == *"not checked out"* ]] && [ ! -s "$3" ]' _ "$rc" "$out" "$T/log"
 
+git -C "$R" worktree add -q "$T/gone" session/demo; rm -rf "$T/gone"
+: >"$T/log"
+out=$(cd "$R" && CRSS_SWARM=$T/swarm FAKE_LOG=$T/log FAKE_BRIEF=$T/brief.md "$C" review session/demo 2>&1); rc=$?
+check "review: a worktree whose folder is gone counts as not checked out" bash -c '[ "$1" = 1 ] && [[ $2 == *"not checked out"* ]] && [ ! -s "$3" ]' _ "$rc" "$out" "$T/log"
+
 [ "$F" = 0 ] && echo "ok test-crss-review-queue" || exit 1

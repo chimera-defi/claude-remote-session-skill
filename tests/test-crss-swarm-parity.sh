@@ -21,6 +21,11 @@ out=$(CRSS_ROUTING=$T/routing.json CRSS_METERS=$T/METERS.md "$C" lanes 2>&1); rc
 check "lanes: one line per lane with cap and meter" bash -c '[ "$1" = 0 ] && [ "$(wc -l <<<"$2")" = 3 ] && grep -q "^alpha *cap=2 *meters=daily=40 weekly=10 at=2026-12-21 05:00Z$" <<<"$2" && grep -q "^beta *cap=0 *meters=-$" <<<"$2" && grep -q "^gamma *cap=5 *meters=rolling=7 weekly=3$" <<<"$2"' _ "$rc" "$out"
 out=$(CRSS_ROUTING=$T/nope.json "$C" lanes 2>&1); rc=$?
 check "lanes: missing routing file is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"no routing file"* ]]' _ "$rc" "$out"
+for j in '[1]' '{"lanes": ["alpha"]}' '{'; do
+  printf '%s\n' "$j" >"$T/bad.json"
+  out=$(CRSS_ROUTING=$T/bad.json "$C" lanes 2>&1); rc=$?
+  check "lanes: malformed routing $j is one error line" bash -c '[ "$1" = 1 ] && [ "$(wc -l <<<"$2")" = 1 ] && [[ $2 == *"cannot read"* ]]' _ "$rc" "$out"
+done
 
 cat >"$T/swarm" <<'SH'
 #!/usr/bin/env bash
@@ -91,6 +96,43 @@ check "gc --reap --days 7: a recent session with an empty DIR is kept" bash -c '
 check "gc --reap --days 7: an idle session whose DIR is missing is removed" [ ! -e "$CRSS_STATE/down5.env" ]
 check "gc --reap --days 7: a missing DIR and no transcript is kept" bash -c '[ -e "$1" ] && grep -q "^down7: kept (no transcript" <<<"$2"' _ "$CRSS_STATE/down7.env" "$out"
 check "gc --reap --days 7: a dirty worktree keeps the session and worktree" bash -c '[ -e "$1" ] && [ -d "$2" ] && grep -q "^down3: kept (worktree not removable)" <<<"$3"' _ "$CRSS_STATE/down3.env" "$T/dirty" "$out"
+
+# gc reaps through the same steps as crss reap: marked before anything goes, ignored files archived
+cat >"$T/tmux-race" <<'SH'
+#!/usr/bin/env bash
+# has-session: down at first, and up from the FAKE_UP_FROM-th call for a session; logs the state file's mark
+n=${3#=ah_}; f=$CRSS_STATE/$n.env
+m=gone; [ ! -f "$f" ] || m=$(grep -c '^REAPED=1$' "$f")
+echo "$1 $n mark=$m wt=$([ -d "$FAKE_WTS/$n" ] && echo yes || echo no)" >>"$FAKE_LOG"
+case $1 in has-session) [ "$(grep -c "^has-session $n " "$FAKE_LOG")" -ge "${FAKE_UP_FROM:-99}" ]; exit ;; esac
+exit 0
+SH
+chmod +x "$T/tmux-race"
+G=$T/gitmain; W=$T/wts; mkdir -p "$W"
+git init -q -b main "$G"; git -C "$G" config user.email t@t; git -C "$G" config user.name T
+printf 'out/\n' >"$G/.gitignore"; git -C "$G" add .gitignore; git -C "$G" commit -qm base
+git init -q --bare "$T/remote.git"; git -C "$G" remote add origin "$T/remote.git"; git -C "$G" push -q origin main
+mkwt() { # NAME SID: a down session, idle 10 days, with a clean pushed worktree holding one ignored file
+  git -C "$G" worktree add -q -b "session/$1" "$W/$1" main; mkdir "$W/$1/out"; echo keep >"$W/$1/out/result"
+  printf 'DIR=%s\nWT=%s\nSID=%s\n' "$W/$1" "$W/$1" "$2" >"$CRSS_STATE/$1.env"
+  printf '{"type":"assistant"}\n' >"$HOME/.claude/projects/p/$2.jsonl"; touch -d '10 days ago' "$HOME/.claude/projects/p/$2.jsonl"
+}
+export FAKE_WTS=$W FAKE_LOG=$T/log
+mkwt clean1 88888888-8888-4888-8888-888888888888; : >"$T/log"
+out=$(CRSS_TMUX=$T/tmux-race "$C" gc --reap --days 7 2>&1); rc=$?
+check "gc --reap: a clean pushed worktree and its state file go, the branch stays" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ] && [ ! -e "$3" ] && git -C "$4" show-ref -q --verify refs/heads/session/clean1 && grep -q "^clean1: reaped (idle 10d)$" <<<"$5"' _ "$rc" "$CRSS_STATE/clean1.env" "$W/clean1" "$G" "$out"
+check "gc --reap: ignored files are archived first" bash -c 'a=$(ls "$1"/clean1-*.tgz) && [ "$(tar -xzOf "$a" out/result)" = keep ]' _ "$HOME/backups/reaped-worktree-ignored"
+check "gc --reap: marked before the second look and before tmux stops, worktree still there" bash -c 'printf "%s\n" "has-session clean1 mark=0 wt=yes" "has-session clean1 mark=1 wt=yes" "kill-session clean1 mark=1 wt=yes" "kill-session clean1 mark=gone wt=no" | cmp -s - <(grep " clean1 " "$1")' _ "$T/log"
+mkwt race1 99999999-9999-4999-8999-999999999999; : >"$T/log"
+out=$(FAKE_UP_FROM=2 CRSS_TMUX=$T/tmux-race "$C" gc --reap --days 7 2>&1); rc=$?
+check "gc --reap: a session the timer starts meanwhile is kept, unmarked and not stopped" bash -c '[ "$1" = 0 ] && [ -e "$2/out/result" ] && [ -f "$3" ] && ! grep -q "^REAPED=" "$3" && ! grep -q "^kill-session race1 " "$4" && grep -q "^race1: kept (started meanwhile)$" <<<"$5"' _ "$rc" "$W/race1" "$CRSS_STATE/race1.env" "$T/log" "$out"
+git -C "$G" worktree lock "$W/race1"
+out=$(CRSS_TMUX=$T/tmux-race "$C" gc --reap --days 7 2>&1); rc=$?
+check "gc --reap: a worktree git will not remove keeps the session, unmarked" bash -c '[ "$1" = 0 ] && [ -d "$2" ] && [ -f "$3" ] && ! grep -q "^REAPED=" "$3" && grep -q "^race1: kept (worktree not removable)" <<<"$4"' _ "$rc" "$W/race1" "$CRSS_STATE/race1.env" "$out"
+echo REAPED=1 >>"$CRSS_STATE/race1.env"
+CRSS_TMUX=$T/tmux-race "$C" gc --reap --days 7 >/dev/null 2>&1
+check "gc --reap: a mark crss reap left stays when gc keeps the session" [ "$(grep -c '^REAPED=1$' "$CRSS_STATE/race1.env")" = 1 ]
+
 out=$(CRSS_TMUX=$T/tmux-down "$C" gc --reap 2>&1); rc=$?
 check "gc: --reap without --days is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"--reap needs --days"* ]]' _ "$rc" "$out"
 out=$(CRSS_TMUX=$T/tmux-down "$C" gc --force 2>&1); rc=$?
