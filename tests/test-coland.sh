@@ -100,5 +100,14 @@ out=$(COLAND_SWARM="$S" COLAND_TEST=true PATH="$T:$PATH" FAKE_PR_STATE=MERGED "$
 [ "$rc" = 0 ] || fail "land_ready PR exit $rc: $out"
 grep -qx "lane7 $R origin/main" "$MARK_LOG" || fail "PR landing not proved on origin/main: $(cat "$MARK_LOG")"
 
+# a deployed release in swarm/current wins over the copy beside it
+mkdir -p "$S/releases/r1"; ln -s releases/r1 "$S/current"
+sed 's/{br} {repo}/current {br} {repo}/' "$S/land_ready.py" > "$S/releases/r1/land_ready.py"
+git -C "$R" checkout -qb lane8 main; echo 8 > "$R/lane8"; git -C "$R" add lane8; git -C "$R" commit -qm lane8
+git -C "$R" checkout -q main
+out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t8 lane8 --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "current land_ready exit $rc: $out"
+grep -qx "current lane8 $R main" "$MARK_LOG" || fail "swarm/current not used: $(cat "$MARK_LOG")"
+
 [ "$F" = 0 ] && echo "PASS test-coland"
 exit "$F"

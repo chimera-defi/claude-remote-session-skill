@@ -11,7 +11,8 @@ Settings, each from the environment, else from crss.env ($CRSS_CONFIG, default
 $CRSS_HOME/crss.env): COSTATE_MAILBOXES (space-separated mailboxes, no default),
 COORD_DB (default $CRSS_AUDIT_BUS_DIR/state/state.sqlite when that is set, else
 $CRSS_HOME/state.sqlite), LAUNCHER_LEDGER, COSTATE_STATE_ROOT (default
-~/.sessions), COSTATE_LAND_READY (default <LAUNCHER_LEDGER>/swarm/land_ready.py).
+~/.sessions), COSTATE_LAND_READY (default
+<LAUNCHER_LEDGER>/swarm/current/land_ready.py, or swarm/land_ready.py without it).
 """
 import json
 import os
@@ -50,7 +51,8 @@ BUS = CONF["CRSS_AUDIT_BUS_DIR"]
 DB = Path(CONF["COORD_DB"] or (f"{BUS}/state/state.sqlite" if BUS else CRSS_HOME / "state.sqlite"))
 LEDGER = Path(CONF["LAUNCHER_LEDGER"] or f"{H}/.sessions/launcher-ledger")
 STATE_ROOT = Path(CONF["COSTATE_STATE_ROOT"] or f"{H}/.sessions")
-LAND_READY = CONF["COSTATE_LAND_READY"] or str(LEDGER / "swarm/land_ready.py")
+CURRENT = LEDGER / "swarm/current/land_ready.py"
+LAND_READY = CONF["COSTATE_LAND_READY"] or str(CURRENT if CURRENT.is_file() else LEDGER / "swarm/land_ready.py")
 MAILBOXES = CONF["COSTATE_MAILBOXES"].split()
 
 
