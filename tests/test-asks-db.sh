@@ -281,10 +281,10 @@ rebuilds() { # name: a plain build accepts the edited DB and reads the same cell
   eq "$1: cells read back" "$(q "$D/db" "select group_concat(cells, ';') from (select cells from asks order by line)")" "$had"
 }
 
-fresh e1; ed note 1 "a | b ✓"; chk "note" 0 "noted 1"
+fresh e1; ed note 1 "a / b ✓"; chk "note" 0 "noted 1"
 eq "note changes one row" "$(changed)" "< | 1 | 12-01 | plain open | rook | us | OPEN | e | - |
-> | 1 | 12-01 | plain open [$TODAY: a \\| b ✓] | rook | us | OPEN | e | - |"
-eq "note column" "$(q "$D/db" "select words from asks where id='1'")" "plain open [$TODAY: a | b ✓]"
+> | 1 | 12-01 | plain open [$TODAY: a / b ✓] | rook | us | OPEN | e | - |"
+eq "note column" "$(q "$D/db" "select words from asks where id='1'")" "plain open [$TODAY: a / b ✓]"
 ed note 100 "second note"; chk "second note" 0 "noted 100"
 rebuilds note
 
@@ -298,6 +298,7 @@ rebuilds close
 # Columns are only known on an 8-cell row; a close needs a receipt and a row asks-open then reads as closed.
 fresh e10; before=$(state)
 ed note 901e x; chk "note on a short row" 1 "not 8"
+ed note 1 "a | b"; chk "note with a pipe" 1 "pipe"
 ed close 310 --receipt bus:1; chk "close on a short row" 1 "not 8"
 ed close 300 --receipt bus:1; chk "close on a long row" 1 "not 8"
 ed close 1; chk "close without receipt" 2 "--receipt"
@@ -370,8 +371,8 @@ for sep in '\v' '\f' '\x1c' '\xc2\x85' '\xe2\x80\xa8' '\xe2\x80\xa9'; do
 done
 same "line separators"
 
-fresh e3; ed add "new | ask"; chk "add" 0 "940"
-eq "add goes after the last row" "$(grep -A1 '^| 310 |' "$D/ASKS.md" | tail -n1)" "| 940 | $TODAY | new \\| ask |  |  | OPEN |  |  |"
+fresh e3; ed add "new / ask"; chk "add" 0 "940"
+eq "add goes after the last row" "$(grep -A1 '^| 310 |' "$D/ASKS.md" | tail -n1)" "| 940 | $TODAY | new / ask |  |  | OPEN |  |  |"
 eq "add changes one line" "$(changed | grep -c .)" 1
 rebuilds add
 # A suffixed id counts; a file ending without a newline and a CRLF file keep their endings.

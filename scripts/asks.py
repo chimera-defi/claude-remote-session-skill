@@ -474,7 +474,7 @@ def publish(con, out, replaced):
         source = Path(meta[f"source_path:{n}"])
         if file_sha(source) not in ok:
             raise SystemExit(f"render: source {n} changed since build; nothing written. "
-                             "Building again would lose this DB's unrendered edits (build refuses without --force)")
+                             "Building again takes the file as it is and loses this DB's edits that are not in it")
         if targets[n] != source.resolve():
             ok = (*ok, built)  # a copy elsewhere may still hold the built bytes
         if targets[n].exists() and file_sha(targets[n]) not in ok:
@@ -549,6 +549,8 @@ def one_line(cmd, text):
         raise SystemExit(f"{cmd}: text is not valid UTF-8")
     if not text or multiline(text):
         raise SystemExit(f"{cmd}: text must be one non-empty line")
+    if "|" in text:  # asks-open splits on every pipe, escaped or not
+        raise SystemExit(f"{cmd}: text must not contain a pipe")
     return text
 
 
