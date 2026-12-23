@@ -124,13 +124,13 @@ os.environ.update(CRSS_AUDIT_PROC=str(root), CRSS_AUDIT_SAMPLE_S="2", CRSS_AUDIT
                   CRSS_AUDIT_CHROME_MIN="20")
 children = {}
 server = None
-def spawn(name, *flags, sid=None, argv0=None):
+def spawn(name, *flags, sid=None, argv0=None, cwd=None):
     env = dict(os.environ, PYBIN=sys.executable)  # python3 on PATH may be a wrapper that drops argv[0]
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CODE_SESSION_ID"): env.pop(key, None)
     if name in ("display", "display_idle", "disp_browser"): env["DISPLAY"] = ":1"
     if sid: env["CLAUDE_CODE_SESSION_ID"] = sid
     proc = subprocess.Popen(["bash", "-c", 'exec -a "$0" "$PYBIN" -c \'print("ready", flush=True); import time; time.sleep(120)\' "$@"',
-                             argv0 or ("claude" if name == "session" else "chrome"), *flags], stdout=subprocess.PIPE, env=env)
+                             argv0 or ("claude" if name == "session" else "chrome"), *flags], stdout=subprocess.PIPE, env=env, cwd=cwd)
     children[name] = proc
     assert proc.stdout.readline() == b"ready\n"
     return root / str(proc.pid)
@@ -192,8 +192,16 @@ def audit(*options, post=False, cool=frozenset(), crss_mode=""):
     return output.getvalue()
 
 try:
+    ws = Path(os.environ["CRSS_AUDIT_WORKSPACE"])
+    sessdir = ws / "foo"; sessdir.mkdir(parents=True, exist_ok=True)
+    tool_dir = ws / "toolbox"; tool_dir.mkdir(parents=True, exist_ok=True)
+    config = ws / "config"; config.mkdir(parents=True, exist_ok=True)
+    os.environ["CRSS_HOME"] = str(config)
+    (config / "tool-index.md").write_text(f"| t | {tool_dir}/tool.py | human | example |\n")
     gpu = ("--type=gpu-process", "--headless=new")
     old = spawn("gpu", *gpu)
+    owned_cwd = spawn("owned_cwd", "--headless", cwd=sessdir)
+    owned_tool = spawn("owned_tool", "--headless", cwd=tool_dir)
     spawn("main", "--headless")
     browser = spawn("browser", "--headless")
     inherited = spawn("inherited", "--type=gpu-process")
@@ -245,6 +253,8 @@ try:
     assert f"chrome-gpu pid={old.name} age=21m cpu=100.0%" in out, out
     assert f"orphan chrome pid={display_idle.name} age=33m cpu=0.0%" in out, out
     assert f"pid={ccd_reparented.name} " not in out, out
+    assert f"pid={owned_cwd.name} " not in out, out
+    assert any(f"pid={owned_tool.name} " in line and "owner=human" in line for line in out.splitlines()), out
     assert all(p.poll() is None for p in children.values())
 
     # Failed or empty crss ls skips reap and leaves every process alive.
@@ -268,6 +278,8 @@ try:
     assert f"target={browser.name} pid={inherited.name}" in out, out
     assert f"target={browser_deep.name} pid={gpu_deep.name}" in out, out
     assert f"sent SIGTERM pid={wiped.name} age=21m kind=chrome" in out, out  # wiped environ: DISPLAY not evaluable, other guards decide
+    assert f"pid={owned_cwd.name} " not in out, out
+    assert children["owned_cwd"].poll() is None and children["owned_tool"].poll() is None, out
     # DISPLAY set or younger than CRSS_AUDIT_CHROME_MIN: reported, never reaped.
     assert f"pid={display_idle.name} age=33m kind=chrome" not in out, out
     assert f"pid={disp_child.name} age" not in out and f"target={disp_browser.name}" not in out, out  # DISPLAY on the target only: survives

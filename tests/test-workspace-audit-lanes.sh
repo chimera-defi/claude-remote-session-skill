@@ -254,6 +254,65 @@ for first in alpha zeta; do
   o=$(CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" --procs)
   chk "duplicate path $first first leaves owner unknown" 'pid=302 .*owner=- cmd=' 1
 done
+# Worktree leftovers are only stray when clean and pushed; status -z handles spaced untracked paths;
+# no-remote and detached HEAD worktrees are handled conservatively.
+ws2="$T/ws2"; mkdir -p "$ws2" "$T/sess2" "$T/p2" "$T/remote.git"
+echo "200000.0 0" >"$T/p2/uptime"
+git init -q --bare "$T/remote.git"
+wr="$ws2/wt-repo"; git init -q -b main "$wr"; git -C "$wr" commit -q --allow-empty -m base
+git -C "$wr" remote add origin "$T/remote.git"; git -C "$wr" push -q -u origin main
+git -C "$wr" worktree add -q "$ws2/clean-wt" -b wt-clean
+git -C "$wr" worktree add -q "$ws2/dirty-wt" -b wt-dirty; printf 'x\n' >"$ws2/dirty-wt/dirty file"
+git -C "$wr" worktree add -q "$ws2/unpushed-wt" -b wt-unpushed
+git -C "$ws2/unpushed-wt" commit -q --allow-empty -m ahead
+git -C "$wr" worktree add -q --detach "$ws2/detached-pushed" origin/main
+git -C "$wr" worktree add -q --detach "$ws2/detached-unpushed" HEAD
+git -C "$ws2/detached-unpushed" commit -q --allow-empty -m det
+nr="$ws2/no-remote-repo"; git init -q -b main "$nr"; git -C "$nr" commit -q --allow-empty -m n
+echo dirty >"$nr/untracked"
+git -C "$nr" worktree add -q --detach "$ws2/no-remote-wt" HEAD
+sr="$ws2/space repo"; git init -q -b main "$sr"; git -C "$sr" commit -q --allow-empty -m s
+echo old >"$sr/old file"; touch -d '4 days ago' "$sr/old file"
+out2="$T/out2.md"
+if ! CRSS_AUDIT_WORKSPACE="$ws2" CRSS_AUDIT_SESSIONS="$T/sess2" CRSS_AUDIT_PROC="$T/p2" CRSS_AUDIT_OUT="$out2" CRSS_AUDIT_SAMPLE_S=0 python3 "$S" --no-post >"$T/daily2" 2>"$T/err2"; then
+  echo "FAIL ws2 audit exited: $(cat "$T/err2")"
+  fail=1
+fi
+r2=$(grep '^| wt-repo |' "$out2")
+case "$r2" in *"| 0 | 0 | 0 | 2 | - |"*) ;; *) echo "FAIL dirty/unpushed worktrees counted stray: $r2"; fail=1 ;; esac
+r2=$(grep '^| no-remote-repo |' "$out2")
+case "$r2" in *"| 1 | 0 | 0 | 0 | - |"*) ;; *) echo "FAIL no-remote worktree counted stray: $r2"; fail=1 ;; esac
+r2=$(grep '^| space repo |' "$out2")
+case "$r2" in *"| 1 | 1 | 0 | 0 | - |"*) ;; *) echo "FAIL spaced untracked path not counted old: $r2"; fail=1 ;; esac
+
+# Git metadata is fetched once per repository/worktree group, and reflogs once for all branches.
+mkdir -p "$T/gitlog" "$T/ws3" "$T/sess3" "$T/p3"
+echo "200000.0 0" >"$T/p3/uptime"
+cat >"$T/gitlog/git" <<EOF
+#!/bin/sh
+echo "\$*" >>"$T/git.calls"
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$T/gitlog/git"
+cr="$T/ws3/calls-repo"; git init -q -b main "$cr"; git -C "$cr" commit -q --allow-empty -m a
+for b in tmp-a tmp-b tmp-c; do GIT_COMMITTER_DATE=$OLD git -C "$cr" branch "$b"; done
+git -C "$cr" worktree add -q --detach "$T/ws3/calls-wt" HEAD
+: >"$T/git.calls"
+PATH="$T/gitlog:$T/bin:$PATH" CRSS_AUDIT_WORKSPACE="$T/ws3" CRSS_AUDIT_SESSIONS="$T/sess3" CRSS_AUDIT_PROC="$T/p3" CRSS_AUDIT_OUT="$T/out3.md" CRSS_AUDIT_SAMPLE_S=0 python3 "$S" --no-post >/dev/null 2>"$T/err3" || { echo "FAIL calls audit: $(cat "$T/err3")"; fail=1; }
+for want in "reflog show" "worktree list" "for-each-ref" "rev-parse --git-common-dir"; do
+  n=$(grep -c "^$want" "$T/git.calls")
+  [ "$n" = 1 ] || { echo "FAIL repeated git $want calls: $n"; fail=1; }
+done
+
+# A valid session row with null dir must not crash the worktree stray scan.
+cat >"$T/bin/crss" <<'EOF'
+#!/bin/sh
+echo '[{"name":"nulldir","sid":"x","dir":null}]'
+EOF
+chmod +x "$T/bin/crss"
+o=$(python3 "$S" --no-post 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q Traceback <<<"$o" || { echo "FAIL null session dir: rc=$rc out=$o"; fail=1; }
+
 # Malformed crss rows must not crash the audit; non-finite numeric knobs are rejected.
 cat >"$T/bin/crss" <<'EOF'
 #!/bin/sh
