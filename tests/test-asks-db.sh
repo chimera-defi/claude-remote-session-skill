@@ -698,7 +698,16 @@ eq "undone bytes kept" "$(sum "$D"/db-undone-*.ASKS.md)" "$(sum "$D/held")"
 cp "$D/held" "$T/held"; fresh k9; kill_torn 0 add twin; cp "$D/db-render-pending.json" "$D/marker"
 run render --db "$D/db" --out "$D"; cp "$D/marker" "$D/db-render-pending.json"; head -c 300 "$L/ASKS.md" >"$D/ASKS.md"
 run render --db "$D/db" --out "$D"; chk "second recovery" 0 "render"
+chk "existing undone copy is named" 0 "what it held is in"
 eq "first undone copy kept" "$(sum "$D"/db-undone-*.ASKS.md)" "$(sum "$T/held")"
+# A database that cannot be written: the run says what to do, and works once that is done.
+fresh k9; kill_torn 0 note 1 whole; python3 -c 'import sqlite3,sys,time
+c=sqlite3.connect(sys.argv[1]); c.execute("BEGIN IMMEDIATE"); print("held",flush=True); time.sleep(60)' "$D/db" >"$D/hold" & pid=$!
+for _ in $(seq 50); do [ -s "$D/hold" ] && break; sleep 0.1; done
+run render --db "$D/db" --out "$D"; chk "recovery with a held database" 1 "then run this again"
+kill "$pid"; wait "$pid" 2>/dev/null
+run render --db "$D/db" --out "$D"; chk "recovery once the database is free" 0 "render"
+eq "no record left after that" "$(find "$D" -name 'db-render-pending*' | wc -l)" 0
 # A to-do line added after a kill is refused, not lost, and build then works with no leftovers.
 fresh k9; kill_torn 0 note 1 whole; echo "- [ ] later" >>"$D/OPERATOR_TODO.md"
 run render --db "$D/db" --out "$D"; chk "to-do line after a kill" 1 "source OPERATOR_TODO.md changed since build"

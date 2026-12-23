@@ -644,7 +644,8 @@ def clear_journal(db):
             con.execute("UPDATE meta SET value=value || ' '")  # value=value would write nothing
             con.execute("ROLLBACK")
     except sqlite3.Error as e:
-        raise SystemExit(f"asks.py: database {db} is locked or read-only: {e}; run this again") from e
+        raise SystemExit(f"asks.py: database {db} cannot be written: {e}; close what holds it or "
+                         "make it writable, then run this again") from e
 
 
 def clear_pending(db):
@@ -719,8 +720,9 @@ def recover_pending(db):
                          "files as they are with build --force; nothing written")
     for target, old, current in restore:
         undone = path.with_name(f"{Path(db).resolve().name}-undone-{str(payload.get('token'))[:8]}.{target.name}")
-        if current and not undone.exists():  # a second recovery must not replace the first copy
-            write_whole(undone, current)
+        if current:
+            if not undone.exists():  # a second recovery must not replace the first copy
+                write_whole(undone, current)
             print(f"asks.py: undid an unfinished render of {target}; what it held is in {undone}", file=sys.stderr)
         if old is None:
             target.unlink(missing_ok=True)
