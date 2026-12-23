@@ -7,6 +7,7 @@ State: last_seq[mailbox], delivered[mailbox]=[seq], seen_branch[owner][branch]=s
 seen_task[session]=[id], last_wake_ts[session], pending[session]=[entry],
 wakes_last_hour[session]=[ts]."""
 import copy
+import math
 import time
 from dataclasses import dataclass, field
 
@@ -53,17 +54,34 @@ def _items(v):
     if isinstance(v, (str, bytes, dict)) or v is None: return []
     try: return list(v)
     except TypeError: return []
-def _seq(row): return row.get("sequence", row.get("seq"))
+def _strings(v): return {x for x in _items(v) if isinstance(x, str)}
+def _ids(v): return {x for x in _items(v) if isinstance(x, (str, int, float)) and not isinstance(x, bool)}
+def _seq(row):
+    v = row.get("sequence", row.get("seq"))
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
 def _kind(row): return str(row.get("kind", "")).strip().upper()
 def _skip(why, dry_run): return Decision("skip", why, [], dry_run=dry_run)
 def _pend(why, dry_run): return Decision("pending", why, [], dry_run=dry_run, pending=True)
 
 
+def _stamp(v):
+    if isinstance(v, bool): return None
+    if isinstance(v, (int, float)):
+        try: f = float(v)
+        except OverflowError: return None
+        return f if math.isfinite(f) else None
+    if isinstance(v, str) and v.isascii() and v.replace(".", "", 1).isdigit():
+        try: f = float(v)
+        except (ValueError, OverflowError): return None
+        return f if math.isfinite(f) else None
+    return None
+
+
 def _acked(row, now):
     if isinstance(row.get("acked"), bool): return row["acked"]
     vals = [row.get(k) for k in ("acked_at", "acknowledged_at")]
-    stamps = [v for v in vals if isinstance(v, (int, float)) or (isinstance(v, str) and v.replace(".", "", 1).isdigit())]
-    if stamps: return float(min(stamps, key=float)) <= now
+    stamps = [s for s in (_stamp(v) for v in vals) if s is not None]
+    if stamps: return min(stamps) <= now
     return any(v is True for v in vals) or bool(row.get("acknowledged"))
 
 
@@ -79,7 +97,8 @@ def _urgent(row, open_asks):
     if row.get("failed_gate") or row.get("gate_failed"): return "failed_gate"
     closes = any(row.get(k) for k in ("closes_ask", "closes", "ack_closes", "closes_row", "ack_would_close"))
     if kind in RECEIPTS or kind.startswith("RECEIPT"):
-        refs = {row.get(k) for k in ("ask_id", "open_ask_id", "fleet_task_id", "references", "closes_ask") if row.get(k)}
+        refs = {v for k in ("ask_id", "open_ask_id", "fleet_task_id", "references", "closes_ask")
+                if isinstance((v := row.get(k)), (str, int, float)) and not isinstance(v, bool) and v}
         if open_asks: refs = {r for r in refs if str(r) in {str(a) for a in open_asks}}
         if refs or closes: return "closing_receipt"
     return "closing_receipt" if closes else None
@@ -93,15 +112,18 @@ def _pass_row(row):
 
 def _owner_err(req, registry):
     owner, session, mailbox = req.get("owner"), req.get("session"), req.get("mailbox")
+    reg = registry if isinstance(registry, dict) else {}
     expected = req.get("registry_owner")
-    if expected is None and registry and mailbox in registry: expected = registry[mailbox]
-    if not owner or not session: return "no_live_owner_wake_only"
+    if expected is None and reg and isinstance(mailbox, str) and mailbox in reg: expected = reg[mailbox]
+    if not isinstance(owner, str) or not owner or not isinstance(session, str) or not session:
+        return "no_live_owner_wake_only"
+    if not isinstance(mailbox, str) or not mailbox: return "no_live_owner_wake_only"
     if expected and expected != owner: return "owner_mismatch"
     if req.get("recipient") and req["recipient"] not in (session, owner, mailbox): return "owner_mismatch"
     return None
 
 
-def _caps(req, hard_caps): return sorted((set(_items(req.get("hard_caps"))) | set(_items(hard_caps))) & set(CAPS))
+def _caps(req, hard_caps): return sorted((_strings(req.get("hard_caps")) | _strings(hard_caps)) & set(CAPS))
 def _entry(work, session, wake_kind, **match):
     return next((e for e in work["pending"].get(session, []) if e.get("wake_kind") == wake_kind
                  and all(e.get(k) == v for k, v in match.items())), None)
@@ -115,7 +137,10 @@ def _drop(work, session, entry):
 def _add_row(work, session, mailbox, owner, row):
     entry = _entry(work, session, "mailbox", mailbox=mailbox) or _new(
         work, session, {"wake_kind": "mailbox", "mailbox": mailbox, "owner": owner, "rows": []})
-    if _seq(row) not in {_seq(r) for r in entry["rows"]}: entry["rows"].append(row)
+    seq = _seq(row)
+    if (seq is not None and seq in {_seq(r) for r in entry["rows"]}) or (seq is None and row in entry["rows"]):
+        return entry
+    entry["rows"].append(row)
     return entry
 def _queue_rows(work, session, mailbox, owner, rows):
     entry = _entry(work, session, "mailbox", mailbox=mailbox)
@@ -186,6 +211,13 @@ def pre_wake_filter(request, state=None, *, now=None, dry_run=True, send=None, l
     return _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
 
 
+def _same_row(r, a):
+    keys = ("acked", "acked_at", "acknowledged_at", "acknowledged")
+    rs = {k: v for k, v in r.items() if k not in keys}
+    as_ = {k: v for k, v in a.items() if k not in keys}
+    return rs == as_
+
+
 def _prune_acked(work, session, box, rows, now):
     entry = _entry(work, session, "mailbox", mailbox=box)
     if not entry: return
@@ -197,7 +229,7 @@ def _prune_acked(work, session, box, rows, now):
         if seq is not None:
             cur = by_seq.get(seq)
             if cur is not None and _acked(cur, now): continue
-        elif any(r == a for a in acked_now): continue
+        elif any(_same_row(r, a) for a in acked_now): continue
         if not _acked(r, now): keep.append(r)
     entry["rows"] = keep
     if not keep: _drop(work, session, entry)
@@ -210,7 +242,7 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
     rows = [r for r in _items(req.get("rows")) if isinstance(r, dict)]
     if not rows and _seq(req) is not None: rows = [dict(req)]
     _prune_acked(work, session, box, rows, now)
-    open_asks = set(_items(open_asks) or _items(req.get("open_asks")) or _items(work.get("open_asks")))
+    open_asks = _ids(open_asks) or _ids(req.get("open_asks")) or _ids(work.get("open_asks"))
     last_seq = work["last_seq"].get(box, 0)
     acked_seqs = {_seq(r) for r in rows if _acked(r, now) and _seq(r) is not None}
     if acked_seqs:
@@ -263,7 +295,7 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
 
 def _task(req, work, now, dry_run, send, caps, launcher):
     session, owner, task_id = req.get("session"), req.get("owner"), req.get("task_id")
-    if not session or (req.get("registry_owner") and owner and req["registry_owner"] != owner):
+    if not isinstance(session, str) or not session or (req.get("registry_owner") and owner and req["registry_owner"] != owner):
         return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
     if task_id is not None and task_id in work["seen_task"].get(session, []): return _skip("duplicate_task_id", dry_run)
     entry = _entry(work, session, "task")
@@ -294,10 +326,12 @@ def _seen(work, owner, branch, signature):
 
 def _nudge(req, work, now, dry_run, send, caps, landed, registry, launcher):
     owner, session = req.get("owner"), req.get("session") or req.get("owner")
-    if not owner or not session: return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
-    expected = req.get("registry_owner") or (registry or {}).get(owner)
+    if not isinstance(owner, str) or not owner or not isinstance(session, str) or not session:
+        return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
+    reg = registry if isinstance(registry, dict) else {}
+    expected = req.get("registry_owner") or reg.get(owner)
     if expected and expected != owner: return Decision("report", "owner_mismatch", [], launcher, dry_run)
-    landed_set = set(_items(landed)) | set(_items(req.get("landed"))) | set(_items(work.get("landed")))
+    landed_set = _strings(landed) | _strings(req.get("landed")) | _strings(work.get("landed"))
     entry = _entry(work, session, "nudge", owner=owner)
     candidates = {b["branch"]: b["signature"] for b in (entry or {}).get("branches", []) if isinstance(b, dict) and "branch" in b}
     raw_branches = _items(req.get("branches"))
@@ -332,7 +366,8 @@ def _nudge(req, work, now, dry_run, send, caps, landed, registry, launcher):
 
 def _human(req, work, now, dry_run, send, caps, launcher):
     session, owner = req.get("session"), req.get("owner")
-    if not session: return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
+    if not isinstance(session, str) or not session:
+        return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
     entry = _entry(work, session, "human") or _new(work, session, {"wake_kind": "human", "owner": owner, "rows": []})
     rows = _items(req.get("rows"))
     entry["rows"].extend(rows if rows else [req])

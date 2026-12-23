@@ -64,7 +64,7 @@ def main_pid(u):  # MainPID per unit, one systemctl call each; "" if unreadable
     if u not in mains: mains[u] = run("systemctl", "--user", "show", "-p", "MainPID", "--value", u).strip()
     return mains[u]
 
-def env_num(name, default, cast):
+def env_num(name, default, cast, hi=None):
     raw = os.environ.get(name)
     if raw is None or raw == "":
         return default
@@ -72,7 +72,7 @@ def env_num(name, default, cast):
         v = cast(raw)
     except ValueError:
         v = None
-    if v is None or v < 0 or (isinstance(v, float) and not math.isfinite(v)):
+    if v is None or v < 0 or (isinstance(v, float) and not math.isfinite(v)) or (hi is not None and v > hi):
         print(f"workspace-audit: bad {name}: {raw}", file=sys.stderr)
         raise SystemExit(2)
     return v
@@ -375,7 +375,7 @@ def proc_audit():
         if p.get("idle_check") or p.get("eligible"):
             p["kind"] = "chrome-gpu" if gpu else k
             cand.append(p)
-    smp = env_num("CRSS_AUDIT_SAMPLE_S", 2.0, float)
+    smp = env_num("CRSS_AUDIT_SAMPLE_S", 2.0, float, 3600)
     hot = [p for p in cand if p.get("eligible")]
     if hot and smp:
         # Exclude the /proc walk from the first CPU interval.

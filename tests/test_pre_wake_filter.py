@@ -207,6 +207,20 @@ def test_25_pending_rows_flush_when_current_rows_are_already_handled():
     assert d3.action == "wake" and [[r["sequence"] for r in w.rows] for w in s3] == [[5]]
 
 
+def test_26_malformed_field_types_are_ignored():
+    dec, sent = tick(pwf.new_state(), req([
+        row(1, acked_at="²"), row(2, kind="RECEIPT", ask_id=["x"]), row("bad"),
+    ]), NOW, hard_caps=[["usage_limit"]])
+    assert dec.action == "wake" and len(sent) == 1
+    assert [r["sequence"] for r in sent[0].rows] == [1, 2, "bad"]
+    dec2, sent2 = tick(pwf.new_state(), req([row(1)], mailbox=["box"]), NOW)
+    assert dec2.action == "report" and not sent2
+    dec3, sent3 = tick(pwf.new_state(), {"kind": "task", "session": ["s"], "owner": "o", "task_id": "T"}, NOW)
+    assert dec3.action == "report" and not sent3
+    dec4, sent4 = tick(pwf.new_state(), nudge("b"), NOW, landed=[{"x": 1}])
+    assert dec4.action == "wake" and [b["branch"] for b in sent4[0].branches] == ["b"]
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0

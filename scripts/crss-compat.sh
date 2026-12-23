@@ -57,6 +57,7 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   [ -n "$name" ] || name=$(clean_name "$folder")
   [ -n "$name" ] || name=session
   name=$name-$(date +%m%d-%H%M); n0=$name
+  [ ${#name} -le 200 ] || die "name too long (max 200)"
   taken=$'\n'$(ls_json | jq -r '.[].name')$'\n' # add -2, -3 if live, down or kept as a branch
   while [[ $taken == *$'\n'$name$'\n'* ]] || git -C "$dir" rev-parse -q --verify "session/$name" >/dev/null 2>&1; do
     k=$((k + 1)); name=$n0-$k
@@ -85,7 +86,20 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
     t=$(mktemp); trap 'rm -f "$t"' EXIT; { printf 'Launcher: %s. Send questions and your final report with: session-send %s --file F\n\n' "$launcher" "$launcher"; cat -- "$brief"; } >"$t"; brief=$t
   fi
   if [ -n "$brief" ]; then b=(--brief "$brief"); fi
-  "$CRSS" spawn "$name" "$dir" "${wt[@]}" "${b[@]}" -- "${m[@]}" >/dev/null # spawn keeps its own copy of the brief
+  local err tries=0
+  while :; do
+    tries=$((tries + 1))
+    if err=$("$CRSS" spawn "$name" "$dir" "${wt[@]}" "${b[@]}" -- "${m[@]}" 2>&1 >/dev/null); then break; fi # spawn keeps its own copy of the brief
+    if [[ $err != *"already exists"* ]] || [ "$tries" -ge 20 ]; then
+      [ -z "$err" ] || printf '%s\n' "$err" >&2
+      return 1
+    fi
+    k=$((k + 1)); name=$n0-$k
+    taken=$'\n'$(ls_json | jq -r '.[].name')$'\n' || return 1
+    while [[ $taken == *$'\n'$name$'\n'* ]] || git -C "$dir" rev-parse -q --verify "session/$name" >/dev/null 2>&1; do
+      k=$((k + 1)); name=$n0-$k
+    done
+  done
   dir=$(ls_field "$name" dir)
   mkdir -p "$HOME/.sessions"
   python3 - "$HOME/.sessions/session-starts.log" "[$(date -u +%FT%TZ)] session=ah_$name rundir=$dir" <<'PY'

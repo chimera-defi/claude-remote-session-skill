@@ -46,7 +46,7 @@ H
 die() { echo "crss: $*" >&2; exit 1; }
 tm() { $CRSS_TMUX "$@"; }
 git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false "$@"; } # never run repo config hooks/helpers while scanning
-valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
+valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,199}$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
 need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1"; }
@@ -468,7 +468,7 @@ spawn_pace() { # GAP: wait until GAP seconds after the last local spawn, then re
 
 cmd_spawn() {
   local n=${1:-} dir=${2:-} model='' effort='' title='' wt='' brief='' cm='' via='' vwait='' lane='' extra=() args=() sid gap nm=${CRSS_NAMES:-auto}
-  [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
+  valid_name "$n" || die "bad name: '$n'"
   [ -d "$dir" ] || die "no such dir: $dir"
   shift 2
   while [ $# -gt 0 ]; do
@@ -778,7 +778,7 @@ cmd_adopt() { # SID NAME [DIR]
   local s=${1:-} n=${2:-} dir=${3:-} fs=() x args=()
   [ $# -le 3 ] || die "adopt: usage: crss adopt SID NAME [DIR]"
   [[ $s =~ ^[0-9a-f-]{8,36}$ ]] || die "adopt: SID is a session id or its first 8 or more characters"
-  [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "bad name: '$n'"
+  valid_name "$n" || die "bad name: '$n'"
   if [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ] || tm has-session -t "=ah_$n" 2>/dev/null; then die "$n already exists"; fi
   mapfile -t fs < <(compgen -G "$HOME/.claude/projects/*/$s*.jsonl" || true)
   [ ${#fs[@]} -eq 1 ] || die "adopt: ${#fs[@]} transcripts match $s"

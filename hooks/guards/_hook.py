@@ -6,7 +6,7 @@ import sys
 def payload():
     try:
         data = json.load(sys.stdin)
-    except ValueError:
+    except (ValueError, RecursionError):
         data = {}
     return data if isinstance(data, dict) else {}
 
