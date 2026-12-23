@@ -474,7 +474,7 @@ def publish(con, out, replaced):
         source = Path(meta[f"source_path:{n}"])
         if file_sha(source) not in ok:
             raise SystemExit(f"render: source {n} changed since build; nothing written. "
-                             "Building again takes the file as it is and loses this DB's edits that are not in it")
+                             "Building again takes the file as it is and would lose this DB's edits that are not in it")
         if targets[n] != source.resolve():
             ok = (*ok, built)  # a copy elsewhere may still hold the built bytes
         if targets[n].exists() and file_sha(targets[n]) not in ok:
