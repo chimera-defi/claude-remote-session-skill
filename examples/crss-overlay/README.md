@@ -62,6 +62,8 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CRSS_PAUSE` | restart loop | seconds to wait between normal restarts (5) |
 | `CRSS_NO_PRECOMPACT` | `crss` | set to skip both compacts: before a send and the timer sweep |
 | `CRSS_NO_PRECOMPACT_SWEEP` | `crss` | set to skip only the timer sweep |
+| `CRSS_NO_BUS_MIRROR` | `crss send` | set to keep no bus row of a send. Without it, a send to a mailbox listed in `CRSS_MAILBOX_OWNERS` leaves one row: acked when it reached the pane, open when it was refused |
+| `CRSS_MAILBOX_OWNERS` | `crss send` | the mailbox watcher's registry (`~/.config/agent-host/mailbox-owners.json`) |
 | `CRSS_PRECOMPACT_SKIP` | `crss` | space-separated session names both compacts leave alone |
 | `CRSS_PRECOMPACT_IDLE` | `crss send` | seconds idle before a send compacts first (3600) |
 | `CRSS_PRECOMPACT_TOKENS` | `crss` | context tokens above which a session is big enough to compact (120000) |

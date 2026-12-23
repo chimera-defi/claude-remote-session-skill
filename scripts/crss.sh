@@ -999,6 +999,42 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   echo "crss: $n compact did not finish; message not sent (CRSS_NO_PRECOMPACT=1 skips it)" >&2; return 2
 }
 
+watcher_send() { # true when an ancestor is mailbox-watch: its wake must not become a new row for the mailbox it wakes
+  local p=${PPID:-} c
+  for _ in 1 2 3 4; do
+    [ -n "$p" ] && [ -r "/proc/$p/cmdline" ] || return 1
+    c=$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null || true)
+    case $c in *mailbox_watch* | *mailbox-watch*) return 0 ;; esac
+    p=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null || true)
+  done
+  return 1
+}
+
+mailbox_registered() { # NAME: a mailbox of this name is in the mailbox watcher's registry
+  local f=${CRSS_MAILBOX_OWNERS:-$HOME/.config/agent-host/mailbox-owners.json}
+  [ -r "$f" ] || return 1
+  jq -e --arg n "$1" 'any(.mailboxes[]?; type == "object" and .mailbox == $n)' "$f" >/dev/null 2>&1
+}
+
+# keep a bus row of a send to a registered mailbox. It is posted once the outcome is known: with ack when the
+# message reached the pane, so mailbox-watch does not deliver it again; open when it was refused, as the
+# copy the recipient still has to read. Never changes the result of the send
+bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [ack]
+  local m t k=note s out mid
+  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] && [[ ${3##*/} != mailbox-watch-* ]] || return 0
+  m=$(<"$2"); [[ ! $m =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] || return 0 # a slash command is for the TUI
+  mailbox_registered "$1" && command -v bus >/dev/null 2>&1 && ! watcher_send || return 0
+  m=${m%"${m##*[![:space:]]}"}; [[ $m != *\? ]] || k=question
+  t=$m; [ -z "${3:-}" ] || t="$(readlink -f -- "$3" 2>/dev/null || printf %s "$3"): $m" # the file may be gone when the row is read
+  [ ${#t} -le 4000 ] || t="${t:0:3900} ... [truncated]"
+  s=${CRSS_NAME:-$(caller)}; s=${s//[^A-Za-z0-9._-]/-}
+  out=$(BUS_SENDER=${s:-crss} bus post "$1" "$t" "$k" 2>/dev/null) && mid=$(jq -re .message_id <<<"$out" 2>/dev/null) ||
+    { echo "crss: no bus row for this send" >&2; return 0; }
+  echo "bus #$(jq -r '.sequence // "?"' <<<"$out")" >&2
+  [ "${4:-}" != ack ] || bus ack "$(jq -r --arg d "$1" '.recipient // $d' <<<"$out")" "$mid" "crss send delivered" >/dev/null 2>&1 ||
+    echo "crss: bus row not acked; mailbox-watch may wake $1 again" >&2
+}
+
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   local n=${1:-} f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 orig=("$@")
   if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
@@ -1018,16 +1054,16 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ -n "$f" ] || [ $# -gt 0 ] || { echo "crss: usage: crss send NAME (TEXT... | --file F)" >&2; return 2; }
   [ -z "$f" ] || [ $# -eq 0 ] || { echo "crss: send: --file takes no TEXT" >&2; return 2; }
   [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "crss: cannot read $f" >&2; return 2; }
-  tm has-session -t "=ah_$n" 2>/dev/null || { echo "crss: $n is down (crss up $n)" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
   if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
+  tm has-session -t "=ah_$n" 2>/dev/null || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is down (crss up $n)" >&2; return 2; }
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
   # no record means claude is starting or backing off: the text would sit in the terminal for the next launch
-  [ -n "$before" ] || { echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
+  [ -n "$before" ] || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
   # a dialog is open: pasted text and Enter would answer it
-  [ "$before" = waiting ] && { echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
-  [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || return 2
+  [ "$before" = waiting ] && { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
+  [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
   tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf") # transcript size before the paste
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then cw=${BASH_REMATCH[1]}; fi
   # /rename T and /clear run inside the TUI and never make the session busy: confirm them by the
@@ -1037,14 +1073,15 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     title0=$(title_of "$n" "$sid0" 2>/dev/null || true)
   fi
   if [[ $(<"$tmp") == *[![:space:]]* ]] && box_is "$n" "$(<"$tmp")"; then # a prior attempt left exactly this text in the box: submit it, never paste a second copy
-    tm send-keys -t "=ah_$n:" Enter || { echo "crss: $n: could not press Enter; message is in the input box, not sent" >&2; return 2; }
+    tm send-keys -t "=ah_$n:" Enter || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n: could not press Enter; message is in the input box, not sent" >&2; return 2; }
   elif paste_to "$n" "$tmp"; then :; else
-    rc=$?
+    rc=$?; bus_mirror "$n" "$tmp" "$f"
     if [ "$rc" -eq 1 ]; then echo "crss: $n: could not paste the message; nothing sent" >&2
     else echo "crss: $n: pasted the message but could not press Enter; it is in the input box, not sent" >&2
     fi
     return 2
   fi
+  bus_mirror "$n" "$tmp" "$f" ack
   case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }
