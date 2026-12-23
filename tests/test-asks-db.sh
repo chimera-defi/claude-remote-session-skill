@@ -269,6 +269,118 @@ for cmd in open counts; do
   [ ! -e "$T/absent.db" ] || { echo "FAIL $cmd created the DB"; fail=1; rm -f "$T/absent.db"; }
 done
 
+# note/close/add: edit the DB and re-render in one step.
+TODAY=$(date -u +%m-%d)
+ed() { run "$@" --db "$D/db"; }
+state() { cat "$D/ASKS.md" "$D/OPERATOR_TODO.md" | sha256sum; q "$D/db" "select group_concat(line||id||cells, ';') from asks"; }
+same() { eq "$1: nothing changed" "$(state)" "$before"; }
+changed() { diff "$L/ASKS.md" "$D/ASKS.md" | grep '^[<>]'; }
+rebuilds() { # name: a plain build accepts the edited DB and reads the same cells back
+  local had; had=$(q "$D/db" "select group_concat(cells, ';') from (select cells from asks order by line)")
+  ed build --ledger "$D"; chk "$1: rebuild" 0 "asks "
+  eq "$1: cells read back" "$(q "$D/db" "select group_concat(cells, ';') from (select cells from asks order by line)")" "$had"
+}
+
+fresh e1; ed note 1 "a | b ✓"; chk "note" 0 "noted 1"
+eq "note changes one row" "$(changed)" "< | 1 | 12-01 | plain open | rook | us | OPEN | e | - |
+> | 1 | 12-01 | plain open [$TODAY: a \\| b ✓] | rook | us | OPEN | e | - |"
+eq "note column" "$(q "$D/db" "select words from asks where id='1'")" "plain open [$TODAY: a | b ✓]"
+ed note 901e "suffix note"; chk "suffix id" 0 "noted 901e"
+rebuilds note
+
+fresh e2; ed close 1 --receipt "RECEIPT: bus:77"; chk "close with receipt" 0 "closed 1"
+grep -qF '| CLOSED RECEIPT: bus:77 |' "$D/ASKS.md" || { echo "FAIL receipt not rendered"; fail=1; }
+eq "receipt status" "$(q "$D/db" "select status from asks where id='1'")" closed
+ed close 310; chk "close without receipt" 0 "closed 310"
+eq "no-receipt status" "$(q "$D/db" "select status||' '||legacy||' '||state from asks where id='310'")" "legacy-import close-no-receipt CLOSED"
+eq "close changes two rows" "$(changed | grep -c '^>')" 2
+rebuilds close
+
+fresh e3; ed add "new | ask"; chk "add" 0 "940"
+eq "add goes after the last row" "$(grep -A1 '^| 310 |' "$D/ASKS.md" | tail -n1)" "| 940 | $TODAY | new \\| ask |  |  | OPEN |  |  |"
+eq "add changes one line" "$(changed | grep -c .)" 1
+rebuilds add
+# A suffixed id counts; a file ending without a newline and a CRLF file keep their endings.
+for eol in '\n' '\r\n'; do
+  D=$T/e4; rm -rf "${D:?}"; mkdir -p "$D"
+  printf '%b' "# h$eol| 7 | a |$eol| 950e | b |" >"$D/ASKS.md"; run build --ledger "$D" --db "$D/db"
+  ed add x; chk "add without final newline" 0 951
+  eq "endings kept ($eol)" "$(od -An -c "$D/ASKS.md" | tr -d ' \n')" \
+    "$(printf '%b' "# h$eol| 7 | a |$eol| 950e | b |$eol| 951 | $TODAY | x |  |  | OPEN |  |  |" | od -An -c | tr -d ' \n')"
+done
+
+fresh e5; before=$(state)
+for bad in "" $'two\nlines' $'a\rb' $'\377'; do
+  ed note 1 "$bad"; chk "bad note text" 1 "note:"; ed add "$bad"; chk "bad add text" 1 "add:"
+done
+for bad in "" nonsense "bus:1 and more" $'bus:1\nx'; do ed close 1 --receipt "$bad"; chk "bad receipt '$bad'" 1 "close:"; done
+ed note 12345 x; chk "unknown id" 1 "exactly one row"; ed close 939; chk "duplicate id" 1 "exactly one row"
+same "refused edits"
+run note 1 x --db "$D/absent"; chk "edit on a missing DB" 1 "no completed build"
+[ ! -e "$D/absent" ] || { echo "FAIL edit created a DB"; fail=1; }
+
+for name in ASKS.md OPERATOR_TODO.md; do
+  fresh e6; echo "appended elsewhere" >>"$D/$name"; before=$(state)
+  for c in "note 1 x" "close 1" "add x"; do
+    # shellcheck disable=SC2086
+    ed $c; chk "$c over a changed $name" 1 "changed since build"
+  done
+  same "source changed ($name)"
+done
+
+# A failure after the DB edit, or after a file was replaced, undoes both.
+inject() { # what cmd...
+  OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$1" "$A" "${@:2}" --db "$D/db" 2>&1 <<'PY'
+import os, runpy, sqlite3, sys
+what = sys.argv[1]
+sys.argv = sys.argv[2:]
+real_replace, real_connect, fired = os.replace, sqlite3.connect, []
+def replace(a, b):
+    if str(b).endswith(what) and not fired:
+        fired.append(1)
+        raise OSError("injected")
+    real_replace(a, b)
+class Con(sqlite3.Connection):
+    def execute(self, sql, *args):
+        if sql == what:
+            raise sqlite3.OperationalError("injected")
+        return super().execute(sql, *args)
+os.replace = replace
+sqlite3.connect = lambda *a, **k: real_connect(*a, factory=Con, **k)
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+); RC=$?
+}
+for what in ASKS.md OPERATOR_TODO.md COMMIT; do
+  fresh e7; sql "update todo set checked=1 where body like 'first%'"; before=$(state)
+  inject "$what" add "doomed"; chk "injected $what failure" 1 injected
+  same "failed $what"
+  ed add "retried"; chk "retry after $what" 0 940
+done
+
+# Parallel edits wait for the locks and all survive.
+fresh e8; exec 9<"$D/ASKS.md"; flock 9
+pids=()
+for c in "add one" "add two" "note 1 three"; do
+  # shellcheck disable=SC2086
+  ASKS_OPEN_BIN=$STUB timeout 60 python3 "$A" $c --db "$D/db" >/dev/null 2>&1 9<&- & pids+=($!)
+done
+sleep 2
+eq "edits wait for the ledger lock" "$(cmp -s "$L/ASKS.md" "$D/ASKS.md" && echo waiting)" waiting
+exec 9<&-
+for pid in "${pids[@]}"; do wait "$pid" || { echo "FAIL parallel edit exit"; fail=1; }; done
+eq "both adds survive" "$(grep -cE "^\| (940|941) \| $TODAY \| (one|two) " "$D/ASKS.md")" 2
+grep -qF "[$TODAY: three]" "$D/ASKS.md" || { echo "FAIL parallel note lost"; fail=1; }
+: >>"$ASKS_TODO_LOCK"; exec 9<"$ASKS_TODO_LOCK"; flock 9
+ASKS_OPEN_BIN=$STUB timeout 60 python3 "$A" note 1 four --db "$D/db" >/dev/null 2>&1 9<&- & pid=$!
+sleep 2
+kill -0 "$pid" 2>/dev/null || { echo "FAIL edit did not wait for the todo lock"; fail=1; }
+exec 9<&-; wait "$pid" || { echo "FAIL edit after todo lock"; fail=1; }
+
+# The stand-in asks-open reads the edited file.
+OUT=$("$STUB" --json "$D/ASKS.md"); RC=$?
+chk "asks-open reads the new rows" 0 '"941"'
+
 LIVE=${LAUNCHER_LEDGER:-$HOME/.sessions/launcher-ledger}
 if [ -f "$LIVE/ASKS.md" ] && [ -f "$LIVE/OPERATOR_TODO.md" ]; then
   OUT=$(python3 "$A" migrate --ledger "$LIVE" --work "$T/live" --parity 2>&1); RC=$?
