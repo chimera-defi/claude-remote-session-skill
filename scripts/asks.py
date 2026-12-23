@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""asks.py: stage a+b of the ASKS database (launcher-ledger/asks.sqlite).
+
+Builds a SQLite copy of ASKS.md and OPERATOR_TODO.md without writing the live
+ledger, then renders both files back and compares them byte-for-byte.
+
+  build   --ledger DIR --db FILE [--force]  import the two files into SQLite
+                                         (--force drops unrendered DB edits)
+  render  --db FILE --out DIR            write ASKS.md and OPERATOR_TODO.md
+                                         (refused once a source or target changed)
+  migrate [--ledger DIR] [--work DIR] [--parity]
+                                         copy, build, render, cmp, asks-open parity
+  open    --db FILE [--limit N]          rows with status open (legacy-import excluded)
+  counts  --db FILE                     row counts by status and kind
+
+Schema: asks(id TEXT, line, date, words, owner, owed_by, state, evidence,
+next_check, ncols, cells JSON, raw, status open|closed|legacy-import, legacy)
+keeps TEXT ids (901e, 902f ...) unchanged; PRIMARY KEY(id,line) because the
+ledger has two rows sharing an id. legacy(source,line,kind,text) keeps every
+non-row line and unparsed table line in order. todo(line,section,checked,body,
+ask_id,grp,raw) keeps OPERATOR_TODO boxes. All three keep each line's terminator
+(eol). meta holds source paths and sha256 values.
+
+To edit a row, change cells (and the matching column, if it has one); for a
+to-do box change checked or body.
+
+Writes: render takes the ASKS.md flock, then asks-loop's todo lock
+(ASKS_TODO_LOCK overrides its path), and replaces files atomically.
+
+Reuse: ASKS.md rows come from asks-open --json when it is installed (the sole
+parser, rook-report.py:152); otherwise lines are split with crss-ledger.py's
+split_row. OPERATOR_TODO boxes follow asks-loop's "- [ ] " format.
+"""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FILES = ("ASKS.md", "OPERATOR_TODO.md")
+SCHEMA_VERSION = "2"
+TOOL = "asks.py"
+EOL = re.compile(r"(\r\n|\r|\n)")  # the breaks asks-open's universal newlines see
+COLUMNS = ("id", "date", "words", "owner", "owed_by", "state", "evidence", "next_check")  # cells 0..7
+ROW_ID = re.compile(r"^\|\s*\d+[\w-]*\s*\|")
+BOX = re.compile(r"^- \[([ xX])\] (.*)$")
+ASK_REF = re.compile(r"\bASKS ([0-9]+[\w-]*)")
+GRP = re.compile(r"\{g:([^}]+)\}")
+# Mirrors asks-open's receipt token (asks-open:13-26); keep the two in step.
+RECEIPT = re.compile(r"receipt:\s*(bus:\d+|(sha|merge):[0-9a-f]{7,40}\b|hash:[0-9a-f]{8,64}\b|keys:\d+|(https?://|/|~/)\S+\s+\d+\s*B\s+[0-9a-f]{7,40}\b)", re.I)
+CLOSED = re.compile(r"^\W*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)", re.I)
+
+SCHEMA = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE asks (
+  id TEXT NOT NULL, line INTEGER NOT NULL,
+  date TEXT, words TEXT, owner TEXT, owed_by TEXT, state TEXT,
+  evidence TEXT, next_check TEXT,
+  ncols INTEGER NOT NULL, cells TEXT NOT NULL, raw TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open', 'closed', 'legacy-import')),
+  legacy TEXT, eol TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (id, line)
+);
+CREATE INDEX asks_line ON asks(line);
+CREATE INDEX asks_status ON asks(status);
+CREATE TABLE legacy (
+  source TEXT NOT NULL, line INTEGER NOT NULL, kind TEXT NOT NULL,
+  text TEXT NOT NULL, ask_id TEXT, eol TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (source, line)
+);
+CREATE TABLE todo (
+  line INTEGER PRIMARY KEY, section TEXT, checked INTEGER NOT NULL,
+  body TEXT NOT NULL, ask_id TEXT, grp TEXT, raw TEXT NOT NULL, eol TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+def ledger_module():
+    """crss-ledger.py is the in-repo ledger reader; reuse its row splitter."""
+    spec = importlib.util.spec_from_file_location("crss_ledger", HERE / "crss-ledger.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+LED = ledger_module()
+
+
+def read_source(path):
+    """(text, sha256 of the bytes). Invalid UTF-8 is refused, never replaced."""
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8"), hashlib.sha256(data).hexdigest()
+    except UnicodeDecodeError as e:
+        raise SystemExit(f"build: {path.name}: invalid UTF-8 at byte {e.start}")
+
+
+def file_sha(path):
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def split_lines(text):
+    """[(line, terminator)]; joining them gives the text back."""
+    parts = EOL.split(text)
+    return list(zip(parts[0::2], [*parts[1::2], ""]))
+
+
+def asks_open_json(path):
+    """The sole parser's rows, keyed by source line; None when asks-open is not installed."""
+    exe = os.environ.get("ASKS_OPEN_BIN") or shutil.which("asks-open")
+    if not exe:
+        return None
+    try:
+        p = subprocess.run([exe, "--json", str(path)], capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
+        return None
+    try:
+        records = json.loads(p.stdout)
+    except ValueError:
+        return None
+    if not isinstance(records, list):
+        return None
+    return {r["line"]: r for r in records if isinstance(r, dict) and isinstance(r.get("line"), int)}
+
+
+def connect(path, readonly=False):
+    if readonly:
+        # Not mode=ro: that leaves -wal/-shm behind on a WAL DB, which build then refuses.
+        con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=rw", uri=True)
+        con.execute("PRAGMA query_only=ON")
+    else:
+        con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def db_version(path):
+    """schema_version of a completed asks DB made by this tool, else None. Never writes."""
+    if not Path(path).is_file():
+        return None
+    try:
+        with contextlib.closing(connect(path, readonly=True)) as con:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"meta", "asks", "legacy", "todo"} <= tables:
+                return None
+            meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
+    except sqlite3.Error:
+        return None
+    return meta.get("schema_version") if meta.get("tool") == TOOL else None
+
+
+def import_asks(con, path):
+    text, digest = read_source(path)
+    records = asks_open_json(path)
+    if records is None:
+        print("asks.py: warning: asks-open unavailable or failed; row status uses the fallback rule", file=sys.stderr)
+    elif any(r.get("source_sha256", digest) != digest for r in records.values()):
+        raise SystemExit(f"build: {path.name} changed while being read; run again")
+    n_rows = 0
+    for n, (line, eol) in enumerate(split_lines(text), 1):
+        if ROW_ID.match(line):
+            cells = LED.split_row(line)
+            tail = cells[3:]
+            has_receipt = bool(RECEIPT.search(" ".join(tail)))
+            rec = records.get(n) if records is not None else None
+            if rec is not None:
+                if rec.get("open_status"):
+                    status = "open"
+                else:
+                    status = "closed" if has_receipt else "legacy-import"
+            else:
+                closed = any(CLOSED.match(c) for c in tail) or any(c.startswith("[CLOSED") for c in tail)
+                status = "legacy-import" if closed and not has_receipt else ("closed" if closed else "open")
+            legacy = []
+            if re.search(r"\bMERGED\b", " ".join(cells), re.I):
+                legacy.append("merged")
+            if status == "legacy-import":
+                legacy.append("close-no-receipt")
+            cells8 = [*cells, *[""] * max(0, 8 - len(cells))]
+            con.execute(
+                "INSERT INTO asks (id,line,date,words,owner,owed_by,state,evidence,next_check,ncols,cells,raw,status,legacy,eol)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (cells[0], n, cells8[1] or None, cells8[2] or None, cells8[3] or None, cells8[4] or None,
+                 cells8[5] or None, cells8[6] or None, cells8[7] or None, len(cells),
+                 json.dumps(cells, ensure_ascii=False), line, status, ",".join(legacy) or None, eol))
+            n_rows += 1
+        else:
+            kind = ("heading" if line.startswith("#") else "blank" if not line.strip()
+                    else "table" if line.startswith("|") else "freeform")
+            con.execute("INSERT INTO legacy (source,line,kind,text,eol) VALUES (?,?,?,?,?)",
+                        (path.name, n, kind, line, eol))
+    record_source(con, path, digest)
+    return n_rows
+
+
+def record_source(con, path, digest):
+    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_path:{path.name}", str(path.resolve())))
+    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_sha256:{path.name}", digest))
+
+
+def import_todo(con, path):
+    text, digest = read_source(path)
+    section = None
+    n_todo = 0
+    for n, (line, eol) in enumerate(split_lines(text), 1):
+        if line.startswith("## "):
+            section = line[3:].strip()
+        m = BOX.match(line)
+        if m:
+            body = m[2]
+            ref = ASK_REF.search(body)
+            grp = GRP.search(body)
+            con.execute("INSERT INTO todo (line,section,checked,body,ask_id,grp,raw,eol) VALUES (?,?,?,?,?,?,?,?)",
+                        (n, section, int(m[1].lower() == "x"), body, ref.group(1) if ref else None,
+                         grp.group(1) if grp else None, line, eol))
+            n_todo += 1
+        else:
+            kind = ("heading" if line.startswith("#") else "blank" if not line.strip()
+                    else "box-unparsed" if re.match(r"^\s*[-*] \[", line) else "prose")
+            con.execute("INSERT INTO legacy (source,line,kind,text,eol) VALUES (?,?,?,?,?)",
+                        (path.name, n, kind, line, eol))
+    record_source(con, path, digest)
+    return n_todo
+
+
+def same_file(a, b):
+    return a.resolve() == b.resolve() or (a.exists() and b.exists() and os.path.samefile(a, b))
+
+
+def unrendered(db):
+    """Names whose DB rows hold edits that build would lose.
+
+    Safe means the DB renders what the source file holds now, or what render last
+    wrote there (what was built, if it never has).
+    """
+    with contextlib.closing(connect(db, readonly=True)) as con:
+        meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
+        lost = []
+        for name in FILES:
+            if f"source_sha256:{name}" not in meta:
+                continue
+            try:
+                now = hashlib.sha256(file_text(con, name).encode("utf-8")).hexdigest()
+            except (Exception, SystemExit):  # an edit render refuses is still an edit
+                lost.append(name)
+                continue
+            base = meta.get(f"rendered_sha256:{name}", meta[f"source_sha256:{name}"])
+            if now not in (base, file_sha(Path(meta[f"source_path:{name}"]))):
+                lost.append(name)
+    return lost
+
+
+def cmd_build(args):
+    src = Path(args.ledger)
+    given = Path(args.db)
+    for name in FILES:
+        if same_file(given, src / name):
+            raise SystemExit(f"build: --db is the source {name}; refused")
+    db = given.resolve()
+    for suffix in ("-wal", "-journal"):  # SQLite would replay it into the new DB
+        if os.path.lexists(f"{db}{suffix}"):
+            raise SystemExit(f"build: {db}{suffix} exists; close the editor holding the DB, then run build again "
+                             "(with no editor open, opening the DB once in sqlite3 and closing it clears a leftover)")
+    if os.path.lexists(db):
+        if db_version(db) is None:
+            raise SystemExit(f"build: {args.db} exists and is not an asks DB made by this tool; refused")
+        lost = [] if args.force else unrendered(db)
+        if lost:
+            raise SystemExit(f"build: {args.db} holds unrendered edits to {', '.join(lost)}; "
+                             "render them first, or pass --force to discard them")
+    db.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=db.parent, prefix=".asksdb-")
+    os.close(fd)
+    try:
+        with contextlib.closing(connect(tmp)) as con:
+            con.executescript(SCHEMA)
+            n_asks = import_asks(con, src / "ASKS.md")
+            n_todo = 0
+            if (src / "OPERATOR_TODO.md").is_file():
+                n_todo = import_todo(con, src / "OPERATOR_TODO.md")
+            con.execute("INSERT INTO meta VALUES ('tool',?)", (TOOL,))
+            con.execute("INSERT INTO meta VALUES ('schema_version',?)", (SCHEMA_VERSION,))
+            con.commit()
+            counts = dict(con.execute("SELECT status, count(*) FROM asks GROUP BY status").fetchall())
+            n_legacy = con.execute("SELECT count(*) FROM legacy").fetchone()[0]
+        os.replace(tmp, db)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    print(f"db {db}: asks {n_asks} {counts} legacy {n_legacy} todo {n_todo}")
+    return 0
+
+
+def esc_cell(c):
+    return c.replace("|", "\\|")
+
+
+def format_row(cells):
+    return "| " + " | ".join(esc_cell(c) for c in cells) + " |"
+
+
+def row_line(r):
+    """One ASKS.md row; an edit that cannot be written faithfully is refused."""
+    where = f"render: ASKS.md line {r['line']}"
+    cells, orig = json.loads(r["cells"]), LED.split_row(r["raw"])
+    for i, col in enumerate(COLUMNS):
+        have = r[col] or ""
+        if have != (orig[i] if i < len(orig) else "") and have != (cells[i] if i < len(cells) else ""):
+            raise SystemExit(f"{where}: column {col} was edited but cells was not; put the same value in cells")
+        if i < len(cells) and cells[i] != (orig[i] if i < len(orig) else "") and cells[i] != have:
+            raise SystemExit(f"{where}: cells changed but column {col} was not; set both")
+    if cells == orig:
+        return r["raw"]
+    if any("\n" in c or "\r" in c for c in cells):
+        raise SystemExit(f"{where}: newline in a cell")
+    line = format_row(cells)
+    if not ROW_ID.match(line) or LED.split_row(line) != cells:
+        raise SystemExit(f"{where}: edited cells would not read back the same")
+    return line
+
+
+def todo_line(r):
+    m = BOX.match(r["raw"])
+    if m and int(m[1].lower() == "x") == r["checked"] and m[2] == r["body"]:
+        return r["raw"]
+    if "\n" in r["body"] or "\r" in r["body"]:
+        raise SystemExit(f"render: OPERATOR_TODO.md line {r['line']}: newline in body")
+    return f"- [{'x' if r['checked'] else ' '}] {r['body']}"
+
+
+def file_text(con, name):
+    items = {}
+    if name == "ASKS.md":
+        for r in con.execute("SELECT * FROM asks"):
+            items[r["line"]] = (row_line(r), r["eol"])
+    else:
+        for r in con.execute("SELECT * FROM todo"):
+            items[r["line"]] = (todo_line(r), r["eol"])
+    for r in con.execute("SELECT line,text,eol FROM legacy WHERE source=?", (name,)):
+        items[r["line"]] = (r["text"], r["eol"])
+    last = max(items, default=0)
+    missing = [n for n in range(1, last + 1) if n not in items]
+    if missing:
+        raise SystemExit(f"render: {name}: no row for lines {missing[:5]}")
+    return "".join("".join(items[n]) for n in range(1, last + 1))
+
+
+@contextlib.contextmanager
+def ledger_lock(path):
+    """The flock asks-open and asks-loop's append take, on the file now at path."""
+    while True:
+        with open(path, "rb") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            # A writer that replaced the file while we waited left us on the old inode.
+            if os.path.samestat(os.fstat(fh.fileno()), os.stat(path)):
+                yield
+                return
+
+
+@contextlib.contextmanager
+def todo_lock():
+    """asks-loop's todo_lock: same path, taken after (never around) the ledger lock."""
+    path = Path(os.environ.get("ASKS_TODO_LOCK") or os.path.expanduser("~/.local/state/tgvnc/todo/lock"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def stage(target, data):
+    """A synced temp file beside target, with its mode, ready for os.replace."""
+    if target.exists():
+        mode = target.stat().st_mode & 0o7777
+    else:
+        mask = os.umask(0)
+        os.umask(mask)
+        mode = 0o666 & ~mask
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fchmod(fh.fileno(), mode)
+            os.fsync(fh.fileno())
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return Path(tmp)
+
+
+def record_rendered(db, meta, targets, data):
+    """Note what reached the source files, so a later build knows those edits are out."""
+    done = [(f"rendered_sha256:{n}", hashlib.sha256(data[n]).hexdigest()) for n, target in targets.items()
+            if target == Path(meta[f"source_path:{n}"])]
+    if done:
+        with contextlib.closing(connect(db)) as con, con:
+            con.executemany("INSERT OR REPLACE INTO meta VALUES (?,?)", done)
+
+
+def cmd_render(args):
+    if db_version(args.db) != SCHEMA_VERSION:
+        raise SystemExit(f"render: {args.db} has no completed build by this version; run build")
+    out = Path(args.out)
+    with contextlib.closing(connect(args.db, readonly=True)) as con:
+        meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
+        names = [n for n in FILES if f"source_sha256:{n}" in meta]
+        data = {n: file_text(con, n).encode("utf-8") for n in names}  # encode all before any write
+    out.mkdir(parents=True, exist_ok=True)
+    targets = {n: (out / n).resolve() for n in names}
+    ledgers = {Path(meta["source_path:ASKS.md"]), targets["ASKS.md"]}
+    locked = []  # one per inode: a second flock on the same file would deadlock
+    for p in sorted(ledgers):
+        if p.exists() and not any(os.path.samefile(p, q) for q in locked):
+            locked.append(p)
+    with contextlib.ExitStack() as locks:
+        for p in locked:
+            locks.enter_context(ledger_lock(p))
+        if "OPERATOR_TODO.md" in names:
+            locks.enter_context(todo_lock())
+        for n in names:
+            # What this DB renders (a half-finished render) or last wrote is ours to overwrite.
+            ok = (meta[f"source_sha256:{n}"], hashlib.sha256(data[n]).hexdigest(), meta.get(f"rendered_sha256:{n}"))
+            if file_sha(Path(meta[f"source_path:{n}"])) not in ok:
+                raise SystemExit(f"render: source {n} changed since build; nothing written. "
+                                 "Building again would lose this DB's unrendered edits (build refuses without --force)")
+            if targets[n].exists() and file_sha(targets[n]) not in ok:
+                raise SystemExit(f"render: {out / n} differs from what was built; nothing written")
+        staged = []
+        try:
+            for n in names:
+                staged.append((stage(targets[n], data[n]), targets[n]))
+            for tmp, target in staged:
+                os.replace(tmp, target)
+            record_rendered(args.db, meta, targets, data)
+        finally:
+            for tmp, _ in staged:
+                tmp.unlink(missing_ok=True)
+    print(f"render {out}: {' '.join(names)}")
+    return 0
+
+
+def run_asks_open(path, extra=()):
+    exe = os.environ.get("ASKS_OPEN_BIN") or shutil.which("asks-open")
+    if not exe:
+        return None
+    try:
+        return subprocess.run([exe, *extra, str(path)], capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def parity(src, out):
+    """asks-open --json and ASKS_OPEN.json/rows_sha256 on the copy vs the rendered copy."""
+    a, b = run_asks_open(src / "ASKS.md", ("--json",)), run_asks_open(out / "ASKS.md", ("--json",))
+    if a is None or b is None:
+        return "SKIP (asks-open not installed or did not run)"
+    if a.returncode or b.returncode:
+        return "FAIL (asks-open --json failed)"
+    if a.stdout != b.stdout:
+        return "FAIL (asks-open --json differs)"
+    for d in (src, out):
+        p = run_asks_open(d / "ASKS.md")
+        if p is None or p.returncode:
+            return "FAIL (asks-open publish on " + str(d) + ")"
+    for name in ("ASKS_OPEN.json", "ASKS_OPEN.sha256"):
+        if (src / name).read_bytes() != (out / name).read_bytes():
+            return f"FAIL ({name} differs)"
+    return "OK (json, ASKS_OPEN.json, rows_sha256 equal)"
+
+
+def cmd_migrate(args):
+    if args.work:
+        return migrate(args, Path(args.work))
+    with tempfile.TemporaryDirectory(prefix="asksdb-") as work:
+        return migrate(args, Path(work))
+
+
+def migrate(args, work):
+    live = Path(args.ledger)
+    src, out = work / "led", work / "out"
+    for d in (src, out):
+        if d.resolve() == live.resolve():
+            raise SystemExit(f"migrate: --work would overwrite the ledger in {d}; refused")
+        d.mkdir(parents=True, exist_ok=True)
+        # A reused --work must not feed an earlier run's files into this one.
+        for name in (*FILES, "ASKS_OPEN.md", "ASKS_OPEN.json", "ASKS_OPEN.sha256"):
+            (d / name).unlink(missing_ok=True)
+    for name in FILES:
+        if (live / name).is_file():
+            shutil.copy2(live / name, src / name)
+    db = work / "asks.sqlite"
+    rc = cmd_build(argparse.Namespace(ledger=src, db=db, force=args.force))
+    if rc:
+        return rc
+    rc = cmd_render(argparse.Namespace(db=db, out=out))
+    if rc:
+        return rc
+    bad = []
+    for name in FILES:
+        if not (src / name).is_file():
+            continue
+        if (src / name).read_bytes() == (out / name).read_bytes():
+            print(f"cmp {name}: OK")
+        else:
+            bad.append(name)
+            print(f"cmp {name}: DIFF")
+    if args.parity:
+        p = parity(src, out)
+        print(f"asks-open parity: {p}")
+        if p.startswith("FAIL"):
+            bad.append("parity")
+    if args.work:
+        print(f"work {work}")
+    return 1 if bad else 0
+
+
+def open_db(path):
+    if db_version(path) is None:
+        raise SystemExit(f"asks.py: no asks DB at {path}; run build")
+    return connect(path, readonly=True)
+
+
+def cmd_open(args):
+    con = open_db(args.db)
+    try:
+        rows = con.execute("SELECT id,line,date,owner,state FROM asks WHERE status='open' ORDER BY line LIMIT ?",
+                           (args.limit or -1,)).fetchall()
+    finally:
+        con.close()
+    for r in rows:
+        print(f"{r['id']:<6} line {r['line']:<4} {r['date'] or '':<10} {r['owner'] or '':<22} {r['state'] or ''}")
+    print(f"{len(rows)} open (legacy-import is not open)")
+    return 0
+
+
+def cmd_counts(args):
+    con = open_db(args.db)
+    try:
+        for status, n in con.execute("SELECT status, count(*) FROM asks GROUP BY status ORDER BY status"):
+            print(f"asks {status}: {n}")
+        for kind, n in con.execute("SELECT kind, count(*) FROM legacy GROUP BY kind ORDER BY kind"):
+            print(f"legacy {kind}: {n}")
+        print(f"todo: {con.execute('SELECT count(*) FROM todo').fetchone()[0]}")
+    finally:
+        con.close()
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build", help="import ASKS.md and OPERATOR_TODO.md into SQLite")
+    b.add_argument("--ledger", required=True)
+    b.add_argument("--db", required=True)
+    b.add_argument("--force", action="store_true", help="discard unrendered edits in the old DB")
+    b.set_defaults(fn=cmd_build)
+    r = sub.add_parser("render", help="write ASKS.md and OPERATOR_TODO.md from SQLite")
+    r.add_argument("--db", required=True)
+    r.add_argument("--out", required=True)
+    r.set_defaults(fn=cmd_render)
+    m = sub.add_parser("migrate", help="copy the ledger, build, render and compare")
+    m.add_argument("--ledger", default=os.environ.get("LAUNCHER_LEDGER") or os.path.expanduser("~/.sessions/launcher-ledger"))
+    m.add_argument("--work")
+    m.add_argument("--force", action="store_true", help="discard unrendered edits in a reused --work DB")
+    m.add_argument("--parity", action="store_true", help="also compare asks-open output")
+    m.set_defaults(fn=cmd_migrate)
+    o = sub.add_parser("open", help="open rows from the database")
+    o.add_argument("--db", required=True)
+    o.add_argument("--limit", type=int, default=15)
+    o.set_defaults(fn=cmd_open)
+    c = sub.add_parser("counts", help="row counts")
+    c.add_argument("--db", required=True)
+    c.set_defaults(fn=cmd_counts)
+    a = p.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
