@@ -327,7 +327,7 @@ mkdir -p "$T/plain-7/art" "$T/plain-7/node_modules/x" "$T/plain-7/.venv/y"
 echo result >"$T/plain-7/art/x"; echo m >"$T/plain-7/node_modules/x/m.js"; echo v >"$T/plain-7/.venv/y/v"
 "$C" reap "$T/plain-7" >/dev/null
 check "reap path: ignored files archived" grep -qx art/x <(tar -tzf "$HOME"/backups/reaped-worktree-ignored/plain-7-*.tgz)
-check "reap path: rebuildable folders left out of the archive" bash -c '! tar -tzf "$1"/backups/reaped-worktree-ignored/plain-7-*.tgz | grep -qE "^(node_modules|\.venv)/"' _ "$HOME"
+check "reap path: rebuildable folders left out of the archive" bash -c '! tar -tzf "$1"/backups/reaped-worktree-ignored/plain-7-*.tgz | grep -E "^(node_modules|\.venv)/" >/dev/null' _ "$HOME"
 for d in a b; do
   mkdir -p "$T/same-$d"; git -C "$T/plain" worktree add -q -b "same-$d" "$T/same-$d/wt" main
   mkdir "$T/same-$d/wt/art"; echo "$d" >"$T/same-$d/wt/art/$d"
