@@ -13,11 +13,14 @@ ledger, then renders both files back and compares them byte-for-byte.
   open    --db FILE [--limit N]          rows with status open (legacy-import excluded)
   counts  --db FILE                     row counts by status and kind
   note ID TEXT --db FILE                 add a dated note to a row's text cell
-  close ID [--receipt TOKEN] --db FILE   set a row's state to CLOSED
+  close ID --receipt TOKEN --db FILE     set a row's state to CLOSED
   add TEXT --db FILE                     new row after the last one; prints its id
 
 note, close and add change the database and re-render the two files it was built
 from in one step: if the render is refused or fails, the edit is undone.
+note and close act only on rows of exactly 8 cells, where the columns are known.
+close keeps the old state text in the words cell: asks-open reads status markers
+in every later cell, so there it could make the row look open again.
 
 Schema: asks(id TEXT, line, date, words, owner, owed_by, state, evidence,
 next_check, ncols, cells JSON, raw, status open|closed|legacy-import, legacy)
@@ -66,6 +69,9 @@ GRP = re.compile(r"\{g:([^}]+)\}")
 # Mirrors asks-open's receipt token (asks-open:13-26); keep the two in step.
 RECEIPT = re.compile(r"receipt:\s*(bus:\d+|(sha|merge):[0-9a-f]{7,40}\b|hash:[0-9a-f]{8,64}\b|keys:\d+|(https?://|/|~/)\S+\s+\d+\s*B\s+[0-9a-f]{7,40}\b)", re.I)
 CLOSED = re.compile(r"^\W*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)", re.I)
+# Mirrors asks-open's STATUS: the words it accepts at the start of a state cell.
+STATE_WORD = re.compile(r"^\W*(OPEN|PARTIAL|PARTLY|DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED"
+                        r"|SENT|DELIVERED|SPAWNED|REOPENED|RELAYED|REPORTED|RECORDED|SWEPT|NOT)", re.I)
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -171,40 +177,58 @@ def db_version(path):
     return meta.get("schema_version") if meta.get("tool") == TOOL else None
 
 
+def row_status(cells, records, line):
+    """(status, legacy marks) of a row: what asks-open says, else the fallback rule."""
+    tail = cells[3:]
+    has_receipt = bool(RECEIPT.search(" ".join(tail)))
+    rec = records.get(line) if records is not None else None
+    if rec is not None:
+        status = "open" if rec.get("open_status") else "closed" if has_receipt else "legacy-import"
+    else:
+        closed = any(CLOSED.match(c) for c in tail) or any(c.startswith("[CLOSED") for c in tail)
+        status = "legacy-import" if closed and not has_receipt else ("closed" if closed else "open")
+    marks = ["merged"] if re.search(r"\bMERGED\b", " ".join(cells), re.I) else []
+    if status == "legacy-import":
+        marks.append("close-no-receipt")
+    return status, ",".join(marks) or None
+
+
+def warn_fallback():
+    print("asks.py: warning: asks-open unavailable or failed; row status uses the fallback rule", file=sys.stderr)
+
+
+def restatus(con):
+    """Set every row's status as a build of the edited ASKS.md would."""
+    with tempfile.TemporaryDirectory(prefix="asksdb-") as d:
+        copy = Path(d) / "ASKS.md"
+        copy.write_bytes(file_text(con, "ASKS.md").encode("utf-8"))
+        records = asks_open_json(copy)
+    if records is None:
+        warn_fallback()
+    for r in con.execute("SELECT line,cells FROM asks").fetchall():
+        con.execute("UPDATE asks SET status=?, legacy=? WHERE line=?",
+                    (*row_status(json.loads(r["cells"]), records, r["line"]), r["line"]))
+
+
 def import_asks(con, path):
     text, digest = read_source(path)
     records = asks_open_json(path)
     if records is None:
-        print("asks.py: warning: asks-open unavailable or failed; row status uses the fallback rule", file=sys.stderr)
+        warn_fallback()
     elif any(r.get("source_sha256", digest) != digest for r in records.values()):
         raise SystemExit(f"build: {path.name} changed while being read; run again")
     n_rows = 0
     for n, (line, eol) in enumerate(split_lines(text), 1):
         if ROW_ID.match(line):
             cells = LED.split_row(line)
-            tail = cells[3:]
-            has_receipt = bool(RECEIPT.search(" ".join(tail)))
-            rec = records.get(n) if records is not None else None
-            if rec is not None:
-                if rec.get("open_status"):
-                    status = "open"
-                else:
-                    status = "closed" if has_receipt else "legacy-import"
-            else:
-                closed = any(CLOSED.match(c) for c in tail) or any(c.startswith("[CLOSED") for c in tail)
-                status = "legacy-import" if closed and not has_receipt else ("closed" if closed else "open")
-            legacy = []
-            if re.search(r"\bMERGED\b", " ".join(cells), re.I):
-                legacy.append("merged")
-            if status == "legacy-import":
-                legacy.append("close-no-receipt")
+            status, legacy = row_status(cells, records, n)
             cells8 = [*cells, *[""] * max(0, 8 - len(cells))]
             con.execute(
                 "INSERT INTO asks (id,line,date,words,owner,owed_by,state,evidence,next_check,ncols,cells,raw,status,legacy,eol)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (cells[0], n, cells8[1] or None, cells8[2] or None, cells8[3] or None, cells8[4] or None,
                  cells8[5] or None, cells8[6] or None, cells8[7] or None, len(cells),
-                 json.dumps(cells, ensure_ascii=False), line, status, ",".join(legacy) or None, eol))
+                 json.dumps(cells, ensure_ascii=False), line, status, legacy, eol))
             n_rows += 1
         else:
             kind = ("heading" if line.startswith("#") else "blank" if not line.strip()
@@ -216,7 +240,7 @@ def import_asks(con, path):
 
 
 def record_source(con, path, digest):
-    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_path:{path.name}", str(path.resolve())))
+    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_path:{path.name}", str(path.absolute())))  # a symlink stays visible
     con.execute("INSERT INTO meta VALUES (?,?)", (f"source_sha256:{path.name}", digest))
 
 
@@ -320,6 +344,11 @@ def format_row(cells):
     return "| " + " | ".join(esc_cell(c) for c in cells) + " |"
 
 
+def multiline(text):
+    """True when str.splitlines() would break text: \\n, \\r, U+2028 and the rest."""
+    return len(f"{text}x".splitlines()) > 1
+
+
 def row_line(r):
     """One ASKS.md row; an edit that cannot be written faithfully is refused."""
     where = f"render: ASKS.md line {r['line']}"
@@ -332,7 +361,7 @@ def row_line(r):
             raise SystemExit(f"{where}: cells changed but column {col} was not; set both")
     if cells == orig:
         return r["raw"]
-    if any("\n" in c or "\r" in c for c in cells):
+    if any(multiline(c) for c in cells if c not in orig):
         raise SystemExit(f"{where}: newline in a cell")
     line = format_row(cells)
     if not ROW_ID.match(line) or LED.split_row(line) != cells:
@@ -344,7 +373,7 @@ def todo_line(r):
     m = BOX.match(r["raw"])
     if m and int(m[1].lower() == "x") == r["checked"] and m[2] == r["body"]:
         return r["raw"]
-    if "\n" in r["body"] or "\r" in r["body"]:
+    if multiline(r["body"]):
         raise SystemExit(f"render: OPERATOR_TODO.md line {r['line']}: newline in body")
     return f"- [{'x' if r['checked'] else ' '}] {r['body']}"
 
@@ -440,10 +469,14 @@ def publish(con, out, replaced):
     for n in names:
         # What this DB renders (a half-finished render) or last wrote is ours to overwrite.
         built = meta[f"source_sha256:{n}"]  # never None: a missing file (file_sha None) must not match
-        ok = (built, hashlib.sha256(data[n]).hexdigest(), meta.get(f"rendered_sha256:{n}", built))
-        if file_sha(Path(meta[f"source_path:{n}"])) not in ok:
+        # Once rendered, the built bytes on the source mean someone reverted an edit: not ours.
+        ok = (meta.get(f"rendered_sha256:{n}", built), hashlib.sha256(data[n]).hexdigest())
+        source = Path(meta[f"source_path:{n}"])
+        if file_sha(source) not in ok:
             raise SystemExit(f"render: source {n} changed since build; nothing written. "
                              "Building again would lose this DB's unrendered edits (build refuses without --force)")
+        if targets[n] != source.resolve():
+            ok = (*ok, built)  # a copy elsewhere may still hold the built bytes
         if targets[n].exists() and file_sha(targets[n]) not in ok:
             raise SystemExit(f"render: {out / n} differs from what was built; nothing written")
     staged = []
@@ -459,7 +492,7 @@ def publish(con, out, replaced):
             tmp.unlink(missing_ok=True)
     # Note what reached the source files, so a later build knows those edits are out.
     for n in names:
-        if targets[n] == Path(meta[f"source_path:{n}"]):
+        if targets[n] == Path(meta[f"source_path:{n}"]).resolve():
             con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
                         (f"rendered_sha256:{n}", hashlib.sha256(data[n]).hexdigest()))
     return names
@@ -485,8 +518,10 @@ def edit_and_render(db, cmd, change):
     """change(con) and the re-render of the source files: both happen or neither does."""
     require_db(db, cmd)
     with contextlib.closing(connect(db, readonly=True)) as con:
-        ledger = con.execute("SELECT value FROM meta WHERE key='source_path:ASKS.md'").fetchone()[0]
-    out = Path(ledger).parent
+        sources = [Path(r[0]) for r in con.execute("SELECT value FROM meta WHERE key GLOB 'source_path:*'")]
+    if any(p.is_symlink() for p in sources) or len({p.parent.resolve() for p in sources}) != 1:
+        raise SystemExit(f"{cmd}: a source is a symlink or the sources are in different folders; nothing written")
+    out = sources[0].parent
     with render_locks(db, out), contextlib.closing(connect(db)) as con:
         con.isolation_level = None
         replaced = []
@@ -497,7 +532,10 @@ def edit_and_render(db, cmd, change):
             con.execute("COMMIT")
         except BaseException:
             for target, old in replaced:  # still locked: put the files back
-                os.replace(stage(target, old), target)
+                if old is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    os.replace(stage(target, old), target)
             con.execute("ROLLBACK")
             raise
     return result
@@ -509,7 +547,7 @@ def one_line(cmd, text):
         text.encode("utf-8")
     except UnicodeEncodeError:
         raise SystemExit(f"{cmd}: text is not valid UTF-8")
-    if not text or "\n" in text or "\r" in text:
+    if not text or multiline(text):
         raise SystemExit(f"{cmd}: text must be one non-empty line")
     return text
 
@@ -522,13 +560,21 @@ def one_row(con, cmd, rid):
     return rows[0]
 
 
-def save_cells(con, line, cells, status, legacy):
+def full_row(con, cmd, rid):
+    """(row, cells) of a row with all 8 cells; on any other length a column may be shifted."""
+    r = one_row(con, cmd, rid)
+    cells = json.loads(r["cells"])
+    if len(cells) != 8:
+        raise SystemExit(f"{cmd}: id {rid} has {len(cells)} cells, not 8, so its columns are unsure; "
+                         "nothing changed, fix the row in ASKS.md and build again")
+    return r, cells
+
+
+def save_cells(con, line, cells):
     """Keep the named columns in step with cells, as row_line requires."""
-    cells8 = [*cells, *[""] * max(0, 8 - len(cells))]
     con.execute(
-        f"UPDATE asks SET {', '.join(f'{c}=?' for c in COLUMNS)}, cells=?, ncols=?, status=?, legacy=? WHERE line=?",
-        (cells[0], *[c or None for c in cells8[1:8]], json.dumps(cells, ensure_ascii=False), len(cells),
-         status, legacy, line))
+        f"UPDATE asks SET {', '.join(f'{c}=?' for c in COLUMNS)}, cells=?, ncols=? WHERE line=?",
+        (cells[0], *[c or None for c in cells[1:8]], json.dumps(cells, ensure_ascii=False), len(cells), line))
 
 
 def today():
@@ -539,11 +585,10 @@ def cmd_note(args):
     text = one_line("note", args.text)
 
     def change(con):
-        r = one_row(con, "note", args.id)
-        cells = json.loads(r["cells"])
-        cells += [""] * (3 - len(cells))
+        r, cells = full_row(con, "note", args.id)
         cells[2] = f"{cells[2]} [{today()}: {text}]".lstrip()
-        save_cells(con, r["line"], cells, r["status"], r["legacy"])
+        save_cells(con, r["line"], cells)
+        restatus(con)
 
     edit_and_render(args.db, "note", change)
     print(f"noted {args.id}")
@@ -551,22 +596,20 @@ def cmd_note(args):
 
 
 def cmd_close(args):
-    receipt = None
-    if args.receipt is not None:
-        receipt = re.sub(r"(?i)^receipt:\s*", "", one_line("close", args.receipt))
-        if not RECEIPT.fullmatch(f"RECEIPT: {receipt}"):
-            raise SystemExit("close: not a receipt token asks-open accepts")
+    receipt = re.sub(r"(?i)^receipt:\s*", "", one_line("close", args.receipt))
+    if not RECEIPT.fullmatch(f"RECEIPT: {receipt}"):
+        raise SystemExit("close: not a receipt token asks-open accepts")
 
     def change(con):
-        r = one_row(con, "close", args.id)
-        cells = json.loads(r["cells"])
-        cells += [""] * (6 - len(cells))
-        cells[5] = f"CLOSED RECEIPT: {receipt}" if receipt else "CLOSED"
-        marks = [m for m in (r["legacy"] or "").split(",") if m and m != "close-no-receipt"]
-        if not receipt:
-            marks.append("close-no-receipt")
-        # Same status a rebuild would give the row.
-        save_cells(con, r["line"], cells, "closed" if receipt else "legacy-import", ",".join(marks) or None)
+        r, cells = full_row(con, "close", args.id)
+        if not STATE_WORD.match(cells[5]):
+            raise SystemExit(f"close: the state cell of id {args.id} does not start with a state word; nothing changed")
+        cells[2] = f"{cells[2]} [{today()} state before close: {cells[5]}]".lstrip()
+        cells[5] = f"CLOSED RECEIPT: {receipt}"
+        save_cells(con, r["line"], cells)
+        restatus(con)
+        if con.execute("SELECT status FROM asks WHERE line=?", (r["line"],)).fetchone()[0] != "closed":
+            raise SystemExit(f"close: asks-open would not read id {args.id} as closed; nothing changed")
 
     edit_and_render(args.db, "close", change)
     print(f"closed {args.id}")
@@ -597,7 +640,8 @@ def cmd_add(args):
             raise SystemExit("add: text would not read back the same")
         con.execute("INSERT INTO asks (id,line,ncols,cells,raw,status,eol) VALUES (?,?,?,?,?,?,?)",
                     (new_id, last + 1, len(cells), "[]", raw, "open", eol))
-        save_cells(con, last + 1, cells, "open", None)
+        save_cells(con, last + 1, cells)
+        restatus(con)
         return new_id
 
     print(edit_and_render(args.db, "add", change))
@@ -745,7 +789,7 @@ def main(argv=None):
             e.add_argument(operand)
         e.add_argument("--db", required=True)
         if name == "close":
-            e.add_argument("--receipt")
+            e.add_argument("--receipt", required=True)
         e.set_defaults(fn=fn)
     a = p.parse_args(argv)
     return a.fn(a)
