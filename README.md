@@ -35,8 +35,9 @@ Commands, receipts and safety rules: [`SKILL.md`](SKILL.md).
 ## Requirements and install
 
 Linux with systemd user services, tmux, jq, git, python3, and the Claude Code CLI on `PATH`.
-Runtime apt packages are listed in `deps/apt.txt`; on Debian/Ubuntu run `scripts/install-deps.sh`, which
-updates the apt index and installs `gh` from GitHub's official apt repository (do not assume a distro package).
+Runtime and test apt packages are declared in `deps/apt.txt`; install them with the command in
+[`deps/README`](deps/README), which updates the apt index first. `scripts/install-deps.sh` does the same
+and also installs `gh` from GitHub's official apt repository (do not assume a distro package).
 
 ```bash
 git clone https://github.com/chimera-defi/claude-remote-session-skill.git
