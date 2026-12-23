@@ -1,3 +1,0 @@
-What the repo is: claude-remote-session-skill, a gstack-compatible Claude Code skill built around the `crss` session manager (`scripts/crss.sh`) that runs long-lived Claude sessions in tmux/Remote Control, plus support tools, systemd units, hooks, tests and docs.
-Test command: `for t in tests/test-*.sh; do bash "$t" || echo "FAILED: $t"; done && shellcheck -S warning scripts/*.sh tests/*.sh` (the same suite CI runs in `.github/workflows/test.yml`).
-Stale README statement: the Layout table claims to list the repo's paths but omits the `docs/` directory (`docs/SWARM_ARCHITECTURE.md`), which exists in the repo.
