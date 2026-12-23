@@ -231,6 +231,13 @@ run build --ledger "$D" --db "$D/db"; chk "rebuild after render and append" 0 "a
 fresh r7; setcell 1 5 DONE; echo appended >>"$D/ASKS.md"
 run render --db "$D/db" --out "$D"; chk "stale render warns of loss" 1 "would lose"
 
+fresh r7; setcell 1 5 A; run render --db "$D/db" --out "$D"; setcell 1 5 B; run render --db "$D/db" --out "$D"
+chk "second edit renders" 0 "render"
+grep -q '^| 1 |.*| B |' "$D/ASKS.md" || { echo "FAIL second edit not in the file"; fail=1; }
+fresh r7; setcell 1 5 A; run render --db "$D/db" --out "$D"; setcell 1 5 OPEN; before=$(sum "$D/db")
+run build --ledger "$D" --db "$D/db"; refused "rebuild over an unrendered revert" "$D/db"
+run render --db "$D/db" --out "$D"; cmp -s "$L/ASKS.md" "$D/ASKS.md" || { echo "FAIL revert not restored"; fail=1; }
+
 for suffix in wal journal; do
   fresh r8; : >"$D/db-$suffix"; before=$(sum "$D/db")
   run build --ledger "$D" --db "$D/db"; refused "build beside a -$suffix" "$D/db"; chk "-$suffix message" 1 "close the editor"
@@ -252,6 +259,10 @@ PY
 grep -q '| DONE |' "$D/ASKS.md" || { echo "FAIL half render: first file not replaced"; fail=1; }
 run render --db "$D/db" --out "$D"; chk "retry after half render" 0 "render"
 grep -qF -- '- [x] first step' "$D/OPERATOR_TODO.md" || { echo "FAIL retry did not finish"; fail=1; }
+
+fresh r10; python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("PRAGMA journal_mode=WAL"); c.close()' "$D/db"
+run counts --db "$D/db"; eq "no WAL leftover after counts" "$(find "$D" -name 'db-*')" ""
+run build --ledger "$D" --db "$D/db"; chk "rebuild of a WAL-mode DB" 0 "asks 9"
 
 for cmd in open counts; do
   run "$cmd" --db "$T/absent.db"; chk "$cmd on a missing DB" 1 "no asks DB"

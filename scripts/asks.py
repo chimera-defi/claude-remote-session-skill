@@ -140,7 +140,9 @@ def asks_open_json(path):
 
 def connect(path, readonly=False):
     if readonly:
-        con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+        # Not mode=ro: that leaves -wal/-shm behind on a WAL DB, which build then refuses.
+        con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=rw", uri=True)
+        con.execute("PRAGMA query_only=ON")
     else:
         con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
@@ -243,8 +245,8 @@ def same_file(a, b):
 def unrendered(db):
     """Names whose DB rows hold edits that build would lose.
 
-    Safe means the DB still renders what was built, what the source file holds
-    now, or what render last wrote to the source.
+    Safe means the DB renders what the source file holds now, or what render last
+    wrote there (what was built, if it never has).
     """
     with contextlib.closing(connect(db, readonly=True)) as con:
         meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
@@ -257,8 +259,8 @@ def unrendered(db):
             except (Exception, SystemExit):  # an edit render refuses is still an edit
                 lost.append(name)
                 continue
-            if now not in (meta[f"source_sha256:{name}"], file_sha(Path(meta[f"source_path:{name}"])),
-                           meta.get(f"rendered_sha256:{name}")):
+            base = meta.get(f"rendered_sha256:{name}", meta[f"source_sha256:{name}"])
+            if now not in (base, file_sha(Path(meta[f"source_path:{name}"]))):
                 lost.append(name)
     return lost
 
@@ -272,7 +274,8 @@ def cmd_build(args):
     db = given.resolve()
     for suffix in ("-wal", "-journal"):  # SQLite would replay it into the new DB
         if os.path.lexists(f"{db}{suffix}"):
-            raise SystemExit(f"build: {db}{suffix} exists; close the editor holding the DB, then run build again")
+            raise SystemExit(f"build: {db}{suffix} exists; close the editor holding the DB, then run build again "
+                             "(with no editor open, opening the DB once in sqlite3 and closing it clears a leftover)")
     if os.path.lexists(db):
         if db_version(db) is None:
             raise SystemExit(f"build: {args.db} exists and is not an asks DB made by this tool; refused")
@@ -429,8 +432,8 @@ def cmd_render(args):
         if "OPERATOR_TODO.md" in names:
             locks.enter_context(todo_lock())
         for n in names:
-            # What this DB renders is accepted too, so a half-finished render can be retried.
-            ok = (meta[f"source_sha256:{n}"], hashlib.sha256(data[n]).hexdigest())
+            # What this DB renders (a half-finished render) or last wrote is ours to overwrite.
+            ok = (meta[f"source_sha256:{n}"], hashlib.sha256(data[n]).hexdigest(), meta.get(f"rendered_sha256:{n}"))
             if file_sha(Path(meta[f"source_path:{n}"])) not in ok:
                 raise SystemExit(f"render: source {n} changed since build; nothing written. "
                                  "Building again would lose this DB's unrendered edits (build refuses without --force)")
