@@ -1,0 +1,9 @@
+# Runtime packages available in stock Debian/Ubuntu repositories.
+# gh is installed separately from the official GitHub CLI repository by
+# scripts/install-deps.sh (it is not present in every supported release).
+ca-certificates
+curl
+git
+jq
+python3
+tmux

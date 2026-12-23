@@ -33,6 +33,8 @@ Commands, receipts and safety rules: [`SKILL.md`](SKILL.md).
 ## Requirements and install
 
 Linux with systemd user services, tmux, jq, git, python3, and the Claude Code CLI on `PATH`.
+Runtime apt packages are listed in `deps/apt.txt`; on Debian/Ubuntu run `scripts/install-deps.sh`, which
+updates the apt index and installs `gh` from GitHub's official apt repository (do not assume a distro package).
 
 ```bash
 git clone https://github.com/chimera-defi/claude-remote-session-skill.git
@@ -52,7 +54,7 @@ sessions; the session is listed under the title in `crss ls` ([names](SKILL.md#c
 |---|---|
 | `CLAUDE.md` (`AGENTS.md` is a symlink to it) | agents working on this repo: what done means, anti-patterns, deploy table |
 | `SKILL.md` | spawning and operating sessions |
-| `scripts/` | `crss.sh`; `crss-ledger.py` for ledger queries; `costate`; `coland`; `crss-compat.sh` for the old command names; `install.sh`; `cf2.py`, `pre_wake_filter.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
+| `scripts/` | `crss.sh`; `crss-ledger.py` for ledger queries; `costate`; `coland`; `crss-compat.sh` for the old command names; `install.sh`; `install-deps.sh`; `cf2.py`, `pre_wake_filter.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
 | `systemd/` | units and timers for `crss-up`, `workspace-audit`, `workspace-audit-procs`, `pr-watch` |
 | `hooks/` | the Chrome-tabs `Stop` hook, the PreToolUse guards (`guards/`), and the Telegram approval plugin prototype |
 | `.claude/commands/` | the `/create-session` slash command |
