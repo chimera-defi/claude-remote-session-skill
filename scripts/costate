@@ -3,13 +3,15 @@
 
     costate [MAILBOX...]
 
-Prints bus seq and unacked counts per mailbox, the open-ask count and newest
+Prints message number and unacked counts per mailbox, the open-ask count and newest
 ask id, and the number of READY swarm branches. Replaces dumping ASKS.md,
 TASKS.md and the bus CLI to find a few rows.
 
-Env: COSTATE_MAILBOXES (default "co-orch-1214 co-orch-1129"), COORD_DB,
-LAUNCHER_LEDGER, COSTATE_STATE_ROOT (default ~/.sessions),
-COSTATE_LAND_READY (default swarm/land_ready.py).
+Settings, each from the environment, else from crss.env ($CRSS_CONFIG, default
+$CRSS_HOME/crss.env): COSTATE_MAILBOXES (space-separated mailboxes, no default),
+COORD_DB (default $CRSS_AUDIT_BUS_DIR/state/state.sqlite when that is set, else
+$CRSS_HOME/state.sqlite), LAUNCHER_LEDGER, COSTATE_STATE_ROOT (default
+~/.sessions), COSTATE_LAND_READY (default <LAUNCHER_LEDGER>/swarm/land_ready.py).
 """
 import json
 import os
@@ -23,11 +25,33 @@ from pathlib import Path
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 H = os.path.expanduser("~")
-DB = Path(os.environ.get("COORD_DB") or f"{H}/agent-host-chat-control/state/state.sqlite")
-LEDGER = Path(os.environ.get("LAUNCHER_LEDGER") or f"{H}/.sessions/launcher-ledger")
-STATE_ROOT = Path(os.environ.get("COSTATE_STATE_ROOT") or f"{H}/.sessions")
-LAND_READY = os.environ.get("COSTATE_LAND_READY") or f"{H}/.sessions/launcher-ledger/swarm/land_ready.py"
-MAILBOXES = (os.environ.get("COSTATE_MAILBOXES") or "co-orch-1214 co-orch-1129").split()
+CRSS_HOME = Path(os.environ.get("CRSS_HOME") or f"{os.environ.get('XDG_CONFIG_HOME') or H + '/.config'}/crss")
+KEYS = ("COSTATE_MAILBOXES", "COORD_DB", "CRSS_AUDIT_BUS_DIR", "LAUNCHER_LEDGER", "COSTATE_STATE_ROOT", "COSTATE_LAND_READY")
+
+
+def settings():
+    """KEYS from the environment, else from crss.env. That file is shell, so bash sources it, as crss does."""
+    env = {k: os.environ.get(k) or "" for k in KEYS}
+    cfg = os.environ.get("CRSS_CONFIG") or str(CRSS_HOME / "crss.env")
+    if all(env.values()) or not os.path.isfile(cfg):
+        return env
+    script = '. "$COSTATE_CFG" >/dev/null 2>&1; printf "%s\\0" ' + " ".join(f'"${{{k}:-}}"' for k in KEYS)
+    try:
+        p = subprocess.run(["bash", "-c", script], env={**os.environ, "COSTATE_CFG": cfg},
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return env
+    found = p.stdout.split("\0")[:-1]
+    return {k: env[k] or v for k, v in zip(KEYS, found)} if len(found) == len(KEYS) else env
+
+
+CONF = settings()
+BUS = CONF["CRSS_AUDIT_BUS_DIR"]
+DB = Path(CONF["COORD_DB"] or (f"{BUS}/state/state.sqlite" if BUS else CRSS_HOME / "state.sqlite"))
+LEDGER = Path(CONF["LAUNCHER_LEDGER"] or f"{H}/.sessions/launcher-ledger")
+STATE_ROOT = Path(CONF["COSTATE_STATE_ROOT"] or f"{H}/.sessions")
+LAND_READY = CONF["COSTATE_LAND_READY"] or str(LEDGER / "swarm/land_ready.py")
+MAILBOXES = CONF["COSTATE_MAILBOXES"].split()
 
 
 def seq_of(name):

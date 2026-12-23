@@ -4,7 +4,7 @@ The tool and these docs are public and generic. Everything host-specific (operat
 channel, project index, which model fills which role) lives outside the repo in the overlay folder.
 `CRSS_HOME` is the name the docs and tests use for that folder, by default
 `${XDG_CONFIG_HOME:-$HOME/.config}/crss`. `crss` itself never reads `CRSS_HOME`, only `$CRSS_CONFIG`
-(`scripts/workspace-audit.py` reads it for `tool-index.md`):
+(`scripts/workspace-audit.py` reads it for `tool-index.md`, `scripts/costate` for its defaults):
 
 - `local.md`: prose for a human or agent to read before spawning or writing a kickoff. No script
   reads it; an always-on rules pointer loads it.
@@ -75,6 +75,16 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CLAUDE_SESSION_MODEL` | `crss-compat` | if set, `new-session` launches with this model instead of the one its tier picks |
 | `CRSS_BIN` | `crss-compat` | path of the `crss` script it calls (the `crss` next to it) |
 | `CRSS_WORKSPACE` | `crss-compat` | base folder `new-session` resolves a folder name under (`~/workspace`) |
+
+`costate` takes these from the environment, else from `crss.env`:
+
+| Variable | Effect (default) |
+|---|---|
+| `COSTATE_MAILBOXES` | space-separated mailboxes a bare `costate` shows (none) |
+| `COORD_DB` | bus database (`$CRSS_AUDIT_BUS_DIR/state/state.sqlite` when that is set, else `$CRSS_HOME/state.sqlite`) |
+| `LAUNCHER_LEDGER` | ledger folder with `ASKS_OPEN.json` (`~/.sessions/launcher-ledger`) |
+| `COSTATE_STATE_ROOT` | folder with `MAILBOX/bus.seq` files (`~/.sessions`) |
+| `COSTATE_LAND_READY` | script that prints the READY rows (`$LAUNCHER_LEDGER/swarm/land_ready.py`) |
 
 ## Swarm routing (`$CRSS_HOME/routing.json`)
 

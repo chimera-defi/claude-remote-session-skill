@@ -25,6 +25,7 @@ crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parke
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME [--force]          kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume)
+crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; manual only)
 crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
@@ -32,7 +33,7 @@ crss asks --open [--owner X] [--id N|6xx] [--limit N]   open asks from ASKS_OPEN
 crss fleet --mine [--owner X] [--limit N]   open fleet tasks assigned to this session
 crss repeats --desk P [--limit N]           repeated operator rules for a desk (P/K/S/F)
 crss tool NAME                              rows of tool-index.md matching NAME
-crss review BRANCH                 queue an rv-<id> swarm review brief for a branch ahead of base with a reviewable diff
+crss review BRANCH                 queue an rv-<id> swarm review brief for a checked-out branch ahead of base with a reviewable diff
 crss lanes                                  lanes, caps and meters from routing.json and swarm METERS.md, one line per lane
 crss lint-brief FILE                        run swarm lint-brief and card-lint --limits on a brief, print hits
 crss notify add PREFIX [--to MAILBOX] | ls | rm PREFIX   swarm notify watches (landed_notify)
@@ -620,16 +621,18 @@ P
 
 # pid of a live claude holding session id SID under any tmux server (or none): a second copy on the
 # same transcript forks the conversation. Session records name the id; kill -0 drops stale ones.
-live_sid() { # SID
-  python3 - "$HOME/.claude/sessions" "$1" <<'PY'
+live_sid() { # SID [WT]: pid of a live claude with this session id, or one working inside WT (the recorded id can be old)
+  python3 - "$HOME/.claude/sessions" "$1" "${2:-}" <<'PY'
 import glob, json, os, re, sys
+wt = os.path.realpath(sys.argv[3]) if sys.argv[3] else ""
+def inside(d): return bool(wt) and isinstance(d, str) and (os.path.realpath(d) + "/").startswith(wt + "/")
 for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
     if not os.path.isfile(f): continue
     try:
         with open(f) as fh: j = json.load(fh)
     except (OSError, ValueError):
         continue
-    if not isinstance(j, dict) or j.get("sessionId") != sys.argv[2]: continue
+    if not isinstance(j, dict) or not (j.get("sessionId") == sys.argv[2] or inside(j.get("cwd"))): continue
     p = j.get("pid")
     if isinstance(p, bool) or p is None: continue
     p = str(p)
@@ -1087,8 +1090,57 @@ cmd_restart() {
   return $rc
 }
 
+mark_reaped() { sed -i '$a REAPED=1' "$(envf "$1")"; } # the timer's crss up skips a marked session, _loop ends on one
+unmark_reaped() { sed -i '/^REAPED=/d' "$(envf "$1")"; }
+
+# the one way a session and its worktree go away (crss reap, crss gc); caller has run load.
+# Returns 1 with a "kept" line, the env file still there and marked, when the worktree stays
+reap_session() { # NAME
+  local n=$1 gd ig a sz tmp='' p s
+  # stop the session before looking at its worktree: a running claude could still write files that the
+  # removal deletes. The env file stays, marked so the timer does not restart it, until the worktree is
+  # gone: a kept worktree must stay reapable
+  sync_sid "$n"; p=$(cpid "$n")
+  [ -n "$REAPED" ] || mark_reaped "$n" || { echo "kept $n: cannot write its state file"; return 1; }
+  if [ -n "$WT" ] && [ -d "$WT" ]; then
+    tm kill-session -t "=ah_$n" 2>/dev/null || true
+    if [ -n "$p" ]; then
+      for _ in $(seq 40); do kill -0 "$p" 2>/dev/null || break; sleep 0.25; done
+      if kill -0 "$p" 2>/dev/null; then echo "kept $WT: claude $p is still running"; return 1; fi
+    fi
+    p=$(live_sid "$SID" "$WT") || { echo "kept $WT: could not look for a running claude"; return 1; }
+    if [ -n "$p" ]; then echo "kept $WT: claude $p is still running"; return 1; fi
+    s=$(git -C "$WT" status --porcelain) || { echo "kept $WT: git status failed"; return 1; }
+    if [ -n "$s" ]; then echo "kept $WT: uncommitted or untracked files"; return 1; fi
+    s=$(git -C "$WT" log HEAD --not --remotes --oneline) || { echo "kept $WT: git log failed"; return 1; }
+    if [ -n "$s" ]; then echo "kept $WT: commits not on any remote"; return 1; fi
+    # git worktree remove deletes ignored files (an artifacts/ folder was lost this way): archive them first
+    ig=$(mktemp) || { echo "kept $WT: no temp file"; return 1; }
+    git -C "$WT" ls-files -z -o -i --exclude-standard >"$ig" || { rm -f -- "$ig"; echo "kept $WT: could not list ignored files"; return 1; }
+    if [ -s "$ig" ]; then
+      sz=$(cd -- "$WT" && xargs -0 -a "$ig" stat -c %s -- | awk '{s+=$1} END {print s+0}') || sz=''
+      a=$HOME/backups/reaped-worktree-ignored/$n-$(date -u +%Y%m%dT%H%M%SZ).tgz
+      if [ -n "$sz" ] && [ "$sz" -le 2147483648 ] && mkdir -p -- "${a%/*}" &&
+        tmp=$(mktemp "${a%/*}/.$n.XXXXXX.tgz") &&
+        ( umask 077; tar -C "$WT" --null -T "$ig" -czf "$tmp" ) &&
+        chmod 600 -- "$tmp" && mv -fT -- "$tmp" "$a"; then
+        rm -f -- "$ig"; echo "archived ignored files to $a"
+      else
+        [ -z "$tmp" ] || rm -f -- "$tmp"
+        rm -f -- "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 1
+      fi
+    fi
+    rm -f -- "$ig"
+    gd=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir) || { echo "kept $WT: could not find its repository"; return 1; }
+    git -C "$gd" worktree remove -- "$WT" || { echo "kept $WT: could not remove worktree"; return 1; }
+    echo "removed $WT (branch kept)"
+  fi
+  rm -f -- "$(envf "$n")" "$CRSS_STATE/$n.brief"
+  tm kill-session -t "=ah_$n" 2>/dev/null || true
+}
+
 cmd_reap() {
-  local n=${1:-} force='' gd ig a sz tmp='' p
+  local n=${1:-} force=''
   shift || true
   while [ $# -gt 0 ]; do
     case $1 in
@@ -1099,43 +1151,85 @@ cmd_reap() {
   done
   load "$n"
   if working "$n" && [ -z "$force" ]; then die "$n is busy (use --force)"; fi
-  if [ -n "$WT" ] && [ -d "$WT" ]; then
-    # stop the session before looking at its worktree: a running claude could still write files that the
-    # removal deletes. The env file stays, marked so the timer does not restart it, until the worktree is
-    # gone: a kept worktree must stay reapable
-    sync_sid "$n"; p=$(cpid "$n")
-    [ -n "$REAPED" ] || sed -i '$a REAPED=1' "$(envf "$n")"
-    tm kill-session -t "=ah_$n" 2>/dev/null || true
-    if [ -n "$p" ]; then
-      for _ in $(seq 40); do kill -0 "$p" 2>/dev/null || break; sleep 0.25; done
-      if kill -0 "$p" 2>/dev/null; then echo "kept $WT: claude $p is still running"; return 0; fi
+  if reap_session "$n"; then echo "$n: reaped"; fi # kept is not an error: reap again later
+}
+
+transcript_age() { # SID
+  local f m
+  f=$(transcript_of "$1")
+  [ -n "$f" ] || return 0
+  m=$(date -r "$f" +%s 2>/dev/null) || return 0
+  echo $(($(date +%s) - m))
+}
+age_text() { # SECONDS
+  local s=${1:-}
+  if [ -z "$s" ]; then echo '-'
+  elif [ "$s" -lt 3600 ]; then echo "$((s / 60))m"
+  elif [ "$s" -lt 86400 ]; then echo "$((s / 3600))h"
+  else echo "$((s / 86400))d"; fi
+}
+worktree_state() { # WT
+  local w=${1:-}
+  [ -n "$w" ] || { echo 'no worktree'; return 0; }
+  [ -d "$w" ] || { echo 'missing'; return 0; }
+  git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo 'not git'; return 0; }
+  [ -z "$(git -C "$w" status --porcelain 2>/dev/null)" ] || { echo 'dirty'; return 0; }
+  [ -z "$(git -C "$w" log HEAD --not --remotes --oneline 2>/dev/null)" ] || { echo 'unpushed'; return 0; }
+  echo 'clean'
+}
+
+# manual only: never called from a unit or timer. A down session is not garbage because crss up
+# revives every state file with no tmux session. Default is a listing; --reap needs --days N.
+GC_MARKED=''
+gc_unmark() { [ -z "$GC_MARKED" ] || unmark_reaped "$GC_MARKED" 2>/dev/null || true; GC_MARKED=''; }
+cmd_gc() {
+  local reap='' days='' n age ws live
+  # an interrupt or a closed output pipe must not leave gc's own mark on a session it keeps
+  trap gc_unmark EXIT; trap 'exit 130' HUP INT PIPE TERM
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --reap) reap=1; shift ;;
+      --days) [ $# -ge 2 ] || die "gc: --days needs a number"; days=$2; shift 2 ;;
+      --days=*) days=${1#*=}; shift ;;
+      --force) die "gc: --force is not supported; gc keeps dirty or unpushed worktrees" ;;
+      -*) die "gc: unknown option: $1" ;;
+      *) die "gc: unexpected argument: $1" ;;
+    esac
+  done
+  [ -z "$reap" ] || [ -n "$days" ] || die "gc: --reap needs --days N"
+  [ -z "$days" ] || [[ $days =~ ^[0-9]{1,9}$ ]] || die "gc: bad --days: $days"
+  for n in $(names); do
+    [ "$(load "$n" >/dev/null 2>&1 && echo ok)" = ok ] || { echo "$n: bad env file, skipped" >&2; continue; }
+    load "$n"
+    tm has-session -t "=ah_$n" 2>/dev/null && continue # up: not garbage
+    live=$(live_sid "$SID" "$WT")
+    [ -z "$live" ] || continue # a claude outside tmux still owns it
+    age=$(transcript_age "$SID")
+    ws=$(worktree_state "$WT")
+    if [ -z "$reap" ]; then
+      printf '%-16s %-5s %-6s %s\n' "$n" down "$(age_text "$age")" "$ws"
+      continue
     fi
-    if [ -n "$(git -C "$WT" status --porcelain)" ]; then echo "kept $WT: uncommitted or untracked files"; return 0; fi
-    if [ -n "$(git -C "$WT" log HEAD --not --remotes --oneline)" ]; then echo "kept $WT: commits not on any remote"; return 0; fi
-    # git worktree remove deletes ignored files (an artifacts/ folder was lost this way): archive them first
-    ig=$(mktemp); git -C "$WT" ls-files -z -o -i --exclude-standard >"$ig"
-    if [ -s "$ig" ]; then
-      sz=$(cd -- "$WT" && xargs -0 -a "$ig" stat -c %s -- | awk '{s+=$1} END {print s+0}')
-      a=$HOME/backups/reaped-worktree-ignored/$n-$(date -u +%Y%m%dT%H%M%SZ).tgz
-      tmp=''
-      if [ "$sz" -le 2147483648 ] && mkdir -p -- "${a%/*}" &&
-        tmp=$(mktemp "${a%/*}/.$n.XXXXXX.tgz") &&
-        ( umask 077; tar -C "$WT" --null -T "$ig" -czf "$tmp" ) &&
-        chmod 600 -- "$tmp" && mv -fT -- "$tmp" "$a"; then
-        rm -f -- "$ig"; echo "archived ignored files to $a"
-      else
-        [ -z "$tmp" ] || rm -f -- "$tmp"
-        rm -f -- "$ig"; echo "kept $WT: ignored files over 2 GB or not archived"; return 0
-      fi
+    # transcript age is the only gate: a missing DIR may be an unmounted disk or a moved checkout
+    if [ -z "$age" ]; then echo "$n: kept (no transcript, age unknown)"; continue; fi
+    if [ "$age" -le $((10#$days * 86400)) ]; then
+      echo "$n: kept (idle $(age_text "$age"), not over $days days)"
+      continue
     fi
-    rm -f -- "$ig"
-    gd=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir) || { echo "kept $WT: could not find its repository"; return 0; }
-    git -C "$gd" worktree remove -- "$WT" || { echo "kept $WT: could not remove worktree"; return 0; }
-    echo "removed $WT (branch kept)"
-  fi
-  rm -f -- "$(envf "$n")" "$CRSS_STATE/$n.brief"
-  tm kill-session -t "=ah_$n" 2>/dev/null || true
-  echo "$n: reaped"
+    case $ws in dirty | unpushed | 'not git') echo "$n: kept (worktree not removable): $ws"; continue ;; esac
+    # the timer's crss up may be starting it right now. Mark first, then look again: a start after the mark
+    # ends at once in _loop, one before it shows here. A session gc keeps gets its unmarked state back
+    if [ -z "$REAPED" ]; then
+      GC_MARKED=$n
+      mark_reaped "$n" || { gc_unmark; echo "$n: kept (cannot write its state file)"; continue; }
+      REAPED=1
+    fi
+    if tm has-session -t "=ah_$n" 2>/dev/null || [ -n "$(live_sid "$SID" "$WT")" ]; then
+      gc_unmark; echo "$n: kept (started meanwhile)"; continue
+    fi
+    if reap_session "$n"; then GC_MARKED=''; echo "$n: reaped (idle $(age_text "$age"))"
+    else gc_unmark; echo "$n: kept (worktree not removable)"; fi
+  done
 }
 
 
@@ -1145,6 +1239,7 @@ cmd_review() {
   [ -n "$arg" ] || die "review: usage: crss review BRANCH"
   top=$(git -C . rev-parse --show-toplevel 2>/dev/null) || die "review: not in a git repository"
   command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "review: swarm CLI not found (set CRSS_SWARM)"
+  if [ "$arg" = HEAD ]; then arg=$(git -C "$top" symbolic-ref -q --short HEAD) || die "review: HEAD is detached, name a branch"; fi
   if git -C "$top" show-ref --verify --quiet "refs/heads/$arg"; then br=$arg
   elif git -C "$top" show-ref --verify --quiet "refs/heads/session/$arg"; then br="session/$arg"
   elif git -C "$top" rev-parse --verify -q "$arg" >/dev/null 2>&1; then br=$arg
@@ -1154,7 +1249,8 @@ cmd_review() {
     /^$/ { wt = ""; next }
     $0 == want { print wt; exit }
   ')
-  [ -n "$path" ] || path=$top
+  # the brief says "commits X..HEAD in this repo": HEAD there must be the branch, never the caller's checkout
+  [ -n "$path" ] && [ -d "$path" ] || die "review: $br is not checked out (add a worktree for it first)"
   for b in origin/main origin/master main master; do
     if git -C "$top" rev-parse --verify -q "$b" >/dev/null 2>&1; then base=$b; break; fi
   done
@@ -1192,8 +1288,10 @@ cmd_lanes() {
 import json, sys
 routing, meters = sys.argv[1], sys.argv[2]
 try:
-    lanes = json.load(open(routing)).get("lanes", {})
-except (OSError, ValueError) as e:
+    lanes = json.load(open(routing))
+    lanes = lanes.get("lanes", {}) if isinstance(lanes, dict) else None
+    if not isinstance(lanes, dict): raise ValueError("lanes is not an object")
+except (OSError, ValueError, RecursionError) as e:
     print(f"crss: lanes: cannot read {routing}: {e}", file=sys.stderr); sys.exit(1)
 latest = {}
 try:
@@ -1403,6 +1501,7 @@ case $c in
   send) cmd_send "$@" ;;
   restart) cmd_restart "$@" ;;
   reap) cmd_reap "$@" ;;
+  gc) cmd_gc "$@" ;;
   fable) cmd_fable "$@" ;;
   review) cmd_review "$@" ;;
   lanes) cmd_lanes "$@" ;;

@@ -16,7 +16,7 @@ git -C "$R" checkout -qb lane1; echo a > "$R/a"; git -C "$R" add a; git -C "$R" 
 git -C "$R" checkout -q main; git -C "$R" checkout -qb lane2; echo b > "$R/b"; git -C "$R" add b; git -C "$R" commit -qm b
 git -C "$R" checkout -q main
 S="$T/swarm"; mkdir -p "$S"
-[ -f "$HOME/.sessions/launcher-ledger/swarm/land_ready.py" ] && cp "$HOME/.sessions/launcher-ledger/swarm/land_ready.py" "$S/" || echo "note: land_ready.py absent, ImportError fallback tested"
+# no land_ready.py here, so this part tests the plain landed.txt fallback, the same on every host
 
 out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t1 lane1 lane2 --local 2>&1); rc=$?
 [ "$rc" = 0 ] || fail "exit $rc: $out"
@@ -76,6 +76,29 @@ out=$(COLAND_SWARM="$S" COLAND_TEST=true PATH="$T:$PATH" FAKE_PR_STATE=MERGED "$
 grep -q 'RECEIPT: coland PR merged' <<<"$out" || fail "merged PR receipt missing"
 grep -qx lane4 "$S/landed.txt" || fail "lane4 not marked landed after merge"
 [ ! -e "$S/work/coland-t5" ] || fail "merged PR worktree not removed"
+
+# with a land_ready.py, coland names the repo and the base that has the lanes, and reports a refused mark
+cat > "$S/land_ready.py" <<'PY'
+import os
+LANDED_F, LANDED = None, set()
+def mark_landed(br, repo=None, main=None):
+    with open(os.environ["MARK_LOG"], "a") as f: f.write(f"{br} {repo} {main}\n")
+    return br != "lane6"
+PY
+export MARK_LOG="$T/marks"
+for l in lane5 lane6 lane7; do
+  git -C "$R" checkout -qb "$l" main; echo "$l" > "$R/$l"; git -C "$R" add "$l"; git -C "$R" commit -qm "$l"
+done
+git -C "$R" checkout -q main
+out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t6 lane5 lane6 --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "land_ready exit $rc: $out"
+grep -qx "lane5 $R main" "$MARK_LOG" || fail "land_ready not given repo and base: $(cat "$MARK_LOG")"
+grep -q 'not marked for lane6' <<<"$out" || fail "refused mark not reported: $out"
+grep -q 'not marked for lane5' <<<"$out" && fail "accepted mark reported as refused"
+git -C "$R" push -q origin main
+out=$(COLAND_SWARM="$S" COLAND_TEST=true PATH="$T:$PATH" FAKE_PR_STATE=MERGED "$C" "$R" main t7 lane7 --pr 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "land_ready PR exit $rc: $out"
+grep -qx "lane7 $R origin/main" "$MARK_LOG" || fail "PR landing not proved on origin/main: $(cat "$MARK_LOG")"
 
 [ "$F" = 0 ] && echo "PASS test-coland"
 exit "$F"
