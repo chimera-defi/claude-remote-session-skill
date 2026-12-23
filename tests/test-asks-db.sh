@@ -478,4 +478,13 @@ else
   echo "skip live ledger migrate (no ledger at LAUNCHER_LEDGER)"
 fi
 
+# render --out refuses a symlinked target: the write would go through it.
+D2=$T/symr; L2=$T/symled; rm -rf "$D2" "$L2"; mkdir -p "$D2/real" "$L2"
+cp "$L/ASKS.md" "$L2/ASKS.md"; cp "$L/OPERATOR_TODO.md" "$L2/OPERATOR_TODO.md" 2>/dev/null || true
+python3 "$A" build --ledger "$L2" --db "$T/symdb.sqlite" >/dev/null
+cp "$L2/ASKS.md" "$D2/real/victim.md"; ln -s "$D2/real/victim.md" "$D2/ASKS.md"
+OUT=$(ASKS_TODO_LOCK="$ASKS_TODO_LOCK" python3 "$A" render --db "$T/symdb.sqlite" --out "$D2" 2>&1); RC=$?
+chk "render refuses a symlinked target" 1 "is a symlink"
+cmp -s "$D2/real/victim.md" "$L2/ASKS.md" || { echo "FAIL victim rewritten through symlink"; fail=1; }
+
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi

@@ -299,6 +299,8 @@ def unrendered(db):
 def cmd_build(args):
     src = Path(args.ledger)
     given = Path(args.db)
+    if given.is_symlink():
+        raise SystemExit(f"build: --db {args.db} is a symlink; refused")
     for name in FILES:
         if same_file(given, src / name):
             raise SystemExit(f"build: --db is the source {name}; refused")
@@ -463,6 +465,9 @@ def publish(con, out, replaced):
     """
     meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
     names = [n for n in FILES if f"source_sha256:{n}" in meta]
+    for n in names:
+        if (out / n).is_symlink():  # resolve() below would write through it
+            raise SystemExit(f"render: {out / n} is a symlink; nothing written")
     data = {n: file_text(con, n).encode("utf-8") for n in names}  # encode all before any write
     out.mkdir(parents=True, exist_ok=True)
     targets = {n: (out / n).resolve() for n in names}
@@ -516,6 +521,8 @@ def cmd_render(args):
 
 def edit_and_render(db, cmd, change):
     """change(con) and the re-render of the source files: both happen or neither does."""
+    if Path(db).is_symlink():
+        raise SystemExit(f"{cmd}: --db is a symlink; refused")
     require_db(db, cmd)
     with contextlib.closing(connect(db, readonly=True)) as con:
         sources = [Path(r[0]) for r in con.execute("SELECT value FROM meta WHERE key GLOB 'source_path:*'")]
@@ -604,6 +611,8 @@ def cmd_close(args):
 
     def change(con):
         r, cells = full_row(con, "close", args.id)
+        if "|" in cells[5]:
+            raise SystemExit(f"close: the state cell of id {args.id} contains a pipe; fix the row in ASKS.md and build again")
         if not STATE_WORD.match(cells[5]):
             raise SystemExit(f"close: the state cell of id {args.id} does not start with a state word; nothing changed")
         cells[2] = f"{cells[2]} [{today()} state before close: {cells[5]}]".lstrip()
