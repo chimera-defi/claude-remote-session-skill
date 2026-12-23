@@ -72,7 +72,7 @@ def base_worktree(repo, base):
     return None
 
 
-def mark_landed(branches):
+def mark_landed(branches, repo, base):
     p = SWARM / "landed.txt"
     sys.path.insert(0, str(SWARM))
     try:
@@ -91,7 +91,8 @@ def mark_landed(branches):
     land_ready.LANDED_F = p
     land_ready.LANDED = set(p.read_text(encoding="utf-8").split()) if p.exists() else set()
     for b in branches:
-        land_ready.mark_landed(b)
+        if land_ready.mark_landed(b, str(repo), base) is False:
+            print(f"coland: landed.txt not marked for {b} (no landed proof on {base})", file=sys.stderr)
 
 
 def main(argv=None):
@@ -183,6 +184,9 @@ def main(argv=None):
                 state = ""
             if vw.returncode or state != "MERGED":
                 raise RuntimeError(f"PR {url} pending (state {state or 'unknown'}): " + (vw.stdout + vw.stderr).strip()[-160:])
+            # the merge is on the remote only: the local base still lacks the lanes
+            fetched = git(repo, "fetch", "-q", "origin", a.base, check=False).returncode == 0
+            landed_on = f"origin/{a.base}" if fetched else a.base
             receipt = f"RECEIPT: coland PR merged {url} {repo.name} {a.tag} on {a.base}@{base_before[:12]} lanes {lanes} test={tail} ({short})"
         else:
             if git(repo, "rev-parse", a.base).stdout.strip() != base_before:
@@ -193,8 +197,9 @@ def main(argv=None):
             else:
                 git(repo, "update-ref", "refs/heads/" + a.base, sha, base_before)
             now = git(repo, "rev-parse", a.base).stdout.strip()
+            landed_on = a.base
             receipt = f"RECEIPT: coland landed {repo.name} {a.tag} on {a.base}@{now[:12]} (merge {sha[:12]}) lanes {lanes} test={tail} ({short})"
-        mark_landed(a.lanes)
+        mark_landed(a.lanes, repo, landed_on)
         print(receipt)
         ok = True
         return 0
