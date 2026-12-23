@@ -621,16 +621,18 @@ P
 
 # pid of a live claude holding session id SID under any tmux server (or none): a second copy on the
 # same transcript forks the conversation. Session records name the id; kill -0 drops stale ones.
-live_sid() { # SID
-  python3 - "$HOME/.claude/sessions" "$1" <<'PY'
+live_sid() { # SID [WT]: pid of a live claude with this session id, or one working inside WT (the recorded id can be old)
+  python3 - "$HOME/.claude/sessions" "$1" "${2:-}" <<'PY'
 import glob, json, os, re, sys
+wt = os.path.realpath(sys.argv[3]) if sys.argv[3] else ""
+def inside(d): return bool(wt) and isinstance(d, str) and (os.path.realpath(d) + "/").startswith(wt + "/")
 for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
     if not os.path.isfile(f): continue
     try:
         with open(f) as fh: j = json.load(fh)
     except (OSError, ValueError):
         continue
-    if not isinstance(j, dict) or j.get("sessionId") != sys.argv[2]: continue
+    if not isinstance(j, dict) or not (j.get("sessionId") == sys.argv[2] or inside(j.get("cwd"))): continue
     p = j.get("pid")
     if isinstance(p, bool) or p is None: continue
     p = str(p)
@@ -1106,6 +1108,8 @@ reap_session() { # NAME
       for _ in $(seq 40); do kill -0 "$p" 2>/dev/null || break; sleep 0.25; done
       if kill -0 "$p" 2>/dev/null; then echo "kept $WT: claude $p is still running"; return 1; fi
     fi
+    p=$(live_sid "$SID" "$WT") || { echo "kept $WT: could not look for a running claude"; return 1; }
+    if [ -n "$p" ]; then echo "kept $WT: claude $p is still running"; return 1; fi
     s=$(git -C "$WT" status --porcelain) || { echo "kept $WT: git status failed"; return 1; }
     if [ -n "$s" ]; then echo "kept $WT: uncommitted or untracked files"; return 1; fi
     s=$(git -C "$WT" log HEAD --not --remotes --oneline) || { echo "kept $WT: git log failed"; return 1; }
@@ -1176,8 +1180,12 @@ worktree_state() { # WT
 
 # manual only: never called from a unit or timer. A down session is not garbage because crss up
 # revives every state file with no tmux session. Default is a listing; --reap needs --days N.
+GC_MARKED=''
+gc_unmark() { [ -z "$GC_MARKED" ] || unmark_reaped "$GC_MARKED" 2>/dev/null || true; GC_MARKED=''; }
 cmd_gc() {
-  local reap='' days='' n age ws live was
+  local reap='' days='' n age ws live
+  # an interrupt or a closed output pipe must not leave gc's own mark on a session it keeps
+  trap gc_unmark EXIT; trap 'exit 130' HUP INT PIPE TERM
   while [ $# -gt 0 ]; do
     case $1 in
       --reap) reap=1; shift ;;
@@ -1191,10 +1199,10 @@ cmd_gc() {
   [ -z "$reap" ] || [ -n "$days" ] || die "gc: --reap needs --days N"
   [ -z "$days" ] || [[ $days =~ ^[0-9]{1,9}$ ]] || die "gc: bad --days: $days"
   for n in $(names); do
-    ( load "$n" ) 2>/dev/null || { echo "$n: bad env file, skipped" >&2; continue; }
+    [ "$(load "$n" >/dev/null 2>&1 && echo ok)" = ok ] || { echo "$n: bad env file, skipped" >&2; continue; }
     load "$n"
     tm has-session -t "=ah_$n" 2>/dev/null && continue # up: not garbage
-    live=$(live_sid "$SID")
+    live=$(live_sid "$SID" "$WT")
     [ -z "$live" ] || continue # a claude outside tmux still owns it
     age=$(transcript_age "$SID")
     ws=$(worktree_state "$WT")
@@ -1211,18 +1219,16 @@ cmd_gc() {
     case $ws in dirty | unpushed | 'not git') echo "$n: kept (worktree not removable): $ws"; continue ;; esac
     # the timer's crss up may be starting it right now. Mark first, then look again: a start after the mark
     # ends at once in _loop, one before it shows here. A session gc keeps gets its unmarked state back
-    was=$REAPED
-    [ -n "$was" ] || mark_reaped "$n" || { echo "$n: kept (cannot write its state file)"; continue; }
-    REAPED=1
-    if tm has-session -t "=ah_$n" 2>/dev/null || [ -n "$(live_sid "$SID")" ]; then
-      [ -n "$was" ] || unmark_reaped "$n"
-      echo "$n: kept (started meanwhile)"; continue
+    if [ -z "$REAPED" ]; then
+      GC_MARKED=$n
+      mark_reaped "$n" || { gc_unmark; echo "$n: kept (cannot write its state file)"; continue; }
+      REAPED=1
     fi
-    if reap_session "$n"; then echo "$n: reaped (idle $(age_text "$age"))"
-    else
-      [ -n "$was" ] || unmark_reaped "$n"
-      echo "$n: kept (worktree not removable)"
+    if tm has-session -t "=ah_$n" 2>/dev/null || [ -n "$(live_sid "$SID" "$WT")" ]; then
+      gc_unmark; echo "$n: kept (started meanwhile)"; continue
     fi
+    if reap_session "$n"; then GC_MARKED=''; echo "$n: reaped (idle $(age_text "$age"))"
+    else gc_unmark; echo "$n: kept (worktree not removable)"; fi
   done
 }
 
@@ -1233,6 +1239,7 @@ cmd_review() {
   [ -n "$arg" ] || die "review: usage: crss review BRANCH"
   top=$(git -C . rev-parse --show-toplevel 2>/dev/null) || die "review: not in a git repository"
   command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "review: swarm CLI not found (set CRSS_SWARM)"
+  if [ "$arg" = HEAD ]; then arg=$(git -C "$top" symbolic-ref -q --short HEAD) || die "review: HEAD is detached, name a branch"; fi
   if git -C "$top" show-ref --verify --quiet "refs/heads/$arg"; then br=$arg
   elif git -C "$top" show-ref --verify --quiet "refs/heads/session/$arg"; then br="session/$arg"
   elif git -C "$top" rev-parse --verify -q "$arg" >/dev/null 2>&1; then br=$arg

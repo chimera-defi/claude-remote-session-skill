@@ -132,6 +132,25 @@ check "gc --reap: a worktree git will not remove keeps the session, unmarked" ba
 echo REAPED=1 >>"$CRSS_STATE/race1.env"
 CRSS_TMUX=$T/tmux-race "$C" gc --reap --days 7 >/dev/null 2>&1
 check "gc --reap: a mark crss reap left stays when gc keeps the session" [ "$(grep -c '^REAPED=1$' "$CRSS_STATE/race1.env")" = 1 ]
+# a closed output pipe or a signal ends gc between its mark and its answer: the kept session must not stay marked
+sed -i '/^REAPED=/d' "$CRSS_STATE/race1.env"
+mkdir "$T/state2"; cp "$CRSS_STATE/race1.env" "$T/state2/"; mkfifo "$T/pipe"
+( exec 9<>"$T/pipe" 8>"$T/pipe" 9>&-; CRSS_STATE=$T/state2 CRSS_TMUX=$T/tmux-race "$C" gc --reap --days 7 >&8 2>/dev/null ); rc=$?
+check "gc --reap: a closed output pipe leaves no mark on a kept session" bash -c '[ "$1" != 0 ] && [ -d "$2" ] && ! grep -q "^REAPED=" "$3"' _ "$rc" "$W/race1" "$T/state2/race1.env"
+# the state file's session id can be old while a claude still works in the worktree under a new one
+mkwt stale1 aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa; sleep 300 & lp=$!
+printf '{"pid":%s,"sessionId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","cwd":"%s"}\n' "$lp" "$W/stale1/out" >"$HOME/.claude/sessions/$lp.json"
+out=$(CRSS_TMUX=$T/tmux-race "$C" gc --reap --days 7 2>&1)
+check "gc --reap: a worktree a live claude works in under a new session id is kept" bash -c '[ -e "$1/out/result" ] && [ -f "$2" ] && ! grep -q "^REAPED=" "$2" && ! grep -q "^stale1: reaped" <<<"$3"' _ "$W/stale1" "$CRSS_STATE/stale1.env" "$out"
+out=$(CRSS_TMUX=$T/tmux-race "$C" reap stale1 2>&1)
+check "reap: that worktree is kept too, with the pid named" bash -c '[ -e "$1/out/result" ] && [ -f "$2" ] && grep -q "claude $4 is still running" <<<"$3"' _ "$W/stale1" "$CRSS_STATE/stale1.env" "$out" "$lp"
+kill "$lp"; wait "$lp" 2>/dev/null
+out=$(CRSS_TMUX=$T/tmux-race "$C" reap stale1 2>&1)
+check "reap: with that claude gone it is removed" bash -c '[ ! -e "$1" ] && [ ! -e "$2" ]' _ "$W/stale1" "$CRSS_STATE/stale1.env"
+echo 'exit 0' >"$CRSS_STATE/aa-exit.env"
+out=$(CRSS_TMUX=$T/tmux-down "$C" gc 2>&1)
+check "gc: a state file that exits is skipped and the rest is listed" bash -c 'grep -q "^aa-exit: bad env file, skipped" <<<"$1" && grep -q "^down1 " <<<"$1"' _ "$out"
+rm -f "$CRSS_STATE/aa-exit.env"
 # a crss up that read the state file before the mark still opens a pane: its _loop must start nothing
 loop1() { printf 'DIR=%s\nSID=x\nCMD=(bash -c "touch %s/ran; rm -f %s/loop1.env")\n%s\n' "$T" "$T" "$CRSS_STATE" "$1" >"$CRSS_STATE/loop1.env"; CRSS_PAUSE=0 timeout 20 "$C" _loop loop1; }
 loop1 REAPED=1; rc=$?

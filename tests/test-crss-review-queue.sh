@@ -23,6 +23,8 @@ chmod +x "$T/swarm"
 : >"$T/log"
 out=$(cd "$R" && CRSS_SWARM=$T/swarm FAKE_LOG=$T/log FAKE_BRIEF=$T/brief.md "$C" review session/demo 2>&1); rc=$?
 check "review: prints rv id, calls swarm add /dev/stdin with rv-<name>" bash -c '[ "$1" = 0 ] && [ "$2" = "rv-demo" ] && [ "$(cat "$3")" = "add /dev/stdin --id rv-demo" ]' _ "$rc" "$out" "$T/log"
+out=$(cd "$R" && CRSS_SWARM=$T/swarm FAKE_LOG=$T/log FAKE_BRIEF=$T/brief.md "$C" review HEAD 2>&1); rc=$?
+check "review: HEAD means the branch checked out here" bash -c '[ "$1" = 0 ] && [ "$2" = "rv-demo" ]' _ "$rc" "$out"
 check "review: brief mirrors swarm rv format with cwd and merge-base commit" bash -c '[ "$(sed -n 1p "$1")" = "cwd: $2" ] && [ "$(sed -n 2p "$1")" = "lane: any" ] && grep -qx "Independent review of commits ${3:0:10}..HEAD in this repo. Read the diff and run the tests it touches. Fix real defects only (wrong logic, data loss, leaks); skip style and extra tests. End with: VERDICT: land | drop, one reason, and the commands you ran." "$1"' _ "$T/brief.md" "$R" "$BASE"
 
 git -C "$R" checkout -qb session/ws "$BASE"
