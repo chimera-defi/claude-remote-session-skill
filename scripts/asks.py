@@ -4,7 +4,8 @@
 Builds a SQLite copy of ASKS.md and OPERATOR_TODO.md without writing the live
 ledger, then renders both files back and compares them byte-for-byte.
 
-  build   --ledger DIR --db FILE          import the two files into SQLite
+  build   --ledger DIR --db FILE [--force]  import the two files into SQLite
+                                         (--force drops unrendered DB edits)
   render  --db FILE --out DIR            write ASKS.md and OPERATOR_TODO.md
                                          (refused once a source or target changed)
   migrate [--ledger DIR] [--work DIR] [--parity]
@@ -239,6 +240,29 @@ def same_file(a, b):
     return a.resolve() == b.resolve() or (a.exists() and b.exists() and os.path.samefile(a, b))
 
 
+def unrendered(db):
+    """Names whose DB rows hold edits that build would lose.
+
+    Safe means the DB still renders what was built, what the source file holds
+    now, or what render last wrote to the source.
+    """
+    with contextlib.closing(connect(db, readonly=True)) as con:
+        meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
+        lost = []
+        for name in FILES:
+            if f"source_sha256:{name}" not in meta:
+                continue
+            try:
+                now = hashlib.sha256(file_text(con, name).encode("utf-8")).hexdigest()
+            except (Exception, SystemExit):  # an edit render refuses is still an edit
+                lost.append(name)
+                continue
+            if now not in (meta[f"source_sha256:{name}"], file_sha(Path(meta[f"source_path:{name}"])),
+                           meta.get(f"rendered_sha256:{name}")):
+                lost.append(name)
+    return lost
+
+
 def cmd_build(args):
     src = Path(args.ledger)
     given = Path(args.db)
@@ -246,8 +270,16 @@ def cmd_build(args):
         if same_file(given, src / name):
             raise SystemExit(f"build: --db is the source {name}; refused")
     db = given.resolve()
-    if os.path.lexists(db) and db_version(db) is None:
-        raise SystemExit(f"build: {args.db} exists and is not an asks DB made by this tool; refused")
+    for suffix in ("-wal", "-journal"):  # SQLite would replay it into the new DB
+        if os.path.lexists(f"{db}{suffix}"):
+            raise SystemExit(f"build: {db}{suffix} exists; close the editor holding the DB, then run build again")
+    if os.path.lexists(db):
+        if db_version(db) is None:
+            raise SystemExit(f"build: {args.db} exists and is not an asks DB made by this tool; refused")
+        lost = [] if args.force else unrendered(db)
+        if lost:
+            raise SystemExit(f"build: {args.db} holds unrendered edits to {', '.join(lost)}; "
+                             "render them first, or pass --force to discard them")
     db.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=db.parent, prefix=".asksdb-")
     os.close(fd)
@@ -367,6 +399,15 @@ def stage(target, data):
     return Path(tmp)
 
 
+def record_rendered(db, meta, targets, data):
+    """Note what reached the source files, so a later build knows those edits are out."""
+    done = [(f"rendered_sha256:{n}", hashlib.sha256(data[n]).hexdigest()) for n, target in targets.items()
+            if target == Path(meta[f"source_path:{n}"])]
+    if done:
+        with contextlib.closing(connect(db)) as con, con:
+            con.executemany("INSERT OR REPLACE INTO meta VALUES (?,?)", done)
+
+
 def cmd_render(args):
     if db_version(args.db) != SCHEMA_VERSION:
         raise SystemExit(f"render: {args.db} has no completed build by this version; run build")
@@ -388,10 +429,12 @@ def cmd_render(args):
         if "OPERATOR_TODO.md" in names:
             locks.enter_context(todo_lock())
         for n in names:
-            want = meta[f"source_sha256:{n}"]
-            if file_sha(Path(meta[f"source_path:{n}"])) != want:
-                raise SystemExit(f"render: source {n} changed since build; nothing written, build again")
-            if targets[n].exists() and file_sha(targets[n]) != want:
+            # What this DB renders is accepted too, so a half-finished render can be retried.
+            ok = (meta[f"source_sha256:{n}"], hashlib.sha256(data[n]).hexdigest())
+            if file_sha(Path(meta[f"source_path:{n}"])) not in ok:
+                raise SystemExit(f"render: source {n} changed since build; nothing written. "
+                                 "Building again would lose this DB's unrendered edits (build refuses without --force)")
+            if targets[n].exists() and file_sha(targets[n]) not in ok:
                 raise SystemExit(f"render: {out / n} differs from what was built; nothing written")
         staged = []
         try:
@@ -399,6 +442,7 @@ def cmd_render(args):
                 staged.append((stage(targets[n], data[n]), targets[n]))
             for tmp, target in staged:
                 os.replace(tmp, target)
+            record_rendered(args.db, meta, targets, data)
         finally:
             for tmp, _ in staged:
                 tmp.unlink(missing_ok=True)
@@ -456,7 +500,7 @@ def migrate(args, work):
         if (live / name).is_file():
             shutil.copy2(live / name, src / name)
     db = work / "asks.sqlite"
-    rc = cmd_build(argparse.Namespace(ledger=src, db=db))
+    rc = cmd_build(argparse.Namespace(ledger=src, db=db, force=args.force))
     if rc:
         return rc
     rc = cmd_render(argparse.Namespace(db=db, out=out))
@@ -481,8 +525,14 @@ def migrate(args, work):
     return 1 if bad else 0
 
 
+def open_db(path):
+    if db_version(path) is None:
+        raise SystemExit(f"asks.py: no asks DB at {path}; run build")
+    return connect(path, readonly=True)
+
+
 def cmd_open(args):
-    con = connect(Path(args.db))
+    con = open_db(args.db)
     try:
         rows = con.execute("SELECT id,line,date,owner,state FROM asks WHERE status='open' ORDER BY line LIMIT ?",
                            (args.limit or -1,)).fetchall()
@@ -495,7 +545,7 @@ def cmd_open(args):
 
 
 def cmd_counts(args):
-    con = connect(Path(args.db))
+    con = open_db(args.db)
     try:
         for status, n in con.execute("SELECT status, count(*) FROM asks GROUP BY status ORDER BY status"):
             print(f"asks {status}: {n}")
@@ -513,6 +563,7 @@ def main(argv=None):
     b = sub.add_parser("build", help="import ASKS.md and OPERATOR_TODO.md into SQLite")
     b.add_argument("--ledger", required=True)
     b.add_argument("--db", required=True)
+    b.add_argument("--force", action="store_true", help="discard unrendered edits in the old DB")
     b.set_defaults(fn=cmd_build)
     r = sub.add_parser("render", help="write ASKS.md and OPERATOR_TODO.md from SQLite")
     r.add_argument("--db", required=True)
@@ -521,6 +572,7 @@ def main(argv=None):
     m = sub.add_parser("migrate", help="copy the ledger, build, render and compare")
     m.add_argument("--ledger", default=os.environ.get("LAUNCHER_LEDGER") or os.path.expanduser("~/.sessions/launcher-ledger"))
     m.add_argument("--work")
+    m.add_argument("--force", action="store_true", help="discard unrendered edits in a reused --work DB")
     m.add_argument("--parity", action="store_true", help="also compare asks-open output")
     m.set_defaults(fn=cmd_migrate)
     o = sub.add_parser("open", help="open rows from the database")

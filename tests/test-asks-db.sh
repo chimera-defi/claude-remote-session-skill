@@ -49,8 +49,8 @@ cat >"$L/ASKS.md" <<'X'
 | 100 | 12-02 | legacy close | rook | us | CLOSED 12-08 PLAN | e | - |
 | 101 | 12-02 | receipt close | rook | us | CLOSED RECEIPT: bus:42 | e | - |
 | 901e | 12-03 | suffix id | rook | us | OPEN: wait |
-| 239 | 12-04 | dup one | a | us | OPEN | e |
-| 239 | 12-04 | dup two | b | us | OPEN | e |
+| 939 | 12-04 | dup one | a | us | OPEN | e |
+| 939 | 12-04 | dup two | b | us | OPEN | e |
 | 300 | 12-05 | twelve | a | b | c | d | e | f | g | h | i | j |
 | 301 | 12-06 | merged row | a | us | CLOSED 12-08 MERGED sub-rows [CLOSED 12-08 PLAN] |
 | kepler-x | 12-07 | text id unparsed | a | us | OPEN |
@@ -79,8 +79,8 @@ chk "fixture parity" 0 "asks-open parity: OK"
 DB=$T/w/asks.sqlite
 eq "table rows imported" "$(q "$DB" 'select count(*) from asks')" 9
 eq "suffix id kept" "$(q "$DB" "select count(*) from asks where id='901e'")" 1
-eq "duplicate id kept twice" "$(q "$DB" "select count(*) from asks where id='239'")" 2
-eq "no id renumbered" "$(q "$DB" "select count(*) from asks where id not in ('1','100','101','901e','239','300','301','310')")" 0
+eq "duplicate id kept twice" "$(q "$DB" "select count(*) from asks where id='939'")" 2
+eq "no id renumbered" "$(q "$DB" "select count(*) from asks where id not in ('1','100','101','901e','939','300','301','310')")" 0
 eq "status follows asks-open: open" "$(q "$DB" "select status from asks where id='101'")" open
 eq "status follows asks-open: closed" "$(q "$DB" "select status from asks where id='1'")" legacy-import
 eq "legacy close has legacy-import" "$(q "$DB" "select status from asks where id='100'")" legacy-import
@@ -214,10 +214,49 @@ eq "default work removed" "$(ls -A "$T/tmp")" ""
 TMPDIR=$T/tmp run migrate --ledger "$T/none"
 eq "default work removed on failure" "$(ls -A "$T/tmp")" ""
 mkdir "$T/noto"; cp "$L/ASKS.md" "$T/noto/"
-run migrate --ledger "$T/noto" --work "$T/w"; chk "reused work" 0 "cmp ASKS.md: OK"
+run migrate --ledger "$T/noto" --work "$T/w" --force; chk "reused work" 0 "cmp ASKS.md: OK"
 eq "no stale todo" "$(find "$T/w" -name OPERATOR_TODO.md)" ""
 before=$(sum "$L/ASKS.md"); mkdir -p "$T/self"; ln -s "$L" "$T/self/led"
 run migrate --ledger "$L" --work "$T/self"; refused "work over the ledger" "$L/ASKS.md"
+
+# A rebuild keeps unrendered edits unless --force; rendered ones do not block it.
+for edit in "update asks set cells=replace(cells,'plain open','edited'), words='edited' where id='1'" \
+    "update todo set checked=1 where body like 'first%'" "update asks set state='DONE' where id='1'"; do
+  fresh r7; sql "$edit"; before=$(sum "$D/db")
+  run build --ledger "$D" --db "$D/db"; refused "rebuild over edits ($edit)" "$D/db"
+  run build --ledger "$D" --db "$D/db" --force; chk "forced rebuild" 0 "asks 9"
+done
+fresh r7; setcell 1 5 DONE; run render --db "$D/db" --out "$D"; echo appended >>"$D/ASKS.md"
+run build --ledger "$D" --db "$D/db"; chk "rebuild after render and append" 0 "asks 9"
+fresh r7; setcell 1 5 DONE; echo appended >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "stale render warns of loss" 1 "would lose"
+
+for suffix in wal journal; do
+  fresh r8; : >"$D/db-$suffix"; before=$(sum "$D/db")
+  run build --ledger "$D" --db "$D/db"; refused "build beside a -$suffix" "$D/db"; chk "-$suffix message" 1 "close the editor"
+done
+
+# The second replace fails; the same render then finishes.
+fresh r9; setcell 1 5 DONE; sql "update todo set checked=1 where body like 'first%'"
+ASKS_OPEN_BIN=$STUB python3 - "$A" render --db "$D/db" --out "$D" >/dev/null 2>&1 <<'PY'
+import os, runpy, sys
+real = os.replace
+def replace(a, b):
+    if str(b).endswith("OPERATOR_TODO.md"):
+        raise OSError("injected")
+    real(a, b)
+os.replace = replace
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+grep -q '| DONE |' "$D/ASKS.md" || { echo "FAIL half render: first file not replaced"; fail=1; }
+run render --db "$D/db" --out "$D"; chk "retry after half render" 0 "render"
+grep -qF -- '- [x] first step' "$D/OPERATOR_TODO.md" || { echo "FAIL retry did not finish"; fail=1; }
+
+for cmd in open counts; do
+  run "$cmd" --db "$T/absent.db"; chk "$cmd on a missing DB" 1 "no asks DB"
+  [ ! -e "$T/absent.db" ] || { echo "FAIL $cmd created the DB"; fail=1; rm -f "$T/absent.db"; }
+done
 
 LIVE=${LAUNCHER_LEDGER:-$HOME/.sessions/launcher-ledger}
 if [ -f "$LIVE/ASKS.md" ] && [ -f "$LIVE/OPERATOR_TODO.md" ]; then
