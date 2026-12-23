@@ -3,7 +3,7 @@
 
     costate [MAILBOX...]
 
-Prints bus seq and unacked counts per mailbox, the open-ask count and newest
+Prints message number and unacked counts per mailbox, the open-ask count and newest
 ask id, and the number of READY swarm branches. Replaces dumping ASKS.md,
 TASKS.md and the bus CLI to find a few rows.
 

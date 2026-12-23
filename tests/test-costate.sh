@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# costate: one-screen desk state from bus seq/unacked, open asks and READY rows.
+# costate: one-screen desk state from mailbox counts, open asks and READY rows.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 C="$ROOT/scripts/costate"
