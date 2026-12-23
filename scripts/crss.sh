@@ -453,8 +453,9 @@ spawn_pace() { # GAP: wait until GAP seconds after the last local spawn, then re
   if [ "$gap" -gt 0 ] && [ -f "$stamp" ] && [ ! -L "$stamp" ]; then
     read -r last <"$stamp" || true
     if [[ ${last:-} =~ ^[0-9]{1,19}$ ]]; then
-      delay=$((last + gap * 1000000000 - now))
-      if [ "$delay" -gt 0 ]; then
+      delay=$((10#$last + gap * 1000000000 - now))
+      # a stamp ahead of the clock (or too big a number) says nothing about the last spawn: do not wait on it
+      if [ "$delay" -gt 0 ] && [ "$delay" -le $((gap * 1000000000)) ]; then
         sleep "$((delay / 1000000000)).$(printf '%09d' $((delay % 1000000000)))"
       fi
     fi
@@ -1029,11 +1030,16 @@ bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [ack]
   m=${m%"${m##*[![:space:]]}"}; [[ $m != *\? ]] || k=question
   t=$m; [ -z "${3:-}" ] || t="$(readlink -f -- "$3" 2>/dev/null || printf %s "$3"): $m" # the file may be gone when the row is read
   [ ${#t} -le 4000 ] || t="${t:0:3900} ... [truncated]"
-  s=${CRSS_NAME:-$(caller)}; s=${s//[^A-Za-z0-9._-]/-}
-  out=$(BUS_SENDER=${s:-crss} bus post "$1" "$t" "$k" 2>/dev/null) && mid=$(jq -re .message_id <<<"$out" 2>/dev/null) ||
-    { echo "crss: no bus row for this send" >&2; return 0; }
-  echo "bus #$(jq -r '.sequence // "?"' <<<"$out")" >&2
-  [ "${4:-}" != ack ] || bus ack "$(jq -r --arg d "$1" '.recipient // $d' <<<"$out")" "$mid" "crss send delivered" >/dev/null 2>&1 ||
+  s=${BUS_SENDER:-${CRSS_NAME:-$(caller)}}
+  if [[ $s =~ $UUID ]]; then # a conversation id: the recipient replies to a session name
+    out=$(grep -lxF -- "SID=$s" "$CRSS_STATE"/*.env 2>/dev/null | head -n1 || true); out=${out##*/}; s=${out:-$s}; s=${s%.env}
+  fi
+  s=${s//[^A-Za-z0-9._-]/-}
+  # a hung bus must not hold the send back
+  out=$(BUS_SENDER=${s:-crss} timeout 10 bus post "$1" "$t" "$k" 2>/dev/null) || { echo "crss: no bus row for this send" >&2; return 0; }
+  echo "bus #$(jq -r '.sequence // "?"' <<<"$out" 2>/dev/null || echo '?')" >&2
+  [ "${4:-}" != ack ] || { mid=$(jq -re .message_id <<<"$out" 2>/dev/null) &&
+    timeout 10 bus ack "$(jq -r --arg d "$1" '.recipient // $d' <<<"$out")" "$mid" "crss send delivered" >/dev/null 2>&1; } ||
     echo "crss: bus row not acked; mailbox-watch may wake $1 again" >&2
 }
 

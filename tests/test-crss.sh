@@ -48,7 +48,7 @@ export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_SPAWN_GAP=0 CRSS_NO_SYSTEMD=1 FAKE_LOG=$
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 unset CRSS_MODEL CLAUDE_SESSION_MODEL TMUX CLAUDE_CODE_SESSION_ID CRSS_BY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE; export CRSS_CGROUP=/dev/null; mkdir -p "$HOME/.claude" "$T/work" "$T/proj"; echo '{}' >"$HOME/.claude.json"
 ln -s "$T/proj" "$HOME/.claude/projects" # a symlink, as on a host that keeps transcripts elsewhere
-export CRSS_NAME=orch BUSLOG=$T/log.bus
+unset BUS_SENDER; export CRSS_NAME=orch BUSLOG=$T/log.bus
 mkdir -p "$T/bin" "$HOME/.config/agent-host"
 printf '%s\n' '{"mailboxes":[{"mailbox":"a1","owner_session_prefix":"ah_a1","launcher":"claude-launcher"},{"mailbox":"bs1","owner_session_prefix":"ah_bs1","launcher":"claude-launcher"}]}' >"$HOME/.config/agent-host/mailbox-owners.json"
 cat >"$T/bin/bus" <<'SH'
@@ -674,7 +674,18 @@ idle bs1
 big=$(head -c 5000 /dev/zero | tr '\0' x)
 out=$("$C" send bs1 "$big" 2>/dev/null)
 check "bus mirror: long text posts a capped summary" bash -c 'grep -qE "^BUS\|post\|bs1\|x{100}.* \[truncated\]" "$1" && awk -F"|" "\$1==\"BUS\" && \$2==\"post\" && length(\$4)>4000 {bad=1} END{exit bad}" "$1"' _ "$BUSLOG"
-check "bus mirror: no .send.* temp files left behind" bash -c '[ -z "$(find "$1" -name ".send.*" -print -quit)" ]' _ "$CRSS_STATE"
+idle bs1
+mkdir -p "$T/tmpd"; TMPDIR=$T/tmpd "$C" send bs1 tidy >/dev/null 2>&1
+check "bus mirror: no temp files left behind" bash -c '[ -z "$(ls -A "$1")" ]' _ "$T/tmpd"
+idle bs1
+bsid=$(sed -n 's/^SID=//p' "$CRSS_STATE/bs1.env")
+env -u CRSS_NAME CLAUDE_CODE_SESSION_ID="$bsid" "$C" send bs1 by-id >/dev/null 2>&1
+check "bus mirror: a conversation id is sent as its session name" grep -qxF "BUS|post|bs1|by-id|note|bs1" "$BUSLOG"
+idle bs1
+mv "$T/bin/bus" "$T/bus-hold"; printf '#!/bin/sh\necho "{\\"sequence\\":3}"\n' >"$T/bin/bus"; chmod +x "$T/bin/bus"
+"$C" send bs1 no-id >/dev/null 2>"$T/err"
+check "bus mirror: a row without an id is reported as posted, not acked" bash -c 'grep -qx "bus #3" "$1" && grep -q "bus row not acked" "$1"' _ "$T/err"
+mv -f "$T/bus-hold" "$T/bin/bus"
 idle bs1
 # slash commands and watcher wakes are not mirrored
 "$C" spawn bs9 "$T/work" >/dev/null; idle bs9

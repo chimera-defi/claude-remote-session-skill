@@ -445,7 +445,7 @@ GIT_STATUS_CACHE, WT_SAFE, REPO_META, REFLOG_CACHE = {}, {}, {}, {}
 
 def git_output(*a, cwd):
     try:
-        r = subprocess.run(("git", *a), cwd=cwd, capture_output=True, text=True)
+        r = subprocess.run(("git", *GIT_SAFE, *a), cwd=cwd, capture_output=True, text=True, errors="replace")
     except OSError:
         return None
     return r.stdout if r.returncode == 0 else None

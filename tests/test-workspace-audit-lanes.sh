@@ -273,11 +273,17 @@ echo dirty >"$nr/untracked"
 git -C "$nr" worktree add -q --detach "$ws2/no-remote-wt" HEAD
 sr="$ws2/space repo"; git init -q -b main "$sr"; git -C "$sr" commit -q --allow-empty -m s
 echo old >"$sr/old file"; touch -d '4 days ago' "$sr/old file"
+# a repo's own fsmonitor hook must not run, and a file name that is not UTF-8 must not stop the audit
+hr="$ws2/hook-repo"; git init -q -b main "$hr"; git -C "$hr" commit -q --allow-empty -m h
+printf '#!/bin/sh\ntouch "%s"\n' "$T/hook-ran" >"$T/fsmon"; chmod +x "$T/fsmon"
+git -C "$hr" config core.fsmonitor "$T/fsmon"; : >"$hr/$(printf 'bad\377name')"
 out2="$T/out2.md"
 if ! CRSS_AUDIT_WORKSPACE="$ws2" CRSS_AUDIT_SESSIONS="$T/sess2" CRSS_AUDIT_PROC="$T/p2" CRSS_AUDIT_OUT="$out2" CRSS_AUDIT_SAMPLE_S=0 python3 "$S" --no-post >"$T/daily2" 2>"$T/err2"; then
   echo "FAIL ws2 audit exited: $(cat "$T/err2")"
   fail=1
 fi
+[ ! -e "$T/hook-ran" ] || { echo "FAIL the audit ran a repo's fsmonitor hook"; fail=1; }
+grep -q '^| hook-repo |' "$out2" || { echo "FAIL repo with a non-UTF-8 file name missing from the report"; fail=1; }
 r2=$(grep '^| wt-repo |' "$out2")
 case "$r2" in *"| 0 | 0 | 0 | 2 | - |"*) ;; *) echo "FAIL dirty/unpushed worktrees counted stray: $r2"; fail=1 ;; esac
 r2=$(grep '^| no-remote-repo |' "$out2")

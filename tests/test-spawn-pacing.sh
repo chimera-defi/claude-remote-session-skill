@@ -37,6 +37,13 @@ check "spawn: the gap is measured from the previous spawn start" [ "$d" -ge 8000
 timeout 2 env CRSS_SPAWN_GAP=0 "$C" spawn p6 "$T/work" >/dev/null 2>&1
 check "spawn: CRSS_SPAWN_GAP=0 does not wait" [ $? = 0 ]
 
+# A stamp from the future (the clock moved) or an unreadable number must not hold a spawn.
+for stamp in $(($(ns) + 3600000000000)) 9999999999999999999 0000000000000000008; do
+  printf '%s\n' "$stamp" >"$CRSS_STATE/.spawn-last"
+  timeout 10 env CRSS_SPAWN_GAP=1 "$C" spawn "f${stamp: -2}" "$T/work" >/dev/null 2>&1
+  check "spawn: stamp $stamp does not hold the spawn" [ $? = 0 ]
+done
+
 # An invalid value is refused before any state is written.
 out=$(CRSS_SPAWN_GAP=fast "$C" spawn bad "$T/work" 2>&1); rc=$?
 check "spawn: a bad CRSS_SPAWN_GAP is refused" bash -c '[ "$1" = 2 ] && [[ $2 == *"bad CRSS_SPAWN_GAP: fast"* ]] && [ ! -e "$3/bad.env" ]' _ "$rc" "$out" "$CRSS_STATE"
