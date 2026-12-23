@@ -335,10 +335,37 @@ for d in a b; do
 done
 check "reap path: folders of the same name keep separate archives" bash -c '[ "$(for f in "$1"/wt-*.tgz; do tar -tzf "$f"; done | sort | tr "\n" " ")" = "art/a art/b " ]' _ "$HOME/backups/reaped-worktree-ignored"
 git -C "$T/plain" worktree add -q -b p8 "$T/plain-8" main
-printf 'WT=%q\nARGS=(\n' "$T/plain-8" >"$CRSS_STATE/path-bad.env"
-out=$("$C" reap "$T/plain-8")
-check "reap path: kept when a broken env file names it" bash -c '[ -d "$1" ] && [[ $2 == *"unreadable env file of session path-bad" ]]' _ "$T/plain-8" "$out"
-rm -f "$CRSS_STATE/path-bad.env"
+bad="$CRSS_STATE/path-bad.env"
+kept8() { # NAME REASON
+  out=$("$C" reap "$T/plain-8")
+  check "reap path: $1" bash -c '[ -d "$1" ] && [[ $2 == "kept $1: "*"$3"* ]]' _ "$T/plain-8" "$out" "$2"
+}
+printf 'WT=%q\nARGS=(\n' "$T/plain-8" >"$bad"
+kept8 "kept when an env file is broken" "cannot read the env file of session path-bad"
+rm -f "$bad"; ln -s "$T/no-such-env" "$bad"
+kept8 "kept when an env file is a dangling link" "cannot read the env file of session path-bad"
+rm -f "$bad"; printf 'WT=%q\n' "$T/plain-8" >"$T/outside.env"; ln -s "$T/outside.env" "$bad"
+kept8 "kept when a linked env file owns it" "session path-bad"
+rm -f "$bad"
+if [ "$(id -u)" != 0 ]; then # root reads any file
+  printf 'WT=%q\n' "$T/plain-8" >"$bad"; chmod 000 "$bad"
+  kept8 "kept when an env file cannot be read" "cannot read the env file of session path-bad"
+  rm -f "$bad"
+fi
+printf 'WT=plain-8\n' >"$bad"
+kept8 "kept when a session has a relative folder" "session path-bad has a relative folder"
+rm -f "$bad"
+git -C "$T/plain-8" bisect start -q >/dev/null 2>&1
+kept8 "kept during a bisect" "git operation in progress (BISECT_LOG)"
+git -C "$T/plain-8" bisect reset >/dev/null 2>&1
+mkdir "$T/plain-8/art"; echo second >"$T/plain-8/art/x"
+arc="$HOME/backups/reaped-worktree-ignored/plain-8-$(printf %s "$(readlink -f "$T/plain-8")" | cksum | cut -d' ' -f1)"
+mkdir -p "$T/datebin"; printf '#!/bin/sh\necho 20260101T000000Z\n' >"$T/datebin/date"; chmod +x "$T/datebin/date"
+echo first >"$arc-20260101T000000Z.tgz"
+out=$(PATH="$T/datebin:$PATH" "$C" reap "$T/plain-8" 2>/dev/null)
+check "reap path: kept rather than replace an archive of the same second" bash -c '[ -f "$1/art/x" ] && [ "$(cat "$2")" = first ]' _ "$T/plain-8" "$arc-20260101T000000Z.tgz"
+"$C" reap "$T/plain-8" >/dev/null
+check "reap path: removed once nothing holds it" [ ! -d "$T/plain-8" ]
 
 # 4. old command names, as outside callers use them
 mkdir -p "$T/bin" "$T/ws/proj"

@@ -1180,8 +1180,8 @@ archive_and_remove() { # WT NAME [PATH_FORM]
     if [ -n "$sz" ] && [ "$sz" -le 2147483648 ] && mkdir -p -- "${a%/*}" &&
       tmp=$(mktemp "${a%/*}/.$n.XXXXXX.tgz") &&
       ( umask 077; tar -C "$wt" --null -T "$ig" -czf "$tmp" ) &&
-      chmod 600 -- "$tmp" && mv -fT -- "$tmp" "$a"; then
-      rm -f -- "$ig"; echo "archived ignored files to $a"
+      chmod 600 -- "$tmp" && ln -T -- "$tmp" "$a"; then # ln, not mv: never over another archive
+      rm -f -- "$ig" "$tmp"; echo "archived ignored files to $a"
     else
       [ -z "$tmp" ] || rm -f -- "$tmp"
       rm -f -- "$ig"; echo "kept $wt: ignored files over 2 GB or not archived"; return 1
@@ -1223,7 +1223,7 @@ reap_session() { # NAME
 # reap a linked worktree made outside crss, by its absolute top path. Every refusal is one
 # "kept PATH: reason" line and a 0 exit, as for a session; --force skips no check.
 reap_path() { # PATH
-  local arg=$1 p top first='' cur='' found=0 locked=0 gd s head base safe=0 d c n f w line
+  local arg=$1 p top first='' cur='' found=0 locked=0 gd s head base safe=0 d c n f w line own
   p=$(readlink -f -- "$arg" 2>/dev/null) || { echo "kept $arg: cannot resolve path"; return 0; }
   [ -d "$p" ] || { echo "kept $p: not a directory"; return 0; }
   top=$(git -C "$p" rev-parse --show-toplevel 2>/dev/null) || { echo "kept $p: not a git worktree"; return 0; }
@@ -1241,26 +1241,27 @@ reap_path() { # PATH
   done < <(git -C "$p" worktree list --porcelain 2>/dev/null)
   [ "$found" = 1 ] || { echo "kept $p: not a linked worktree in git worktree list"; return 0; }
   [ "$p" != "$first" ] || { echo "kept $p: main checkout, not a linked worktree"; return 0; }
-  # a crss session owns it in any state: hand it to the session form, which also marks and drops the env file
+  # a crss session owns it in any state: hand it to the session form, which also marks and drops the env file.
+  # An env file that does not load, or gives a relative folder, may be the owner's: keep the worktree
   for f in "$CRSS_STATE"/*.env; do
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    [ -e "$f" ] || [ -L "$f" ] || continue
     n=${f##*/}; n=${n%.env}
     valid_name "$n" || continue
-    if ! ( load "$n" ) >/dev/null 2>&1 && grep -qF -- "$p" "$f"; then
-      echo "kept $p: named in the unreadable env file of session $n"; return 0
-    fi
+    own=$(load "$n" >/dev/null 2>&1 && printf 'ok\n%s\n%s\n' "$WT" "$DIR") || own=''
+    [[ $own == ok* ]] || { echo "kept $p: cannot read the env file of session $n, which may own it"; return 0; }
     while IFS= read -r w; do
-      [ -n "$w" ] || continue
-      [ "$(readlink -f -- "$w" 2>/dev/null)" = "$p" ] || continue
-      echo "kept $p: owned by session $n; reap $n"
-      return 0
-    done < <( ( load "$n" >/dev/null 2>&1 || true; printf '%s\n' "$WT" "$DIR" ) )
+      case $w in
+        '') ;;
+        /*) if [ "$(readlink -f -- "$w" 2>/dev/null)" = "$p" ]; then echo "kept $p: owned by session $n; reap $n"; return 0; fi ;;
+        *) echo "kept $p: session $n has a relative folder, $w, and may own it"; return 0 ;;
+      esac
+    done <<<"${own#ok}"
   done
   [ "$locked" = 0 ] || { echo "kept $p: locked worktree"; return 0; }
-  gd=$(git -C "$p" rev-parse --path-format=absolute --git-dir 2>/dev/null) || gd=''
-  if [ -n "$gd" ] && { [ -e "$gd/MERGE_HEAD" ] || [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]; }; then
-    echo "kept $p: merge or rebase in progress"; return 0
-  fi
+  gd=$(git -C "$p" rev-parse --path-format=absolute --git-dir 2>/dev/null) || { echo "kept $p: cannot find its git folder"; return 0; }
+  for d in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply sequencer; do
+    [ ! -e "$gd/$d" ] || { echo "kept $p: git operation in progress ($d)"; return 0; }
+  done
   for d in /proc/[0-9]*; do
     c=$(readlink -- "$d/cwd" 2>/dev/null) || continue
     case $c in "$p" | "$p"/*) echo "kept $p: in use as cwd by pid ${d#/proc/}"; return 0 ;; esac
