@@ -270,6 +270,65 @@ check "spawn --worktree: an unmerged kept branch is refused with how to proceed"
 "$C" spawn r5 "$T/repo" --worktree >/dev/null
 check "spawn --worktree: reuses a kept worktree on a merged branch" bash -c "[ -f '$(wt r5)/keep' ] && [ -e '$CRSS_STATE/r5.env' ]"
 
+# 3b. reap by worktree path: worktrees made outside crss (a plain git worktree add)
+mkdir -p "$T/plain"
+git -c init.defaultBranch=main init -q "$T/plain"
+printf 'base\n' >"$T/plain/f"
+printf '.venv/\nnode_modules/\nart/\n' >"$T/plain/.gitignore"
+git -C "$T/plain" add f .gitignore && git -C "$T/plain" commit -q -m init
+git -C "$T/plain" worktree add -q -b p1 "$T/plain-1" main
+"$C" reap "$T/plain-1" >/dev/null
+check "reap path: clean merged worktree removed in a repo with no remote, branch kept" bash -c "[ ! -d '$T/plain-1' ] && git -C '$T/plain' rev-parse -q --verify p1 >/dev/null"
+git -C "$T/repo" worktree add -q -b pw1 "$T/repo-wt1" main
+"$C" reap "$T/repo-wt1" >/dev/null
+check "reap path: clean merged worktree removed in a repo with a remote" bash -c "[ ! -d '$T/repo-wt1' ] && git -C '$T/repo' rev-parse -q --verify pw1 >/dev/null"
+git -C "$T/plain" worktree add -q -b p2 "$T/plain-2" main
+echo untracked >"$T/plain-2/untracked"
+out=$("$C" reap "$T/plain-2")
+check "reap path: untracked kept" bash -c '[ -d "$1" ] && [[ $2 == *": uncommitted or untracked files" ]]' _ "$T/plain-2" "$out"
+printf 'dirty\n' >>"$T/plain-2/f"
+out=$("$C" reap "$T/plain-2")
+check "reap path: dirty kept" bash -c '[ -d "$1" ] && [[ $2 == *": uncommitted or untracked files" ]]' _ "$T/plain-2" "$out"
+git -C "$T/plain-2" checkout -q -- f; rm -f "$T/plain-2/untracked"
+"$C" reap "$T/plain-2" >/dev/null
+check "reap path: removed once clean" [ ! -d "$T/plain-2" ]
+git -C "$T/plain" worktree add -q -b p3 "$T/plain-3" main
+git -C "$T/plain-3" commit -q --allow-empty -m local
+out=$("$C" reap "$T/plain-3")
+check "reap path: unmerged HEAD kept" bash -c '[ -d "$1" ] && [[ $2 == *"HEAD is not on main/master or a remote branch" ]]' _ "$T/plain-3" "$out"
+git -C "$T/plain-3" checkout -q --detach main
+"$C" reap "$T/plain-3" >/dev/null
+check "reap path: detached HEAD at main removed" [ ! -d "$T/plain-3" ]
+git -C "$T/plain" worktree add -q -b p4 "$T/plain-4" main
+git -C "$T/plain" worktree lock "$T/plain-4"
+out=$("$C" reap "$T/plain-4")
+check "reap path: locked kept" bash -c '[ -d "$1" ] && [[ $2 == *": locked worktree" ]]' _ "$T/plain-4" "$out"
+git -C "$T/plain" worktree unlock "$T/plain-4"
+printf 'dirty\n' >>"$T/plain-4/f"
+out=$("$C" reap "$T/plain-4" --force)
+check "reap path: --force skips no check" bash -c '[ -d "$1" ] && [[ $2 == *": uncommitted or untracked files" ]]' _ "$T/plain-4" "$out"
+git -C "$T/plain-4" checkout -q -- f
+out=$("$C" reap "$T/plain")
+check "reap path: main checkout kept" bash -c '[[ $1 == *": main checkout"* ]]' _ "$out"
+git -C "$T/plain" worktree add -q -b p5 "$T/plain-5" main
+printf 'WT=%q\n' "$T/plain-5" >"$CRSS_STATE/path-own.env"
+out=$("$C" reap "$T/plain-5")
+check "reap path: session-owned kept and names the session" bash -c '[ -d "$1" ] && [[ $2 == *"owned by session path-own; reap path-own" ]]' _ "$T/plain-5" "$out"
+rm -f "$CRSS_STATE/path-own.env"
+git -C "$T/plain" worktree add -q -b p6 "$T/plain-6" main
+( cd "$T/plain-6" && exec sleep 300 ) &
+cwdpid=$!
+check "reap path: cwd process started" wait_for 10 "[ \"\$(readlink /proc/$cwdpid/cwd 2>/dev/null)\" = '$T/plain-6' ]"
+out=$("$C" reap "$T/plain-6")
+check "reap path: worktree with a process cwd kept" bash -c '[ -d "$1" ] && [[ $2 == *": in use as cwd by pid "* ]]' _ "$T/plain-6" "$out"
+kill "$cwdpid" 2>/dev/null; wait "$cwdpid" 2>/dev/null
+git -C "$T/plain" worktree add -q -b p7 "$T/plain-7" main
+mkdir -p "$T/plain-7/art" "$T/plain-7/node_modules/x" "$T/plain-7/.venv/y"
+echo result >"$T/plain-7/art/x"; echo m >"$T/plain-7/node_modules/x/m.js"; echo v >"$T/plain-7/.venv/y/v"
+"$C" reap "$T/plain-7" >/dev/null
+check "reap path: ignored files archived" grep -qx art/x <(tar -tzf "$HOME"/backups/reaped-worktree-ignored/plain-7-*.tgz)
+check "reap path: rebuildable folders left out of the archive" bash -c '! tar -tzf "$1"/backups/reaped-worktree-ignored/plain-7-*.tgz | grep -qE "^(node_modules|\.venv)/"' _ "$HOME"
+
 # 4. old command names, as outside callers use them
 mkdir -p "$T/bin" "$T/ws/proj"
 for x in new-session session-send session-handoff session-doctor; do ln -s "$ROOT/scripts/crss-compat.sh" "$T/bin/$x"; done
