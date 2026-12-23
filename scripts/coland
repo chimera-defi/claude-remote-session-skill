@@ -74,7 +74,8 @@ def base_worktree(repo, base):
 
 def mark_landed(branches, repo, base):
     p = SWARM / "landed.txt"
-    sys.path.insert(0, str(SWARM))
+    cur = SWARM / "current"  # the deployed release; older layouts keep land_ready.py in SWARM itself
+    sys.path.insert(0, str(cur if (cur / "land_ready.py").is_file() else SWARM))
     try:
         import land_ready
     except ImportError:

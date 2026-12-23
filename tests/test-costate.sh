@@ -71,6 +71,11 @@ PY
 unset COSTATE_LAND_READY
 run "$C" box-a
 has "land_ready default follows LAUNCHER_LEDGER" 'ready: 1 READY branches'
+mkdir -p "$T/swarm/releases/r1"; ln -s releases/r1 "$T/swarm/current"
+{ cat "$T/swarm/land_ready.py"; echo 'print("repo-b\tlane/b\t1\tland\tnone\tREADY\t")'; } > "$T/swarm/releases/r1/land_ready.py"
+run "$C" box-a
+has "deployed swarm/current wins" 'ready: 2 READY branches'
+rm -f "$T/swarm/current"
 
 mkdir -p "$T/overlay"
 cp "$T/db.sqlite" "$T/overlay/state.sqlite"
