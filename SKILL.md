@@ -83,7 +83,9 @@ pid first, and don't reopen an adopted conversation in the app. The rules are `o
   `CRSS_DEFAULT_ARGS` in `~/.config/crss/crss.env` (`CRSS_MODEL` there is the model when none is named); `--model` and `--effort` are spawn flags, other
   claude flags (`--advisor`, `--disallowedTools`) go after `--`, for example
   `--model sonnet --effort low -- --advisor claude-opus-5-5` (choosing a model:
-  `references/spawn-guide.md`; env knobs: `examples/crss-overlay/README.md#env-knobs`).
+  `references/spawn-guide.md`; env knobs: `examples/crss-overlay/README.md#env-knobs`). Local spawns
+  are paced: at least `CRSS_SPAWN_GAP` seconds apart (default 2, `0` disables), with concurrent
+  spawns serialized so a burst does not hit the provider at once.
 - **send** pastes the text as one message and presses Enter; status comes from Claude's session
   record. `delivered` (exit 0): idle or parked went to busy or shell, a `/rename T` shows as the title, the conversation id changed (as after `/clear`), or a local slash command such as `/mcp ...` wrote to the transcript (its output line follows, indented). `queued` (0): it was busy or running a shell
   command. `UNVERIFIED` (1): nothing changed; `crss peek NAME` before resending. Refused
