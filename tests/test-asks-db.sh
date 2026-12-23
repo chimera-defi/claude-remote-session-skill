@@ -689,6 +689,21 @@ kill_torn 0 render --out "$D"; echo "$late" >>"$D/ASKS.md"
 stopped "row after a killed merge"; put_right "row after a killed merge"
 eq "first row kept in DB" "$(q "$D/db" "select count(*) from asks where words='first row'")" 1
 eq "both rows once in the file" "$(grep -cE 'first row|late row' "$D/ASKS.md")" 2
+# A row equal to the killed one, added before the render wrote anything, looks like the render's
+# own: it is undone, but the run says so and keeps the bytes.
+fresh k9; kill_torn 0 add twin; cp "$D/ASKS.md" "$D/held"
+run render --db "$D/db" --out "$D"; chk "undone render is named" 0 "what it held is in"
+eq "undone bytes kept" "$(sum "$D"/db-undone-*.ASKS.md)" "$(sum "$D/held")"
+# A second recovery, after one killed inside its write, does not replace that copy.
+cp "$D/held" "$T/held"; fresh k9; kill_torn 0 add twin; cp "$D/db-render-pending.json" "$D/marker"
+run render --db "$D/db" --out "$D"; cp "$D/marker" "$D/db-render-pending.json"; head -c 300 "$L/ASKS.md" >"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "second recovery" 0 "render"
+eq "first undone copy kept" "$(sum "$D"/db-undone-*.ASKS.md)" "$(sum "$T/held")"
+# A to-do line added after a kill is refused, not lost, and build then works with no leftovers.
+fresh k9; kill_torn 0 note 1 whole; echo "- [ ] later" >>"$D/OPERATOR_TODO.md"
+run render --db "$D/db" --out "$D"; chk "to-do line after a kill" 1 "source OPERATOR_TODO.md changed since build"
+grep -q '^- \[ \] later' "$D/OPERATOR_TODO.md" || { echo "FAIL to-do line lost after a kill"; fail=1; }
+run build --ledger "$D" --db "$D/db"; chk "build after that refusal" 0 "asks 9"
 # A record that cannot be read is kept, not dropped.
 fresh k9; kill_torn 400 note 1 torn; echo '{' >"$D/db-render-pending.json"; before=$(sum "$D/ASKS.md" "$D/db")
 run render --db "$D/db" --out "$D"; chk "unreadable record" 1 "cannot be read"

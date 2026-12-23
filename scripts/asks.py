@@ -353,14 +353,7 @@ def cmd_build(args):
             raise SystemExit(f"build: an earlier render of {args.db} was cut off; run render to put its files right, "
                              "or pass --force to take them as they are")
         if db.is_file():
-            try:  # the killed render can leave its journal too: SQLite clears it at the next write
-                with contextlib.closing(connect(db)) as con:
-                    con.isolation_level = None
-                    con.execute("BEGIN IMMEDIATE")
-                    con.execute("UPDATE meta SET value=value || ' '")  # value=value would write nothing
-                    con.execute("ROLLBACK")
-            except sqlite3.Error as e:
-                raise SystemExit(f"build: database {args.db} is locked or read-only: {e}; nothing written")
+            clear_journal(db)
     for suffix in ("-wal", "-journal"):  # SQLite would replay it into the new DB
         if os.path.lexists(f"{db}{suffix}"):
             raise SystemExit(f"build: {db}{suffix} exists; close the editor holding the DB, then run build again "
@@ -625,18 +618,33 @@ def pending_path(db):
     return Path(str(Path(db).resolve()) + "-render-pending.json")
 
 
-def write_pending(db, token, files):
-    payload = json.dumps({"token": token, "files": files}, ensure_ascii=False).encode("utf-8")
-    path = pending_path(db)
+def write_whole(path, data):
+    """Write a recovery file so that a kill leaves it whole or absent."""
     tmp = path.with_name(f".{path.name}.{os.getpid()}")
     try:
         with open(tmp, "wb") as fh:
-            fh.write(payload)
+            fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def write_pending(db, token, files):
+    write_whole(pending_path(db), json.dumps({"token": token, "files": files}, ensure_ascii=False).encode("utf-8"))
+
+
+def clear_journal(db):
+    """Clear the journal a killed render can leave: SQLite drops it at the next real write."""
+    try:
+        with contextlib.closing(connect(db)) as con:
+            con.isolation_level = None
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("UPDATE meta SET value=value || ' '")  # value=value would write nothing
+            con.execute("ROLLBACK")
+    except sqlite3.Error as e:
+        raise SystemExit(f"asks.py: database {db} is locked or read-only: {e}; run this again") from e
 
 
 def clear_pending(db):
@@ -671,8 +679,10 @@ def interrupted_state(old, new, current):
 def recover_pending(db):
     """Roll back a render killed between writing files and committing.
 
-    Only the tool's own bytes are undone. If a file holds anything else, nothing is merged or
-    written: the run stops and names a copy of the bytes from before.
+    A file that holds the render's bytes, whole or cut short, gets its old bytes back, and what it
+    held is kept in <db>-undone-*: a row someone added can look the same as the render's own. A file
+    that holds its old bytes, perhaps with text after them, is left alone. If any file holds
+    anything else, nothing is merged or written: the run stops and names a copy of the old bytes.
     """
     path = pending_path(db)
     if not path.exists():
@@ -696,7 +706,7 @@ def recover_pending(db):
         current = target.read_bytes() if target.exists() else None
         what = interrupted_state(old, new, current)
         if what == "restore":
-            restore.append((target, old))
+            restore.append((target, old, current))
         elif what == "unknown":
             unknown.append((target, old))
     if unknown:  # change nothing, and stay stopped until the file is put right
@@ -707,11 +717,16 @@ def recover_pending(db):
                                      for t, _ in unknown)
                          + ". Copy that file back, run this again, then add any newer rows at the end; or keep the "
                          "files as they are with build --force; nothing written")
-    for target, old in restore:
+    for target, old, current in restore:
+        undone = path.with_name(f"{Path(db).resolve().name}-undone-{str(payload.get('token'))[:8]}.{target.name}")
+        if current and not undone.exists():  # a second recovery must not replace the first copy
+            write_whole(undone, current)
+            print(f"asks.py: undid an unfinished render of {target}; what it held is in {undone}", file=sys.stderr)
         if old is None:
             target.unlink(missing_ok=True)
         else:
             _write_in_place(target, old)
+    clear_journal(db)
     clear_pending(db)
 
 
