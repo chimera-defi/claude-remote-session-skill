@@ -33,8 +33,8 @@ host=$(hostname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
 case $host in localhost|runner|ubuntu|debian|fedora|centos|alpine|docker|github|server|hostname|machine|buildkitd|builder|codespaces|linux|macbook) host= ;; esac
 if [ "${#host}" -ge 6 ] || { [ "${#host}" -ge 4 ] && [[ $host == *[0-9]* ]]; }; then I=i scan "\\b$host\\b" "this machine's hostname"; fi
 owner=$(git remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]+([A-Za-z0-9_.-]+)/.*#\1#p')
-if [ -n "$owner" ]; then   # fakeorg: fixture owner; garrytan: README credits the upstream gstack project
-  scan 'github\.com/[A-Za-z0-9_.-]+/' "github.com owner other than $owner" "/($owner|fakeorg|garrytan)/\$"
+if [ -n "$owner" ]; then   # fakeorg: fixture owner; garrytan: README credits the upstream gstack project; cli.github.com: gh's apt repository
+  scan '(cli\.)?github\.com/[A-Za-z0-9_.-]+/' "github.com owner other than $owner" "/($owner|fakeorg|garrytan)/\$|:cli\.github\.com/packages/\$"
 else echo "note: no origin remote, skipping the github-owner check"; fi
 
 if [ -n "${CRSS_LEAK_DENYLIST:-}" ]; then

@@ -290,7 +290,7 @@ mkdir -p "$T/gitlog" "$T/ws3" "$T/sess3" "$T/p3"
 echo "200000.0 0" >"$T/p3/uptime"
 cat >"$T/gitlog/git" <<EOF
 #!/bin/sh
-echo "\$*" >>"$T/git.calls"
+( while [ "\$1" = -c ]; do shift 2; done; echo "\$*" ) >>"$T/git.calls"
 exec "$(command -v git)" "\$@"
 EOF
 chmod +x "$T/gitlog/git"
