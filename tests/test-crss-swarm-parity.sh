@@ -132,6 +132,14 @@ check "gc --reap: a worktree git will not remove keeps the session, unmarked" ba
 echo REAPED=1 >>"$CRSS_STATE/race1.env"
 CRSS_TMUX=$T/tmux-race "$C" gc --reap --days 7 >/dev/null 2>&1
 check "gc --reap: a mark crss reap left stays when gc keeps the session" [ "$(grep -c '^REAPED=1$' "$CRSS_STATE/race1.env")" = 1 ]
+# a crss up that read the state file before the mark still opens a pane: its _loop must start nothing
+loop1() { printf 'DIR=%s\nSID=x\nCMD=(bash -c "touch %s/ran; rm -f %s/loop1.env")\n%s\n' "$T" "$T" "$CRSS_STATE" "$1" >"$CRSS_STATE/loop1.env"; CRSS_PAUSE=0 timeout 20 "$C" _loop loop1; }
+loop1 REAPED=1; rc=$?
+check "_loop: a pane opened after gc's mark starts nothing and ends" bash -c '[ "$1" = 0 ] && [ ! -e "$2/ran" ] && [ -f "$3" ]' _ "$rc" "$T" "$CRSS_STATE/loop1.env"
+rm -f "$CRSS_STATE/loop1.env"; timeout 20 "$C" _loop loop1; rc=$?
+check "_loop: a pane whose state file is gone ends without writing one" bash -c '[ "$1" = 0 ] && [ ! -e "$2" ]' _ "$rc" "$CRSS_STATE/loop1.env"
+loop1 ''; rc=$?
+check "_loop: the same session without the mark runs" bash -c '[ "$1" = 0 ] && [ -e "$2/ran" ]' _ "$rc" "$T"
 
 out=$(CRSS_TMUX=$T/tmux-down "$C" gc --reap 2>&1); rc=$?
 check "gc: --reap without --days is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"--reap needs --days"* ]]' _ "$rc" "$out"
