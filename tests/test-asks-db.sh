@@ -626,7 +626,7 @@ spec = importlib.util.spec_from_file_location("asks_kill_torn", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
 def write(target, data):
     with open(target, "wb") as fh:
-        fh.write(data[:-int(cut)])
+        fh.write(data[:len(data) - int(cut)])
         fh.flush()
         os.kill(os.getpid(), signal.SIGKILL)
 asks.write_in_place = write
@@ -643,12 +643,53 @@ for torn in "400 note 1 torn" "9 add torn"; do # the second cut falls inside the
   eq "torn file restored ($torn)" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
   [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after torn recovery ($torn)"; fail=1; }
 done
-# A torn file that then got a row cannot be repaired safely: keep it and the recovery copy.
-fresh k5; kill_torn 400 note 1 torn
-printf '\n| 950 | 12-09 | torn row | a | us | OPEN | e | - |\n' >>"$D/ASKS.md"; before=$(sum "$D/ASKS.md")
-run render --db "$D/db" --out "$D"; chk "torn file with a new row" 1 "changed after an interrupted render"
-eq "torn file with a new row left alone" "$(sum "$D/ASKS.md")" "$before"
-compgen -G "$D/db-render-pending.json.kept-*" >/dev/null || { echo "FAIL recovery copy dropped"; fail=1; }
+# A torn file that then got a row cannot be repaired safely: every run stops, changes nothing
+# and names the bytes from before, until the file is put right.
+late='| 950 | 12-09 | late row | a | us | OPEN | e | - |'
+stopped() { # name
+  local was; was=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md" "$D/db")
+  run render --db "$D/db" --out "$D"; chk "$1" 1 "db-render-pending.json.ASKS.md.before"
+  run note 1 again --db "$D/db"; chk "$1, second run" 1 "an earlier render was cut off"
+  run build --ledger "$D" --db "$D/db"; chk "$1, build" 1 "an earlier render"
+  eq "$1: nothing changed" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md" "$D/db")" "$was"
+}
+put_right() { # name: copy the file back, add the row, run again
+  cp "$D/db-render-pending.json.ASKS.md.before" "$D/ASKS.md"; echo "$late" >>"$D/ASKS.md"
+  run render --db "$D/db" --out "$D"; chk "$1: put right" 0 "render"
+  eq "$1: row imported once" "$(q "$D/db" "select count(*) from asks where words='late row' and ncols=8")" 1
+  eq "$1: recovery files gone" "$(find "$D" -name 'db-render-pending*' | wc -l)" 0
+}
+fresh k5; kill_torn 400 note 1 torn; printf '\n%s\n' "$late" >>"$D/ASKS.md"
+stopped "torn file with a new row"; put_right "torn file with a new row"
+fresh k5; kill_torn 400 note 1 torn; echo "$late" >>"$D/ASKS.md"
+run build --ledger "$D" --db "$D/db" --force; chk "forced build takes the files" 0 "asks"
+eq "forced build drops the marker" "$(find "$D" -name 'db-render-pending*' | wc -l)" 0
+# A ledger ending at its last row: a cut-short added row still starts with the old bytes.
+table_end() { # dir
+  fresh "$1"; sed -i '/^free-form/,$d' "$D/ASKS.md"; cp "$D/ASKS.md" "$D/old"
+  run build --ledger "$D" --db "$D/db" --force; chk "build $1" 0 "asks 9"
+}
+table_end k6; kill_torn 20 add torn; echo "$late" >>"$D/ASKS.md"
+stopped "row added to a cut-short row"; put_right "row added to a cut-short row"
+table_end k6; kill_torn 20 add torn; cp "$D/old" "$D/ASKS.md"; echo "$late" >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "whole row after the old bytes" 0 "render"
+eq "whole row after the old bytes imported" "$(q "$D/db" "select count(*) from asks where words='late row' and ncols=8")" 1
+# A recovery that is itself killed inside its write is finished by the next run.
+fresh k7; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md"); kill_torn 400 note 1 torn
+head -c 500 "$L/ASKS.md" >"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "run after a killed recovery" 0 "render"
+eq "file restored after a killed recovery" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
+# Killed after the recovery imported a row, before it dropped the marker: not imported twice.
+fresh k8; kill_torn 0 note 1 whole; echo "$late" >>"$D/ASKS.md"; cp "$D/db-render-pending.json" "$D/marker"
+python3 - "$A" "$D/db" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("asks_recover", sys.argv[1])
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+asks.recover_pending(sys.argv[2])
+PY
+cp "$D/marker" "$D/db-render-pending.json"
+run render --db "$D/db" --out "$D"; chk "marker left after an import" 0 "render"
+eq "row imported once with the marker left" "$(q "$D/db" "select count(*) from asks where words='late row'")" 1
 # A kill after COMMIT (before the marker is removed) keeps the committed files.
 fresh k2
 ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" >/dev/null 2>&1 <<'PY'
