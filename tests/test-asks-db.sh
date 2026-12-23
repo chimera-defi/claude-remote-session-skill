@@ -617,6 +617,38 @@ grep -q '^| 940 | 12-09 | loop row | a | us | OPEN | e | - |$' "$D/ASKS.md" \
 eq "appended row imported after kill" "$(q "$D/db" "select count(*) from asks where words='loop row'")" 1
 eq "uncommitted note rolled back after kill" "$(grep -c 'mid-write note' "$D/ASKS.md")" 0
 [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after mid-write recovery"; fail=1; }
+# A kill inside the write leaves ASKS.md cut short; the next run restores it.
+kill_torn() { # bytes cut off the end, then the edit command
+  ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" "$@" >/dev/null 2>&1 <<'PY'
+import importlib.util, os, signal, sys
+script, db, cut = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("asks_kill_torn", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+def write(target, data):
+    with open(target, "wb") as fh:
+        fh.write(data[:-int(cut)])
+        fh.flush()
+        os.kill(os.getpid(), signal.SIGKILL)
+asks.write_in_place = write
+sys.argv = [script, *sys.argv[4:], "--db", db]
+asks.main()
+PY
+  ! cmp -s "$D/ASKS.md" "$L/ASKS.md" || { echo "FAIL kill did not tear ASKS.md"; fail=1; }
+}
+for torn in "400 note 1 torn" "9 add torn"; do # the second cut falls inside the new last row
+  fresh k4; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
+  # shellcheck disable=SC2086
+  kill_torn $torn
+  run render --db "$D/db" --out "$D"; chk "next run after a torn write ($torn)" 0 "render"
+  eq "torn file restored ($torn)" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
+  [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after torn recovery ($torn)"; fail=1; }
+done
+# A torn file that then got a row cannot be repaired safely: keep it and the recovery copy.
+fresh k5; kill_torn 400 note 1 torn
+printf '\n| 950 | 12-09 | torn row | a | us | OPEN | e | - |\n' >>"$D/ASKS.md"; before=$(sum "$D/ASKS.md")
+run render --db "$D/db" --out "$D"; chk "torn file with a new row" 1 "changed after an interrupted render"
+eq "torn file with a new row left alone" "$(sum "$D/ASKS.md")" "$before"
+compgen -G "$D/db-render-pending.json.kept-*" >/dev/null || { echo "FAIL recovery copy dropped"; fail=1; }
 # A kill after COMMIT (before the marker is removed) keeps the committed files.
 fresh k2
 ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" >/dev/null 2>&1 <<'PY'

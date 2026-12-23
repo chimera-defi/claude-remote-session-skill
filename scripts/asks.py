@@ -646,6 +646,7 @@ def recover_pending(db):
         path.unlink(missing_ok=True)
         return
     append = None
+    unknown = []
     for item in reversed(payload.get("files", [])):
         target = Path(item["path"])
         old = base64.b64decode(item["old"]) if item.get("old") is not None else None
@@ -653,21 +654,23 @@ def recover_pending(db):
         current = target.read_bytes() if target.exists() else None
         if current == old:
             continue
-        if new is not None and current == new:
+        # new, or the start of it: a kill during the write leaves the file cut short.
+        if new is not None and current is not None and new.startswith(current):
             if old is None:
                 target.unlink(missing_ok=True)
             else:
                 _write_in_place(target, old)
             continue
         if target.name == "ASKS.md" and new is not None and current is not None:
-            try:
+            with contextlib.suppress(UnicodeDecodeError):
                 base_text = new.decode("utf-8")
                 current_text = current.decode("utf-8")
-            except UnicodeDecodeError:
-                continue
-            suffix = appended_suffix(base_text, current)
-            if suffix is not None:
-                append = (base_text, suffix, current_text, current)
+                suffix = appended_suffix(base_text, current)
+                if suffix is not None:
+                    append = (base_text, suffix, current_text, current)
+                    continue
+        if old is None or current is None or not current.startswith(old):
+            unknown.append(target.name)
     if append is not None:
         base_text, suffix, current_text, current = append
         with contextlib.closing(connect(db)) as con:
@@ -684,6 +687,12 @@ def recover_pending(db):
                 with contextlib.suppress(sqlite3.Error):
                     con.execute("ROLLBACK")
                 raise
+    if unknown:
+        kept = path.with_name(path.name + f".kept-{payload.get('token')}")
+        path.replace(kept)
+        print(f"asks.py: {', '.join(unknown)} changed after an interrupted render; left as is, "
+              f"the bytes from before and after that render are in {kept}", file=sys.stderr)
+        return
     path.unlink(missing_ok=True)
 
 
