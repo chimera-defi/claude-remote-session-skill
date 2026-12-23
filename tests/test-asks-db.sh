@@ -328,6 +328,17 @@ for name in ASKS.md OPERATOR_TODO.md; do
   same "source changed ($name)"
 done
 
+# A missing source is a changed source, also on a DB that was never rendered.
+for name in ASKS.md OPERATOR_TODO.md; do
+  for c in render note; do
+    fresh e9; rm -f "${D:?}/$name"; had=$(q "$D/db" "select group_concat(line||cells, ';') from asks")
+    if [ "$c" = render ]; then run render --db "$D/db" --out "$D"; else run note 1 x --db "$D/db"; fi
+    [ "$RC" != 0 ] || { echo "FAIL $c with $name missing: accepted"; fail=1; }
+    [ ! -e "$D/$name" ] || { echo "FAIL $c recreated $name"; fail=1; }
+    eq "$c with $name missing: DB unchanged" "$(q "$D/db" "select group_concat(line||cells, ';') from asks")" "$had"
+  done
+done
+
 # A failure after the DB edit, or after a file was replaced, undoes both.
 inject() { # what cmd...
   OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$1" "$A" "${@:2}" --db "$D/db" 2>&1 <<'PY'

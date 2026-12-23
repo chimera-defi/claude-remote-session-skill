@@ -439,7 +439,8 @@ def publish(con, out, replaced):
     targets = {n: (out / n).resolve() for n in names}
     for n in names:
         # What this DB renders (a half-finished render) or last wrote is ours to overwrite.
-        ok = (meta[f"source_sha256:{n}"], hashlib.sha256(data[n]).hexdigest(), meta.get(f"rendered_sha256:{n}"))
+        built = meta[f"source_sha256:{n}"]  # never None: a missing file (file_sha None) must not match
+        ok = (built, hashlib.sha256(data[n]).hexdigest(), meta.get(f"rendered_sha256:{n}", built))
         if file_sha(Path(meta[f"source_path:{n}"])) not in ok:
             raise SystemExit(f"render: source {n} changed since build; nothing written. "
                              "Building again would lose this DB's unrendered edits (build refuses without --force)")
