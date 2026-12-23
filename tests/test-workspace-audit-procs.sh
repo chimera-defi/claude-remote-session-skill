@@ -125,11 +125,11 @@ os.environ.update(CRSS_AUDIT_PROC=str(root), CRSS_AUDIT_SAMPLE_S="2", CRSS_AUDIT
 children = {}
 server = None
 def spawn(name, *flags, sid=None, argv0=None):
-    env = dict(os.environ)
+    env = dict(os.environ, PYBIN=sys.executable)  # python3 on PATH may be a wrapper that drops argv[0]
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "CLAUDE_CODE_SESSION_ID"): env.pop(key, None)
     if name in ("display", "display_idle", "disp_browser"): env["DISPLAY"] = ":1"
     if sid: env["CLAUDE_CODE_SESSION_ID"] = sid
-    proc = subprocess.Popen(["bash", "-c", 'exec -a "$0" python3 -c \'print("ready", flush=True); import time; time.sleep(120)\' "$@"',
+    proc = subprocess.Popen(["bash", "-c", 'exec -a "$0" "$PYBIN" -c \'print("ready", flush=True); import time; time.sleep(120)\' "$@"',
                              argv0 or ("claude" if name == "session" else "chrome"), *flags], stdout=subprocess.PIPE, env=env)
     children[name] = proc
     assert proc.stdout.readline() == b"ready\n"
