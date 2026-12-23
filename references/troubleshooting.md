@@ -49,7 +49,7 @@ tests: `others()` and `cmd_adopt` in `scripts/crss.sh`, section 8 of `tests/test
   `tmux kill-session` a session you mean to retire (the timer restarts it, into a missing directory if
   the worktree is gone). Use `crss reap`, which archives ignored files first. A worktree made outside
   crss (a plain `git worktree add`) goes the same way: `crss reap /absolute/path` checks it (clean,
-  unlocked, no process inside, HEAD on main/master or a remote branch) and archives and removes it,
+  unlocked, no process with its working folder inside, HEAD on main/master or a remote branch) and archives and removes it,
   branch kept; rebuildable folders (.venv, node_modules, __pycache__, .pytest_cache) are left out of
   that archive. Never delete `session/*` branches; they keep a reaped session's commits reachable.
 - **Don't paste onto a draft.** An idle prompt can hold an unsent draft or dim autosuggest text;

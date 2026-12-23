@@ -1246,6 +1246,9 @@ reap_path() { # PATH
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     n=${f##*/}; n=${n%.env}
     valid_name "$n" || continue
+    if ! ( load "$n" ) >/dev/null 2>&1 && grep -qF -- "$p" "$f"; then
+      echo "kept $p: named in the unreadable env file of session $n"; return 0
+    fi
     while IFS= read -r w; do
       [ -n "$w" ] || continue
       [ "$(readlink -f -- "$w" 2>/dev/null)" = "$p" ] || continue
@@ -1274,7 +1277,7 @@ reap_path() { # PATH
   if [ -n "$base" ] && git -C "$p" merge-base --is-ancestor "$head" "$base" 2>/dev/null; then safe=1; fi
   if [ "$safe" = 0 ] && [ -n "$(git -C "$p" for-each-ref --contains "$head" --format='%(refname)' refs/remotes 2>/dev/null)" ]; then safe=1; fi
   [ "$safe" = 1 ] || { echo "kept $p: HEAD is not on main/master or a remote branch"; return 0; }
-  n=${p##*/}; [ -n "$n" ] || n=worktree
+  n=${p##*/}-$(printf %s "$p" | cksum | cut -d' ' -f1) # folders of the same name must not share an archive
   archive_and_remove "$p" "$n" path || true
 }
 

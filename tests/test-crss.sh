@@ -328,6 +328,17 @@ echo result >"$T/plain-7/art/x"; echo m >"$T/plain-7/node_modules/x/m.js"; echo 
 "$C" reap "$T/plain-7" >/dev/null
 check "reap path: ignored files archived" grep -qx art/x <(tar -tzf "$HOME"/backups/reaped-worktree-ignored/plain-7-*.tgz)
 check "reap path: rebuildable folders left out of the archive" bash -c '! tar -tzf "$1"/backups/reaped-worktree-ignored/plain-7-*.tgz | grep -qE "^(node_modules|\.venv)/"' _ "$HOME"
+for d in a b; do
+  mkdir -p "$T/same-$d"; git -C "$T/plain" worktree add -q -b "same-$d" "$T/same-$d/wt" main
+  mkdir "$T/same-$d/wt/art"; echo "$d" >"$T/same-$d/wt/art/$d"
+  "$C" reap "$T/same-$d/wt" >/dev/null
+done
+check "reap path: folders of the same name keep separate archives" bash -c '[ "$(for f in "$1"/wt-*.tgz; do tar -tzf "$f"; done | sort | tr "\n" " ")" = "art/a art/b " ]' _ "$HOME/backups/reaped-worktree-ignored"
+git -C "$T/plain" worktree add -q -b p8 "$T/plain-8" main
+printf 'WT=%q\nARGS=(\n' "$T/plain-8" >"$CRSS_STATE/path-bad.env"
+out=$("$C" reap "$T/plain-8")
+check "reap path: kept when a broken env file names it" bash -c '[ -d "$1" ] && [[ $2 == *"unreadable env file of session path-bad" ]]' _ "$T/plain-8" "$out"
+rm -f "$CRSS_STATE/path-bad.env"
 
 # 4. old command names, as outside callers use them
 mkdir -p "$T/bin" "$T/ws/proj"
