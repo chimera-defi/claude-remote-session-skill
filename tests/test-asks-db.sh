@@ -520,6 +520,8 @@ eq "status column imported open" "$(q "$H/db" "select status from asks where id=
 sed -i 's/| open |$/| closed |/' "$H/ASKS.md"
 run build --ledger "$H" --db "$H/db"; chk "status column rebuild" 0 "asks 1"
 eq "status-column-only edit imported" "$(q "$H/db" "select status from asks where id='1'")" closed
+run add "another ask" --db "$H/db"; chk "add beside a status column" 0 "2"
+eq "status column kept by an edit elsewhere" "$(q "$H/db" "select status from asks where id='1'")" closed
 
 # 5. DB edits plus an outside ASKS.md append merge on render, ids by max+1.
 fresh m1; setcell 1 5 DONE
@@ -791,6 +793,14 @@ grep -qF 'id 901e: 6 cells, not 8; tidy: | 901e | 12-03 | suffix id | rook | us 
 grep -qF 'id 939: id appears 2 times; tidy:' <<<"$OUT" || { echo "FAIL tidy missed duplicate id: $OUT"; fail=1; }
 eq "tidy left files" "$(state)" "$before"
 eq "tidy left DB" "$(sha256sum <"$D/db")" "$dbsum"
+# In WAL mode with a reader open, the last commit is only in the -wal file: tidy still sees it.
+fresh t3; python3 -c 'import sqlite3,sys,time
+c=sqlite3.connect(sys.argv[1]); c.execute("PRAGMA journal_mode=WAL"); c.execute("BEGIN")
+c.execute("SELECT count(*) FROM asks").fetchone(); print("held",flush=True); time.sleep(60)' "$D/db" >"$D/hold" & pid=$!
+for _ in $(seq 50); do [ -s "$D/hold" ] && break; sleep 0.1; done
+run add "in the wal" --db "$D/db"; chk "add in WAL mode" 0 "940"
+run tidy --db "$D/db"; chk "tidy sees a commit in the -wal" 0 "nothing changed"
+kill "$pid"; wait "$pid" 2>/dev/null
 D=$T/t2; mkdir -p "$D"
 printf '# h\n| 2 | 12-01 | OPEN thing | rook | us | waiting | e | - |\n' >"$D/ASKS.md"
 printf '# t\n' >"$D/OPERATOR_TODO.md"

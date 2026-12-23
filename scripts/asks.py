@@ -208,15 +208,20 @@ def warn_fallback():
 
 def restatus(con):
     """Set every row's status as a build of the edited ASKS.md would."""
+    text = file_text(con, "ASKS.md")
+    col = status_column(text)
     with tempfile.TemporaryDirectory(prefix="asksdb-") as d:
         copy = Path(d) / "ASKS.md"
-        copy.write_bytes(file_text(con, "ASKS.md").encode("utf-8"))
+        copy.write_bytes(text.encode("utf-8"))
         records = asks_open_json(copy)
     if records is None:
         warn_fallback()
     for r in con.execute("SELECT line,cells FROM asks").fetchall():
-        con.execute("UPDATE asks SET status=?, legacy=? WHERE line=?",
-                    (*row_status(json.loads(r["cells"]), records, r["line"]), r["line"]))
+        cells = json.loads(r["cells"])
+        status, legacy = row_status(cells, records, r["line"])
+        if col is not None and col < len(cells):
+            status = status_from_cell(cells[col]) or status
+        con.execute("UPDATE asks SET status=?, legacy=? WHERE line=?", (status, legacy, r["line"]))
 
 
 def status_from_cell(value):
@@ -233,14 +238,8 @@ def status_from_cell(value):
     return None
 
 
-def import_asks(con, path):
-    text, digest = read_source(path)
-    records = asks_open_json(path)
-    if records is None:
-        warn_fallback()
-    elif any(r.get("source_sha256", digest) != digest for r in records.values()):
-        raise SystemExit(f"build: {path.name} changed while being read; run again")
-    status_col = None
+def status_column(text):
+    """Index of the ASKS.md table's own status column, or None."""
     for line, _ in split_lines(text):
         if not line.strip().startswith("|"):
             continue
@@ -250,9 +249,18 @@ def import_asks(con, path):
         if hdr and all(re.fullmatch(r":?-+:?", x.replace(" ", "")) for x in hdr):
             continue
         names = [x.lower() for x in hdr]
-        if "status" in names:
-            status_col = names.index("status")
-        break
+        return names.index("status") if "status" in names else None
+    return None
+
+
+def import_asks(con, path):
+    text, digest = read_source(path)
+    records = asks_open_json(path)
+    if records is None:
+        warn_fallback()
+    elif any(r.get("source_sha256", digest) != digest for r in records.values()):
+        raise SystemExit(f"build: {path.name} changed while being read; run again")
+    status_col = status_column(text)
     n_rows = 0
     for n, (line, eol) in enumerate(split_lines(text), 1):
         if ROW_ID.match(line):
@@ -1039,11 +1047,11 @@ def cmd_tidy(args):
     require_db(args.db, "tidy")
     with tempfile.TemporaryDirectory(prefix="asks-tidy-") as td, contextlib.closing(connect(args.db, readonly=True)) as con:
         copy = Path(td) / "asks.sqlite"
-        shutil.copy2(args.db, copy)
         with contextlib.closing(connect(copy)) as ccon:
-            rows = con.execute("SELECT id,line,cells FROM asks WHERE status='open' ORDER BY line").fetchall()
-            dup = {r[0]: r[1] for r in con.execute("SELECT id,count(*) FROM asks GROUP BY id HAVING count(*)>1")}
-            fresh_id = int(next_id(con))
+            con.backup(ccon)  # a file copy would miss commits still in a -wal
+            rows = ccon.execute("SELECT id,line,cells FROM asks WHERE status='open' ORDER BY line").fetchall()
+            dup = {r[0]: r[1] for r in ccon.execute("SELECT id,count(*) FROM asks GROUP BY id HAVING count(*)>1")}
+            fresh_id = int(next_id(ccon))
             refused = 0
             for r in rows:
                 cells = json.loads(r["cells"])
