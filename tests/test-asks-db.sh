@@ -590,7 +590,7 @@ eq "killed note not committed in DB" "$(q "$D/db" "select count(*) from asks whe
 run render --db "$D/db" --out "$D"; chk "next run recovers killed render" 0 "render"
 eq "recovered files match DB" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
 [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after recovery"; fail=1; }
-# A row appended after a mid-write kill survives the next render.
+# A kill between the two files: the next run puts both back.
 fresh k3; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
 ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" >/dev/null 2>&1 <<'PY'
 import importlib.util, os, signal, sys
@@ -610,12 +610,8 @@ RC=$?
 [ "$RC" != 0 ] || { echo "FAIL mid-write kill wrapper survived"; fail=1; }
 [ -f "$D/db-render-pending.json" ] || { echo "FAIL mid-write kill left no pending marker"; fail=1; }
 grep -q "mid-write note" "$D/ASKS.md" || { echo "FAIL mid-write kill did not write the first file"; fail=1; }
-printf '| 950 | 12-09 | loop row | a | us | OPEN | e | - |\n' >>"$D/ASKS.md"
-run render --db "$D/db" --out "$D"; chk "render after mid-write kill and append" 0 "render"
-grep -q '^| 940 | 12-09 | loop row | a | us | OPEN | e | - |$' "$D/ASKS.md" \
-  || { echo "FAIL row appended after mid-write kill was clobbered"; fail=1; }
-eq "appended row imported after kill" "$(q "$D/db" "select count(*) from asks where words='loop row'")" 1
-eq "uncommitted note rolled back after kill" "$(grep -c 'mid-write note' "$D/ASKS.md")" 0
+run render --db "$D/db" --out "$D"; chk "render after mid-write kill" 0 "render"
+eq "both files restored after mid-write kill" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
 [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after mid-write recovery"; fail=1; }
 # A kill inside the write leaves ASKS.md cut short; the next run restores it.
 kill_torn() { # bytes cut off the end, then the edit command
@@ -643,8 +639,8 @@ for torn in "400 note 1 torn" "9 add torn"; do # the second cut falls inside the
   eq "torn file restored ($torn)" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
   [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after torn recovery ($torn)"; fail=1; }
 done
-# A torn file that then got a row cannot be repaired safely: every run stops, changes nothing
-# and names the bytes from before, until the file is put right.
+# A row added after the killed render's own bytes is never merged: every run stops, changes
+# nothing and names the bytes from before, until the file is put right.
 late='| 950 | 12-09 | late row | a | us | OPEN | e | - |'
 stopped() { # name
   local was; was=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md" "$D/db")
@@ -653,8 +649,10 @@ stopped() { # name
   run build --ledger "$D" --db "$D/db"; chk "$1, build" 1 "an earlier render"
   eq "$1: nothing changed" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md" "$D/db")" "$was"
 }
-put_right() { # name: copy the file back, add the row, run again
-  cp "$D/db-render-pending.json.ASKS.md.before" "$D/ASKS.md"; echo "$late" >>"$D/ASKS.md"
+put_right() { # name: copy the file back, run, add the row, run again
+  cp "$D/db-render-pending.json.ASKS.md.before" "$D/ASKS.md"
+  run render --db "$D/db" --out "$D"; chk "$1: copied back" 0 "render"
+  echo "$late" >>"$D/ASKS.md"
   run render --db "$D/db" --out "$D"; chk "$1: put right" 0 "render"
   eq "$1: row imported once" "$(q "$D/db" "select count(*) from asks where words='late row' and ncols=8")" 1
   eq "$1: recovery files gone" "$(find "$D" -name 'db-render-pending*' | wc -l)" 0
@@ -672,24 +670,30 @@ table_end() { # dir
 table_end k6; kill_torn 20 add torn; echo "$late" >>"$D/ASKS.md"
 stopped "row added to a cut-short row"; put_right "row added to a cut-short row"
 table_end k6; kill_torn 20 add torn; cp "$D/old" "$D/ASKS.md"; echo "$late" >>"$D/ASKS.md"
-run render --db "$D/db" --out "$D"; chk "whole row after the old bytes" 0 "render"
-eq "whole row after the old bytes imported" "$(q "$D/db" "select count(*) from asks where words='late row' and ncols=8")" 1
+stopped "whole row where the added row went"; put_right "whole row where the added row went"
+# Untouched old bytes plus a row, which the killed note cannot have written: the row is imported.
+fresh k6; kill_torn 0 note 1 whole; cp "$L/ASKS.md" "$D/ASKS.md"; echo "$late" >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "row after the old bytes" 0 "merged 1"
+eq "row after the old bytes imported" "$(q "$D/db" "select count(*) from asks where words='late row' and ncols=8")" 1
 # A recovery that is itself killed inside its write is finished by the next run.
 fresh k7; before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md"); kill_torn 400 note 1 torn
 head -c 500 "$L/ASKS.md" >"$D/ASKS.md"
 run render --db "$D/db" --out "$D"; chk "run after a killed recovery" 0 "render"
 eq "file restored after a killed recovery" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
-# Killed after the recovery imported a row, before it dropped the marker: not imported twice.
-fresh k8; kill_torn 0 note 1 whole; echo "$late" >>"$D/ASKS.md"; cp "$D/db-render-pending.json" "$D/marker"
-python3 - "$A" "$D/db" <<'PY'
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("asks_recover", sys.argv[1])
-asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-asks.recover_pending(sys.argv[2])
-PY
-cp "$D/marker" "$D/db-render-pending.json"
-run render --db "$D/db" --out "$D"; chk "marker left after an import" 0 "render"
-eq "row imported once with the marker left" "$(q "$D/db" "select count(*) from asks where words='late row'")" 1
+fresh k8; kill_torn 0 note 1 whole; echo "$late" >>"$D/ASKS.md"
+stopped "row after a whole write"; put_right "row after a whole write"
+eq "killed note rolled back" "$(grep -c whole "$D/ASKS.md")" 0
+# A render killed while it merged one appended row, then a second row: neither is lost.
+fresh k9; echo "${late/late row/first row}" >>"$D/ASKS.md"; setcell 1 5 DONE
+kill_torn 0 render --out "$D"; echo "$late" >>"$D/ASKS.md"
+stopped "row after a killed merge"; put_right "row after a killed merge"
+eq "first row kept in DB" "$(q "$D/db" "select count(*) from asks where words='first row'")" 1
+eq "both rows once in the file" "$(grep -cE 'first row|late row' "$D/ASKS.md")" 2
+# A record that cannot be read is kept, not dropped.
+fresh k9; kill_torn 400 note 1 torn; echo '{' >"$D/db-render-pending.json"; before=$(sum "$D/ASKS.md" "$D/db")
+run render --db "$D/db" --out "$D"; chk "unreadable record" 1 "cannot be read"
+eq "unreadable record: nothing changed" "$(sum "$D/ASKS.md" "$D/db")" "$before"
+[ -f "$D/db-render-pending.json" ] || { echo "FAIL unreadable record dropped"; fail=1; }
 # A kill after COMMIT (before the marker is removed) keeps the committed files.
 fresh k2
 ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" >/dev/null 2>&1 <<'PY'

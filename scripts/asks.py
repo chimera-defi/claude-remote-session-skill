@@ -650,15 +650,9 @@ def before_path(pending, target):
     return pending.with_name(f"{pending.name}.{target.name}.before")
 
 
-def whole_rows(text):
-    """True when every line of text that is not blank is one complete 8-cell ask row."""
-    return all(line.startswith("| ") and line.endswith(" |") and len(LED.split_row(line)) == 8
-               for line, _ in split_lines(text) if line.strip())
-
-
-def interrupted_state(name, old, new, current):
-    """What a file holds after a render that wrote new over old was killed: same (old, perhaps
-    with rows appended), restore (new, or a write cut short), append (new plus rows), unknown."""
+def interrupted_state(old, new, current):
+    """What a file holds after a render that wrote new over old was killed: same (old, perhaps with
+    text added after it), restore (new, or a write cut short), unknown (anything else)."""
     if current == old:
         return "same"
     if current is None:
@@ -666,49 +660,43 @@ def interrupted_state(name, old, new, current):
     # A kill cuts short the render's write of new, or an earlier recovery's write of old.
     if any(b is not None and b.startswith(current) for b in (new, old)):
         return "restore"
-    if name == "ASKS.md" and new is not None:
-        with contextlib.suppress(UnicodeDecodeError):
-            new_text = new.decode("utf-8")
-            if appended_suffix(new_text, current) is not None:
-                return "append"
     if old is not None and current.startswith(old):
-        # When new also starts with old, the tail can be a cut-short new row with a row added to it.
-        cut = new is not None and new.startswith(old) and new[len(old):len(old) + 1] == current[len(old):len(old) + 1]
-        if not cut:
+        # When new goes on from old the same way, the tail may be the render's, not an appended row.
+        n = len(old)
+        if new is None or not (new.startswith(old) and new[n:n + 1] == current[n:n + 1]):
             return "same"
-        with contextlib.suppress(UnicodeDecodeError):
-            if whole_rows(current[len(old):].decode("utf-8")):
-                return "same"
     return "unknown"
 
 
 def recover_pending(db):
-    """Finish or roll back a render killed between writing files and committing."""
+    """Roll back a render killed between writing files and committing.
+
+    Only the tool's own bytes are undone. If a file holds anything else, nothing is merged or
+    written: the run stops and names a copy of the bytes from before.
+    """
     path = pending_path(db)
     if not path.exists():
         return
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        path.unlink(missing_ok=True)
-        return
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"asks.py: an earlier render was cut off and its record {path} cannot be read ({e}). "
+                         "Check the two files, then keep them as they are with build --force; nothing written") from e
     with contextlib.closing(connect(db, readonly=True)) as con:
         row = con.execute("SELECT value FROM meta WHERE key='render_token'").fetchone()
         committed = row is not None and row[0] == payload.get("token")
     if committed:
         path.unlink(missing_ok=True)
         return
-    restore, unknown, append = [], [], None
+    restore, unknown = [], []
     for item in reversed(payload.get("files", [])):
         target = Path(item["path"])
         old = base64.b64decode(item["old"]) if item.get("old") is not None else None
         new = base64.b64decode(item["new"]) if item.get("new") is not None else None
         current = target.read_bytes() if target.exists() else None
-        what = interrupted_state(target.name, old, new, current)
+        what = interrupted_state(old, new, current)
         if what == "restore":
             restore.append((target, old))
-        elif what == "append":
-            append = (new.decode("utf-8"), current)
         elif what == "unknown":
             unknown.append((target, old))
     if unknown:  # change nothing, and stay stopped until the file is put right
@@ -717,31 +705,13 @@ def recover_pending(db):
         raise SystemExit("asks.py: an earlier render was cut off and "
                          + "; ".join(f"{t} was changed after it: its bytes from before are in {before_path(path, t)}"
                                      for t, _ in unknown)
-                         + ". Copy that file back, add any newer rows at the end, and run this again, or keep the "
+                         + ". Copy that file back, run this again, then add any newer rows at the end; or keep the "
                          "files as they are with build --force; nothing written")
     for target, old in restore:
         if old is None:
             target.unlink(missing_ok=True)
         else:
             _write_in_place(target, old)
-    if append is not None:
-        base_text, current = append
-        current_text = current.decode("utf-8")
-        with contextlib.closing(connect(db)) as con:
-            con.isolation_level = None
-            con.execute("BEGIN IMMEDIATE")
-            try:
-                import_appended(con, "ASKS.md", base_text, current_text[len(base_text):])
-                # The token marks this render settled: a kill before the unlink must not import twice.
-                con.executemany("INSERT OR REPLACE INTO meta VALUES (?,?)", [
-                    ("rendered_sha256:ASKS.md", hashlib.sha256(current).hexdigest()),
-                    ("rendered_text:ASKS.md", current_text),
-                    ("render_token", payload.get("token"))])
-                con.execute("COMMIT")
-            except BaseException:
-                with contextlib.suppress(sqlite3.Error):
-                    con.execute("ROLLBACK")
-                raise
     clear_pending(db)
 
 
