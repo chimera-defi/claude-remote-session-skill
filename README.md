@@ -22,6 +22,7 @@ crss restart --all --wait-idle            # onto a new claude binary, same conve
 crss reap my-lane                         # keeps any worktree with unpushed or uncommitted work
 crss gc                                   # list down sessions with transcript age and worktree state
 crss gc --reap --days 7                   # remove only down sessions idle over 7 days; dirty or unpushed worktrees are kept
+crss review session/my-lane               # queue a swarm review of a checked-out branch
 crss lanes                                # lanes, caps and meters from routing.json and swarm METERS.md
 crss lint-brief brief.md                  # swarm lint-brief + card-lint --limits
 crss notify add sw1 --to my-mailbox       # swarm notify watches: add PREFIX --to MAILBOX | ls | rm PREFIX
@@ -51,12 +52,13 @@ sessions; the session is listed under the title in `crss ls` ([names](SKILL.md#c
 |---|---|
 | `CLAUDE.md` (`AGENTS.md` is a symlink to it) | agents working on this repo: what done means, anti-patterns, deploy table |
 | `SKILL.md` | spawning and operating sessions |
-| `scripts/` | `crss.sh`; `crss-ledger.py` for ledger queries; `crss-compat.sh` for the old command names; `install.sh`; `cf2.py`, `pre_wake_filter.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
+| `scripts/` | `crss.sh`; `crss-ledger.py` for ledger queries; `costate`; `coland`; `crss-compat.sh` for the old command names; `install.sh`; `cf2.py`, `pre_wake_filter.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
 | `systemd/` | units and timers for `crss-up`, `workspace-audit`, `workspace-audit-procs`, `pr-watch` |
 | `hooks/` | the Chrome-tabs `Stop` hook, the PreToolUse guards (`guards/`), and the Telegram approval plugin prototype |
 | `.claude/commands/` | the `/create-session` slash command |
 | `examples/crss-overlay/` | host-local overlay docs and env knobs |
 | `tests/` | shell tests for `crss`, the hooks and tools, plus the public-repo leak check |
+| `docs/` | how `crss` and the swarm runner fit together |
 | `handoff/` | routing a task to another session and writing its brief |
 | `references/` | spawn guide, orchestration flow, troubleshooting, research deliverables, Telegram approvals |
 | `agents/` | subagent definitions deployed to `~/.claude/agents/` (diff before `install`) |
