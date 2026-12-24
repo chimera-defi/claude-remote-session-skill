@@ -184,6 +184,7 @@ check "crss-up.service: gc reaps after up, failure ignored, no --force" bash -c 
 
 mkdir -p "$T/bin"
 REAL_NICE=$(command -v nice); REAL_IONICE=$(command -v ionice || true)
+[ -z "$REAL_IONICE" ] || ionice -c3 true 2>/dev/null || REAL_IONICE=
 cat >"$T/bin/nice" <<SH
 #!/usr/bin/env bash
 printf 'nice %s\n' "\$*" >>"\${FAKE_LOG:-/dev/null}"
@@ -217,5 +218,22 @@ printf 'DIR=%s\nSID=x\nCMD=(bash %s/pace.sh %s/pace2.out pace2)\n' "$T" "$T" "$T
 : >"$T/log"
 PATH="$T/bin:$PATH" CRSS_PAUSE=0 FAKE_LOG=$T/log OMP_NUM_THREADS=7 timeout 20 "$C" _loop pace2; rc=$?
 check "pacing: a caller-set OMP_NUM_THREADS is kept" bash -c '[ "$1" = 0 ] && [ "$(cat "$2")" = "7 2 2 2" ]' _ "$rc" "$T/pace2.out"
+
+cat >"$T/bin/claude" <<'SH'
+#!/usr/bin/env bash
+printf '%s %s %s %s\n' "${OMP_NUM_THREADS:-u}" "${OPENBLAS_NUM_THREADS:-u}" "${MKL_NUM_THREADS:-u}" "${UV_CONCURRENT_BUILDS:-u}" >"$PACE_CLAUDE_OUT"
+rm -f "$CRSS_STATE/pacecl.env"
+SH
+chmod +x "$T/bin/claude"
+printf '%s\n' '{}' >"$HOME/.claude.json"
+printf 'DIR=%s\nSID=x\nARGS=()\nENVS=()\n' "$T" >"$CRSS_STATE/pacecl.env"
+: >"$T/log"
+PATH="$T/bin:$PATH" CRSS_PAUSE=0 FAKE_LOG=$T/log PACE_CLAUDE_OUT=$T/pacecl.out timeout 20 "$C" _loop pacecl; rc=$?
+check "pacing: the claude launch is niced with the thread caps set" bash -c '
+  [ "$1" = 0 ] || exit 1
+  [ "$(cat "$2")" = "2 2 2 2" ] || exit 1
+  if [ -n "$4" ]; then grep -q "^nice -n 10 ionice -c3 env " "$3" || exit 1
+  else grep -q "^nice -n 10 env " "$3" || exit 1; fi
+  exit 0' _ "$rc" "$T/pacecl.out" "$T/log" "$REAL_IONICE"
 
 [ "$F" = 0 ] && echo "ok test-crss-swarm-parity" || exit 1
