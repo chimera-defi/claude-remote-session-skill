@@ -100,6 +100,16 @@ out=$(COLAND_SWARM="$S" COLAND_TEST=true PATH="$T:$PATH" FAKE_PR_STATE=MERGED "$
 [ "$rc" = 0 ] || fail "land_ready PR exit $rc: $out"
 grep -qx "lane7 $R origin/main" "$MARK_LOG" || fail "PR landing not proved on origin/main: $(cat "$MARK_LOG")"
 
+# Cleanup never deletes an ignored result the test wrote: a kept worktree is better than lost data.
+git -C "$R" checkout -qb lane9 main; echo 9 > "$R/lane9"; git -C "$R" add lane9; git -C "$R" commit -qm lane9
+git -C "$R" checkout -q main
+echo artifact.bin >>"$R/.git/info/exclude"
+printf '#!/bin/sh\necho result > artifact.bin\n' >"$T/write-artifact"; chmod +x "$T/write-artifact"
+out=$(COLAND_SWARM="$S" COLAND_TEST="$T/write-artifact" "$C" "$R" main t9art lane9 --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "artifact landing exit $rc: $out"
+[ "$(cat "$S/work/coland-t9art/artifact.bin" 2>/dev/null)" = result ] || fail "ignored test artifact deleted with the worktree"
+grep -q 'worktree kept' <<<"$out" || fail "kept artifact worktree not named"
+
 # a deployed release in swarm/current wins over the copy beside it
 mkdir -p "$S/releases/r1"; ln -s releases/r1 "$S/current"
 sed 's/{br} {repo}/current {br} {repo}/' "$S/land_ready.py" > "$S/releases/r1/land_ready.py"
