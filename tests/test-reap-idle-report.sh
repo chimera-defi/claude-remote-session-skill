@@ -5,7 +5,7 @@ set -u
 . "$(dirname "$0")/lib/no-live-model.sh"
 S="$(cd "$(dirname "$0")/.." && pwd)/scripts/reap-idle-report.sh"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/bin" "$T/led" "$T/proj/-d-p"
+mkdir -p "$T/bin" "$T/led" "$T/proj/-d-p" "$T/proj/-d-p-q-r"
 cat >"$T/bin/crss" <<'X'
 #!/bin/sh
 echo "$*" >>"$CRSS_CALLS"
@@ -42,7 +42,8 @@ cat >"$T/sessions.json" <<'X'
  {"name":"missing","status":"idle","sid":"s-missing","dir":"/d/p"},
  {"name":"done","status":"idle","sid":"s-done","dir":"/d/p"},
  {"name":"nopipe-open","status":"idle","sid":"s-nopipe","dir":"/d/p"},
- {"name":"bad;touch","status":"idle","sid":"s-bad","dir":"/d/p"}
+ {"name":"bad;touch","status":"idle","sid":"s-bad","dir":"/d/p"},
+ {"name":"under-score","status":"idle","sid":"s-under","dir":"/d/p_q.r"}
 ]
 X
 for s in s-free s-asks s-aclose s-anote s-prefix s-task s-tclose s-busy s-down s-done s-nopipe s-bad; do
@@ -50,11 +51,12 @@ for s in s-free s-asks s-aclose s-anote s-prefix s-task s-tclose s-busy s-down s
   touch -d '3 hours ago' "$T/proj/-d-p/$s.jsonl"
 done
 : >"$T/proj/-d-p/s-fresh.jsonl"; touch -d '30 minutes ago' "$T/proj/-d-p/s-fresh.jsonl"
+: >"$T/proj/-d-p-q-r/s-under.jsonl"; touch -d '3 hours ago' "$T/proj/-d-p-q-r/s-under.jsonl"
 out=$(PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CLAUDE_PROJECTS="$T/proj" CRSS_CALLS="$T/calls" CRSS_FIXTURE="$T/sessions.json" bash "$S")
 rc=$?
 fail=0
 [ "$rc" = 0 ] || { echo "FAIL exit $rc"; fail=1; }
-want=$(printf '%s\n' 'crss reap asks-closed' 'crss reap free-old' 'crss reap prefix' 'crss reap tasks-closed' | sort)
+want=$(printf '%s\n' 'crss reap asks-closed' 'crss reap free-old' 'crss reap prefix' 'crss reap tasks-closed' 'crss reap under-score' | sort)
 [ "$out" = "$want" ] || { echo "FAIL output:"; printf '%s\n' "$out"; fail=1; }
 [ "$(cat "$T/calls")" = "ls --json" ] || { echo "FAIL calls: $(cat "$T/calls")"; fail=1; }
 run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CLAUDE_PROJECTS="$T/proj" CRSS_CALLS="$T/calls" CRSS_FIXTURE="$1" bash "$S"; }
