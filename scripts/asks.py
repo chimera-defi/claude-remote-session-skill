@@ -45,6 +45,7 @@ split_row. OPERATOR_TODO boxes follow asks-loop's "- [ ] " format.
 import argparse
 import base64
 import contextlib
+import errno
 import fcntl
 import hashlib
 import importlib.util
@@ -483,13 +484,20 @@ def todo_lock():
 
 
 def _write_in_place(target, data):
+    target = Path(target)
     if target.exists():
         mode = target.stat().st_mode & 0o7777
     else:
         mask = os.umask(0)
         os.umask(mask)
         mode = 0o666 & ~mask
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags, mode)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise SystemExit(f"asks.py: {target} is a symlink; refused") from e
+        raise
     with os.fdopen(fd, "wb") as fh:
         fh.write(data)
         fh.flush()
@@ -633,9 +641,10 @@ def pending_path(db):
 
 def write_whole(path, data):
     """Write a recovery file so that a kill leaves it whole or absent."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    fd, tmpname = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.{os.getpid()}.")
+    tmp = Path(tmpname)
     try:
-        with open(tmp, "wb") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
@@ -843,6 +852,8 @@ def require_db(path, cmd):
 
 
 def cmd_render(args):
+    if Path(args.db).is_symlink():
+        raise SystemExit(f"render: --db {args.db} is a symlink; refused")
     require_db(args.db, "render")
     out = Path(args.out)
     with render_locks(args.db, out):
