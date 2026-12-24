@@ -46,7 +46,8 @@ H
 }
 die() { echo "crss: $*" >&2; exit 1; }
 tm() { $CRSS_TMUX "$@"; }
-git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false "$@"; } # never run repo config hooks/helpers while scanning
+# showUntrackedFiles: with "no" in any config, status and worktree remove see new files as clean and delete them
+git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false -c status.showUntrackedFiles=normal "$@"; } # never run repo config hooks/helpers while scanning
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,199}$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
@@ -319,11 +320,17 @@ by_of() { # recorded caller: a crss session's NAME, else a transcript title, els
 }
 flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; s=${s//$'\r'/ }; printf '%s' "${s//[[:cntrl:]]/ }"; }
 paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
-  # 1 paste failed, 2 check failed after pasting, 3 pasted but Enter failed (text is in the box)
-  tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
-  sleep 0.3
-  if [ $# -gt 2 ]; then "$3" "$1" "${@:4}" || return 2; fi
-  tm send-keys -t "=ah_$1:" Enter || return 3
+  # 1 paste failed, 2 check failed after pasting, 3 pasted but Enter failed (text is in the box).
+  # One paste+Enter per session at a time: two senders would otherwise submit both texts as one message
+  (
+    if command -v flock >/dev/null 2>&1; then
+      ( umask 077; mkdir -p "$CRSS_STATE" ) && exec {lk}>>"$CRSS_STATE/.$1.paste.lock" && flock -w 60 "$lk" || exit 1
+    fi
+    tm load-buffer -b "crss-$BASHPID" "$2" && tm paste-buffer -p -d -b "crss-$BASHPID" -t "=ah_$1:" || exit 1
+    sleep 0.3
+    if [ $# -gt 2 ]; then "$3" "$1" "${@:4}" || exit 2; fi
+    tm send-keys -t "=ah_$1:" Enter || exit 3
+  )
 }
 
 # PID, session id and status of every running claude, from its session record (Desktop- and SDK-started too)
@@ -510,6 +517,8 @@ cmd_spawn() {
   if [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ]; then
     { [ -n "$wt" ] && env_ok "$n" && grep -qs '^REAPED=' "$(envf "$n")" &&
       ! tm has-session -t "=ah_$n" 2>/dev/null; } || die "$n already exists"
+  elif [[ $'\n'$(tm list-sessions -F '#S' 2>/dev/null || true)$'\n' == *$'\n'"ah_$n"$'\n'* ]]; then
+    die "$n already exists (tmux ah_$n with no state file; cmd_up would adopt it and drop the brief)"
   fi
   if [ -n "$wt" ]; then
     local base=HEAD
