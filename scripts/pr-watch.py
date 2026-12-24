@@ -153,7 +153,7 @@ def deploy_check(dep, flags):
 def open_asks(ref):
     repo, _, n = ref.rpartition("#")
     if not ASKS or not os.path.exists(ASKS): return []
-    pat = re.compile(rf"\bPR ?#?{n}\b|(?<![\w/])#{n}\b|/pull/{n}\b")
+    pat = re.compile(rf"\bPR ?#?{re.escape(n)}\b|(?<![\w/])#{re.escape(n)}\b|/pull/{re.escape(n)}\b")
     out, state_idx = [], None
     for l in open(ASKS, errors="replace"):
         if not l.lstrip().startswith("|"):

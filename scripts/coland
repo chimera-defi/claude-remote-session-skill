@@ -58,8 +58,12 @@ def test_cmd(repo, opt):
         cfg = json.loads(ROUTING.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
-    tests = ((cfg.get("landing") or {}).get("tests") or {}) if isinstance(cfg, dict) else {}
-    return tests.get(repo.name) or tests.get(str(repo))
+    landing = cfg.get("landing") if isinstance(cfg, dict) else None
+    tests = landing.get("tests") if isinstance(landing, dict) else None
+    if not isinstance(tests, dict):
+        return None
+    cmd = tests.get(repo.name) or tests.get(str(repo))
+    return cmd if isinstance(cmd, str) and cmd else None
 
 
 def base_worktree(repo, base):
