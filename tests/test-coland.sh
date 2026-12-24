@@ -110,6 +110,25 @@ out=$(COLAND_SWARM="$S" COLAND_TEST="$T/write-artifact" "$C" "$R" main t9art lan
 [ "$(cat "$S/work/coland-t9art/artifact.bin" 2>/dev/null)" = result ] || fail "ignored test artifact deleted with the worktree"
 grep -q 'worktree kept' <<<"$out" || fail "kept artifact worktree not named"
 
+# ... an untracked result counts even when the repo hides untracked files from git status ...
+git -C "$R" config status.showUntrackedFiles no
+printf '#!/bin/sh\necho result > result.txt\n' >"$T/write-result"; chmod +x "$T/write-result"
+git -C "$R" checkout -qb lane10 main; echo 10 > "$R/lane10"; git -C "$R" add lane10; git -C "$R" commit -qm lane10
+git -C "$R" checkout -q main
+out=$(COLAND_SWARM="$S" COLAND_TEST="$T/write-result" "$C" "$R" main t10 lane10 --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "hidden untracked landing exit $rc: $out"
+[ "$(cat "$S/work/coland-t10/result.txt" 2>/dev/null)" = result ] || fail "hidden untracked result deleted with the worktree"
+git -C "$R" config --unset status.showUntrackedFiles
+
+# ... but interpreter and test caches are not results.
+echo __pycache__/ >>"$R/.git/info/exclude"
+printf '#!/bin/sh\nmkdir -p pkg/__pycache__; echo x > pkg/__pycache__/m.pyc\n' >"$T/write-cache"; chmod +x "$T/write-cache"
+git -C "$R" checkout -qb lane11 main; echo 11 > "$R/lane11"; git -C "$R" add lane11; git -C "$R" commit -qm lane11
+git -C "$R" checkout -q main
+out=$(COLAND_SWARM="$S" COLAND_TEST="$T/write-cache" "$C" "$R" main t11 lane11 --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "cache landing exit $rc: $out"
+[ ! -e "$S/work/coland-t11" ] || fail "worktree kept only for a test cache"
+
 # a deployed release in swarm/current wins over the copy beside it
 mkdir -p "$S/releases/r1"; ln -s releases/r1 "$S/current"
 sed 's/{br} {repo}/current {br} {repo}/' "$S/land_ready.py" > "$S/releases/r1/land_ready.py"

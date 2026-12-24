@@ -76,15 +76,20 @@ def base_worktree(repo, base):
     return None
 
 
+CACHE_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+
+
 def remove_worktree(repo, wt):
-    """Remove WT only when nothing in it is untracked, ignored or modified.
+    """Remove WT only when nothing in it is untracked, ignored or modified, test caches aside.
 
     `git worktree remove` deletes ignored files without counting them as dirt, so a
     successful test must never be cleaned up with --force: its artifacts may be the result.
     """
     dirty = git(wt, "status", "--porcelain", check=False).stdout.strip()
-    ignored = git(wt, "ls-files", "-z", "-o", "-i", "--exclude-standard", check=False).stdout
-    if dirty or ignored:
+    untracked = git(wt, "ls-files", "-z", "-o", "--exclude-standard", check=False).stdout
+    ignored = [p for p in git(wt, "ls-files", "-z", "-o", "-i", "--exclude-standard", check=False).stdout.split("\0")
+               if p and not CACHE_DIRS.intersection(p.split("/")[:-1])]
+    if dirty or untracked or ignored:
         print(f"coland: worktree kept at {wt} (untracked, ignored or modified files preserved)", file=sys.stderr)
         return
     r = git(repo, "worktree", "remove", str(wt), check=False)
