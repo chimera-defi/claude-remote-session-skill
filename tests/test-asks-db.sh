@@ -539,6 +539,11 @@ fresh m3; sed -i 's/plain open/edited in markdown/' "$D/ASKS.md"; before=$(sum "
 run render --db "$D/db" --out "$D"; refused "render refuses a non-append edit" "$D/ASKS.md"
 chk "non-append edit message" 1 "changed since build"
 
+# An appended table separator is kept as legacy text, not silently dropped.
+fresh m5; printf '| 950 | 12-09 | outside ask | rook | us | OPEN | e | - |\n|---|---|---|---|---|---|---|---|\n' >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "separator append merges" 0 "merged 1"
+eq "separator append kept" "$(grep -c '^|---' "$D/ASKS.md")" 2
+
 # 5b. An append rendered to another folder is consumed once, not merged twice.
 fresh m4; setcell 1 5 DONE
 printf '| 950 | 12-09 | outside ask | rook | us | OPEN | e | - |\n' >>"$D/ASKS.md"
@@ -871,5 +876,19 @@ cp "$L2/ASKS.md" "$D2/real/victim.md"; ln -s "$D2/real/victim.md" "$D2/ASKS.md"
 OUT=$(ASKS_TODO_LOCK="$ASKS_TODO_LOCK" python3 "$A" render --db "$T/symdb.sqlite" --out "$D2" 2>&1); RC=$?
 chk "render refuses a symlinked target" 1 "is a symlink"
 cmp -s "$D2/real/victim.md" "$L2/ASKS.md" || { echo "FAIL victim rewritten through symlink"; fail=1; }
+
+# Recovery and render never write through a symlink.
+fresh s1; kill_torn 0 note 1 whole
+printf 'changed after kill\n' >"$D/ASKS.md"; printf 'safe\n' >"$T/victim"
+ln -s "$T/victim" "$D/db-render-pending.json.ASKS.md.before"
+run render --db "$D/db" --out "$D"; chk "recovery refuses symlinked before file" 1 "is a symlink"
+eq "before symlink victim unchanged" "$(cat "$T/victim")" safe
+fresh s2; kill_torn 0 note 1 whole; cp "$D/ASKS.md" "$T/victim2"; was=$(sum "$T/victim2")
+rm "$D/ASKS.md"; ln -s "$T/victim2" "$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "recovery refuses symlinked target" 1 "is a symlink"
+eq "target symlink victim unchanged" "$(sum "$T/victim2")" "$was"
+fresh s3; before=$(state); ln -s "$D/db" "$D/linkdb"
+run render --db "$D/linkdb" --out "$D"; chk "render refuses a symlinked DB" 1 "is a symlink"
+same "render with a symlinked DB"
 
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi
