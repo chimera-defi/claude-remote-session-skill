@@ -25,7 +25,9 @@ def live_names():
         return None
     if not isinstance(data, list):
         return None
-    return [x.get("name") for x in data if isinstance(x, dict) and isinstance(x.get("name"), str) and x.get("name")]
+    # crss ls also lists stopped sessions, as "down"
+    return [x["name"] for x in data if isinstance(x, dict) and isinstance(x.get("name"), str) and x["name"]
+            and x.get("status") != "down"]
 
 
 def resolve(base, live):
