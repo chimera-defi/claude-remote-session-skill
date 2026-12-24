@@ -64,7 +64,7 @@ now=$(date +%s)
 while IFS=$'\t' read -r name dir sid; do
   if [ -z "$name" ] || [ "$name" = - ]; then continue; fi
   [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || continue
-  slug=${dir//\//-}; slug=${slug//./-}
+  slug=$(printf '%s' "$dir" | sed 's/[^A-Za-z0-9]/-/g')
   f="$PROJ/$slug/$sid.jsonl"
   [ -f "$f" ] || continue
   mt=$(stat -c %Y -- "$f" 2>/dev/null) || continue
