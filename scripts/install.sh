@@ -3,6 +3,7 @@
 # installed copy, then install only on --apply. Never enables or starts units.
 #   scripts/install.sh            check: print same/UPDATE/NEW (+ diff), exit 1 if anything differs
 #   scripts/install.sh --apply    install what differs; units -> daemon-reload only
+# hooks/guards is report-only in both modes: DRIFT/ABSENT/EXTRA lines, never installed, exit code unchanged.
 # Overrides for tests: CRSS_BIN_DIR, CRSS_UNIT_DIR, CRSS_CLAUDE_DIR, CRSS_INSTALL_ANY_REF=1.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -51,6 +52,20 @@ one() {  # source target mode
   fi
   return 0
 }
+report_guards() {  # safety hooks for every session: a person installs these, so only say what differs
+  local src=$ROOT/hooks/guards dst=$CLAUDE_DIR/hooks/guards f n drift=0
+  for f in "$src"/*.py; do
+    n=${f##*/}
+    if [[ ! -e $dst/$n ]]; then printf 'ABSENT guards/%s\n' "$n"
+    elif cmp -s -- "$f" "$dst/$n"; then printf 'same guards/%s\n' "$n"
+    else printf 'DRIFT guards/%s\n' "$n"; drift=$((drift + 1)); diff -u -- "$dst/$n" "$f" || true; fi
+  done
+  for f in "$dst"/*.py; do
+    n=${f##*/}
+    [[ -e $src/$n ]] || { printf 'EXTRA guards/%s\n' "$n"; drift=$((drift + 1)); }
+  done
+  if (( drift )); then echo "hooks/guards: $drift live file(s) differ from the repo; reported only, --apply leaves them alone" >&2; fi
+}
 link() {  # name -> crss-compat
   local dst=$BIN/$1
   if [[ -L $dst && $(readlink -- "$dst") == crss-compat ]]; then printf 'same %s\n' "$1"; return; fi
@@ -73,6 +88,7 @@ one "$ROOT/hooks/chrome-tabs-stop.py" "$CLAUDE_DIR/hooks/chrome-tabs-stop/stop.p
 shopt -s nullglob
 for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done
 for f in "$ROOT"/agents/*.md; do one "$f" "$CLAUDE_DIR/agents/${f##*/}" 644; done
+report_guards
 if (( apply && units_changed )) && command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload
 fi

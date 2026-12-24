@@ -107,6 +107,7 @@ After merge, run `scripts/install.sh` (check only: diffs each file and agent it 
 | `scripts/crss-compat.sh` | `~/.local/bin/crss-compat`, plus symlinks `new-session`, `session-send`, `session-handoff`, `session-doctor`, `session-preserve` → `crss-compat` | `diff` first, then `install -m 755` |
 | `systemd/crss-up.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
 | `hooks/chrome-tabs-stop.py` | `~/.claude/hooks/chrome-tabs-stop/stop.py`, registered as a `Stop` hook in `~/.claude/settings.json` (back it up first) | `diff` first, then `install -m 755` |
+| `hooks/guards/*.py` | `~/.claude/hooks/guards/` | report only: `install.sh` prints `DRIFT`, `ABSENT` or `EXTRA` and leaves them alone, exit code unchanged; the operator approves each install |
 | `scripts/workspace-audit.py` | `~/.local/bin/crss-workspace-audit` | `diff` first, then `install -m 755` |
 | `systemd/workspace-audit{,-procs}.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload`; enable a new timer with `systemctl --user enable --now` |
 | `scripts/pr-watch.py` | `~/.local/bin/crss-pr-watch` | `diff` first, then `install -m 755` |
