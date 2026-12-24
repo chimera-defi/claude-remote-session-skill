@@ -129,6 +129,16 @@ out=$(COLAND_SWARM="$S" COLAND_TEST="$T/write-cache" "$C" "$R" main t11 lane11 -
 [ "$rc" = 0 ] || fail "cache landing exit $rc: $out"
 [ ! -e "$S/work/coland-t11" ] || fail "worktree kept only for a test cache"
 
+# A git that cannot list the files is not a git that found none.
+mkdir -p "$T/badgit"; printf '#!/bin/sh\nfor a; do [ "$a" = ls-files ] && exit 128; done\nexec %s "$@"\n' "$(command -v git)" >"$T/badgit/git"; chmod +x "$T/badgit/git"
+echo artifact.bin >>"$R/.git/info/exclude"
+printf '#!/bin/sh\necho x > artifact.bin\n' >"$T/write-ignored"; chmod +x "$T/write-ignored"
+git -C "$R" checkout -qb lane12 main; echo 12 > "$R/lane12"; git -C "$R" add lane12; git -C "$R" commit -qm lane12
+git -C "$R" checkout -q main
+out=$(PATH="$T/badgit:$PATH" COLAND_SWARM="$S" COLAND_TEST="$T/write-ignored" "$C" "$R" main t12 lane12 --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "failed listing landing exit $rc: $out"
+[ -e "$S/work/coland-t12/artifact.bin" ] || fail "ignored result deleted when git could not list files"
+
 # a deployed release in swarm/current wins over the copy beside it
 mkdir -p "$S/releases/r1"; ln -s releases/r1 "$S/current"
 sed 's/{br} {repo}/current {br} {repo}/' "$S/land_ready.py" > "$S/releases/r1/land_ready.py"
