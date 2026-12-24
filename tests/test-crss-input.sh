@@ -114,6 +114,32 @@ rm -f "$TM/fail-enter"; : >"$TM/log"
 out=$("$T/run3" "$C" send n hello 2>&1); rc=$?
 check "send: a retry submits the text already in the box without pasting it twice" bash -c '[ "$1" = 0 ] && [ "$2" = delivered ] && [ "$(grep -c "^paste$" "$3")" = 0 ] && [ "$(cat "$4")" = hello ]' _ "$rc" "$out" "$TM/log" "$TM/sent"
 
+# Two senders at once: each message is submitted by itself, never both in one.
+: >"$tr3"
+rm -f "$TM"/box "$TM"/pending "$TM"/log "$TM"/sent
+"$T/run3" "$C" send n one >/dev/null 2>&1 & S1=$!
+"$T/run3" "$C" send n two >/dev/null 2>&1 & S2=$!
+wait "$S1" "$S2"
+check "send: concurrent sends are not merged into one message" [ "$(sort "$TM/sent" | tr '\n' ,)" = "one,two," ]
+
+# A retry of text already in the box must wait for the other sender's lock before pressing Enter.
+if command -v flock >/dev/null 2>&1; then
+  : >"$tr3"
+  rm -f "$TM"/pending "$TM"/log "$TM"/sent; printf hello >"$TM/box"
+  exec 8>>"$SS/.n.paste.lock"; flock 8
+  "$T/run3" "$C" send n hello >/dev/null 2>&1 8>&- & S1=$!
+  sleep 3
+  early=$(cat "$TM/sent" 2>/dev/null || true)
+  exec 8>&-
+  wait "$S1"
+  check "send: a retry of text already in the box waits for the paste lock" [ "$early/$(cat "$TM/sent")" = "/hello" ]
+fi
+
+# spawn over a tmux session that has no state file must refuse, not report success and drop the brief.
+printf '#!/bin/sh\ncase "$1" in list-sessions) echo ah_taken ;; has-session) exit 0 ;; esac\n' >"$T/tm5"; chmod +x "$T/tm5"
+out=$(HOME=$SH CRSS_STATE=$T/state5 CRSS_TMUX=$T/tm5 CRSS_NO_SYSTEMD=1 "$C" spawn taken "$SW" 2>&1); rc=$?
+check "spawn: an existing tmux session without a state file is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"already exists"* ]] && [ ! -e "$3" ]' _ "$rc" "$out" "$T/state5/taken.env"
+
 # Restart must report a failed /exit paste at once instead of waiting for a restart that never comes.
 rm -f "$TM/box" "$TM/pending" "$TM/fail-enter"; touch "$TM/fail-enter"
 out=$(timeout 5 "$T/run3" "$C" restart n 2>&1); rc=$?
@@ -138,6 +164,15 @@ rm -f "$R/wt/file"
 git -C "$R/wt" commit -q --allow-empty -m unpushed && git -C "$R/wt" push -q origin session/r1
 out=$(reap3 r1 2>&1); rc=$?
 check "reap: the kept worktree is removed once its work is pushed" bash -c '[ "$1" = 0 ] && [ ! -d "$2" ] && [ ! -e "$3" ] && [[ $4 == *"removed "* ]]' _ "$rc" "$R/wt" "$RS/r1.env" "$out"
+
+# status.showUntrackedFiles=no hides new files from status and from git worktree remove: they must still keep the worktree.
+git -C "$R/repo" config status.showUntrackedFiles no
+git -C "$R/repo" worktree add -q "$R/wtu" -b session/ru
+echo work >"$R/wtu/new-file"
+printf 'DIR=%q\nWT=%q\nSID=%s\nARGS=()\nENVS=()\n' "$R/repo" "$R/wtu" "$SID3" >"$RS/ru.env"
+reap3 ru >/dev/null 2>&1
+check "reap: untracked files survive status.showUntrackedFiles=no" [ -f "$R/wtu/new-file" ]
+git -C "$R/repo" config --unset status.showUntrackedFiles
 
 # A relative worktree path starting with - must not be read as a cd option; dash/space ignored names archive.
 git -C "$R/repo" worktree add -q "$R/cwd/-wt" -b session/r2

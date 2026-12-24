@@ -46,7 +46,8 @@ H
 }
 die() { echo "crss: $*" >&2; exit 1; }
 tm() { $CRSS_TMUX "$@"; }
-git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false "$@"; } # never run repo config hooks/helpers while scanning
+# showUntrackedFiles: with "no" in any config, status and worktree remove see new files as clean and delete them
+git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false -c status.showUntrackedFiles=normal "$@"; } # never run repo config hooks/helpers while scanning
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,199}$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
@@ -318,12 +319,34 @@ by_of() { # recorded caller: a crss session's NAME, else a transcript title, els
   t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"
 }
 flat() { local s=${1//$'\t'/ }; s=${s//$'\n'/ }; s=${s//$'\r'/ }; printf '%s' "${s//[[:cntrl:]]/ }"; }
-paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
-  # 1 paste failed, 2 check failed after pasting, 3 pasted but Enter failed (text is in the box)
-  tm load-buffer -b "crss-$$" "$2" && tm paste-buffer -p -d -b "crss-$$" -t "=ah_$1:" || return 1
+paste_lock() { # NAME CMD [ARG...]: run CMD with the per-session paste lock held
+  # One paste+Enter per session at a time: two senders would otherwise submit both texts as one message
+  local n=$1; shift
+  if command -v flock >/dev/null 2>&1; then
+    ( umask 077; mkdir -p "$CRSS_STATE" ) || return 1
+    ( umask 077; exec {lk}>>"$CRSS_STATE/.$n.paste.lock" || exit 1
+      flock -w 60 "$lk" || exit 1
+      "$@" )
+  else
+    "$@"
+  fi
+}
+paste_buf() { # NAME FILE [CHECK ARG...]: caller holds paste_lock; 1 paste failed, 2 check failed after pasting, 3 pasted but Enter failed (text is in the box)
+  tm load-buffer -b "crss-$BASHPID" "$2" && tm paste-buffer -p -d -b "crss-$BASHPID" -t "=ah_$1:" || return 1
   sleep 0.3
   if [ $# -gt 2 ]; then "$3" "$1" "${@:4}" || return 2; fi
   tm send-keys -t "=ah_$1:" Enter || return 3
+}
+paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
+  # 1 paste failed, 2 check failed after pasting, 3 pasted but Enter failed (text is in the box).
+  paste_lock "$1" paste_buf "$@"
+}
+submit_text() { # NAME FILE: submit the exact text already in the box, else paste FILE and submit; caller holds paste_lock
+  if [[ $(<"$2") == *[![:space:]]* ]] && box_is "$1" "$(<"$2")"; then
+    tm send-keys -t "=ah_$1:" Enter || return 4
+  else
+    paste_buf "$1" "$2"
+  fi
 }
 
 # PID, session id and status of every running claude, from its session record (Desktop- and SDK-started too)
@@ -510,6 +533,8 @@ cmd_spawn() {
   if [ -e "$(envf "$n")" ] || [ -L "$(envf "$n")" ]; then
     { [ -n "$wt" ] && env_ok "$n" && grep -qs '^REAPED=' "$(envf "$n")" &&
       ! tm has-session -t "=ah_$n" 2>/dev/null; } || die "$n already exists"
+  elif [[ $'\n'$(tm list-sessions -F '#S' 2>/dev/null || true)$'\n' == *$'\n'"ah_$n"$'\n'* ]]; then
+    die "$n already exists (tmux ah_$n with no state file; cmd_up would adopt it and drop the brief)"
   fi
   if [ -n "$wt" ]; then
     local base=HEAD
@@ -1087,11 +1112,10 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     want=$(<"$tmp"); want=${want#/rename }; want=${want#"${want%%[![:space:]]*}"}; want=${want%"${want##*[![:space:]]}"}
     title0=$(title_of "$n" "$sid0" 2>/dev/null || true)
   fi
-  if [[ $(<"$tmp") == *[![:space:]]* ]] && box_is "$n" "$(<"$tmp")"; then # a prior attempt left exactly this text in the box: submit it, never paste a second copy
-    tm send-keys -t "=ah_$n:" Enter || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n: could not press Enter; message is in the input box, not sent" >&2; return 2; }
-  elif paste_to "$n" "$tmp"; then :; else
+  if paste_lock "$n" submit_text "$n" "$tmp"; then :; else
     rc=$?; bus_mirror "$n" "$tmp" "$f"
     if [ "$rc" -eq 1 ]; then echo "crss: $n: could not paste the message; nothing sent" >&2
+    elif [ "$rc" -eq 4 ]; then echo "crss: $n: could not press Enter; message is in the input box, not sent" >&2
     else echo "crss: $n: pasted the message but could not press Enter; it is in the input box, not sent" >&2
     fi
     return 2
