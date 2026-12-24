@@ -338,4 +338,37 @@ e=json.load(open(sys.argv[1]))["_deploy"]["o/r#8"]
 assert e["wf"] == 12, "recorded workflow id did not recover"
 PY
 [ -s "$F2/flags" ] && grep -q "not deployed" "$F2/flags" && { echo "FAIL wrong workflow id flagged not deployed"; fail=1; }
+# all deploy-named workflows standby: no deploy workflow, so a merged PR is not tracked and never flagged;
+# a recorded entry is kept unflagged until a live deploy workflow appears, then it recovers to that id
+echo '{"workflows":[{"id":11,"name":"Pages standby","path":".github/workflows/standby.yml","state":"active"},{"id":13,"name":"Deploy site","path":".github/workflows/d.yml","state":"disabled_manually"}]}' >"$F2/wf.json"
+echo '{"status":"behind"}' >"$F2/cmp.json"
+rm -f "$F2/flags" "$F2/st/pr-watch.json"
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$F2/search.json"
+pwstate >/dev/null
+echo '[]' >"$F2/search.json"
+pwstate >/dev/null; pwstate >/dev/null
+[ -s "$F2/flags" ] && grep -q "not deployed" "$F2/flags" && { echo "FAIL all-standby repo tracked a standby workflow"; fail=1; }
+python3 - "$F2/st/pr-watch.json" >/dev/null <<'PY' || fail=1
+import json,sys
+d=json.load(open(sys.argv[1])).get("_deploy",{})
+assert "o/r#7" not in d, "merged PR tracked against a standby-only repo"
+PY
+python3 - "$F2/st/pr-watch.json" <<'PY'
+import json,time,sys
+json.dump({"_deploy":{"o/r#8":{"sha":"9999999","title":"t","wf":11,"seen":0,"t":time.time()}}},open(sys.argv[1],"w"))
+PY
+rm -f "$F2/flags"; pwstate >/dev/null; pwstate >/dev/null
+[ -s "$F2/flags" ] && grep -q "not deployed" "$F2/flags" && { echo "FAIL recorded standby id flagged in an all-standby repo"; fail=1; }
+python3 - "$F2/st/pr-watch.json" >/dev/null <<'PY' || fail=1
+import json,sys
+e=json.load(open(sys.argv[1])).get("_deploy",{}).get("o/r#8")
+assert e and e["wf"] == 11, "recorded entry dropped or changed while no deploy workflow is live"
+PY
+echo '{"workflows":[{"id":11,"name":"Pages standby","path":".github/workflows/standby.yml","state":"active"},{"id":12,"name":"Deploy to GitHub Pages","path":".github/workflows/pages.yml","state":"active"}]}' >"$F2/wf.json"
+pwstate >/dev/null
+python3 - "$F2/st/pr-watch.json" >/dev/null <<'PY' || fail=1
+import json,sys
+e=json.load(open(sys.argv[1]))["_deploy"]["o/r#8"]
+assert e["wf"] == 12, "recorded entry did not recover to the live deploy workflow"
+PY
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail

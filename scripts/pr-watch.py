@@ -131,7 +131,7 @@ def deploy_wf_id(repo, ws):
             raise ValueError("deploy run list is malformed")
         if runs and runs[0]["headSha"]:
             return w["id"]
-    return alive[0]["id"] if alive else matches[0]["id"]
+    return alive[0]["id"] if alive else None  # all standby/disabled: no deploy workflow, never a standby success
 
 def standby(w):
     st = str(w.get("state") or "").lower()
@@ -149,8 +149,8 @@ def deploy_check(dep, flags, cache):
             unavailable += 1
             print(f"pr-watch: UNAVAILABLE: deploy workflow lookup for {ref}: {err}", file=sys.stderr)
             continue
-        if wf is None:
-            del dep[ref]; continue
+        if wf is None:  # no live deploy workflow now: keep the entry unflagged (7-day expiry) until one returns
+            continue
         if e.get("wf") != wf:
             e["wf"] = wf; e["seen"] = 0
         try:
