@@ -115,15 +115,44 @@ def deploy_wf(repo, cache):
             if (not isinstance(w, dict) or not isinstance(w.get("id"), (int, str)) or isinstance(w.get("id"), bool)
                     or w.get("id") == ""):
                 raise ValueError("workflow entry is not an object")
-        cache[repo] = next((w["id"] for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)), None)
+        cache[repo] = deploy_wf_id(repo, ws)
     return cache[repo]
 
-def deploy_check(dep, flags):
+def deploy_wf_id(repo, ws):
+    matches = [w for w in ws if re.search(r"deploy|pages", f"{w.get('name')} {w.get('path')}", re.I)]
+    if not matches:
+        return None
+    alive = [w for w in matches if not standby(w)]
+    for w in alive:
+        runs = gh("run", "list", "-R", repo, "--workflow", str(w["id"]), "--status", "success",
+                  "--limit", "1", "--json", "headSha")
+        if not isinstance(runs, list) or (runs and (not isinstance(runs[0], dict)
+                or not isinstance(runs[0].get("headSha"), str))):
+            raise ValueError("deploy run list is malformed")
+        if runs and runs[0]["headSha"]:
+            return w["id"]
+    return alive[0]["id"] if alive else matches[0]["id"]
+
+def standby(w):
+    st = str(w.get("state") or "").lower()
+    return st.startswith("disabled") or "standby" in f"{w.get('name')} {w.get('path')}".lower()
+
+def deploy_check(dep, flags, cache):
     """Drop deployed or old entries; require a valid ancestry verdict before flagging."""
     unavailable = 0
     for ref, e in list(dep.items()):
         repo = ref.rpartition("#")[0]
         if time.time() - e.get("t", 0) > 7 * 86400: del dep[ref]; continue
+        try:
+            wf = deploy_wf(repo, cache)
+        except (RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as err:
+            unavailable += 1
+            print(f"pr-watch: UNAVAILABLE: deploy workflow lookup for {ref}: {err}", file=sys.stderr)
+            continue
+        if wf is None:
+            del dep[ref]; continue
+        if e.get("wf") != wf:
+            e["wf"] = wf; e["seen"] = 0
         try:
             runs = gh("run", "list", "-R", repo, "--workflow", str(e["wf"]), "--status", "success", "--limit", "1", "--json", "headSha")
             if not isinstance(runs, list) or (runs and (not isinstance(runs[0], dict) or not isinstance(runs[0].get("headSha"), str))):
@@ -266,7 +295,7 @@ def main():
             flags += open_asks(ref)
             wf = deploy_wf(ref.rpartition("#")[0], cache) if sha else None
             if wf: dep[ref] = dict(sha=sha, title=title, seen=0, wf=wf, t=time.time())
-        unavailable = lookups_failed + deploy_check(dep, flags)
+        unavailable = lookups_failed + deploy_check(dep, flags, cache)
         new["_deploy"] = dep
     except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, OSError, re.error, subprocess.SubprocessError) as e:
         print(f"pr-watch: UNAVAILABLE: {type(e).__name__}: {e}", file=sys.stderr); return 1
