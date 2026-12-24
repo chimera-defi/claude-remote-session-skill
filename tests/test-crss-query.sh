@@ -127,6 +127,14 @@ run "$CF2" now --claims --limit x --file "$T/NOW.md"
 [ "$rc" = 2 ] || fail "cf2 bad limit exit $rc"
 run "$CF2" now --claims --file "$T/nope.md"
 [ "$rc" = 1 ] || fail "cf2 missing file exit $rc"
+# headings: H3 without H2, closing #s, H1 resets the section
+printf '# Top\n### Direct\n- **H3 only.** x\n## A ##\n- **In A.** y\n### Sub ###\n- **In sub.** z\n# New top\n- **After h1.** w\n' >"$T/heads.md"
+run "$CF2" now --claims --file "$T/heads.md"
+[ "$rc" = 0 ] || fail "cf2 headings exit $rc: $out"
+has "cf2 h3 without h2" '^heads.md:3	Direct	H3 only'
+has "cf2 closing hashes h2" '^heads.md:5	A	In A'
+has "cf2 closing hashes h3" '^heads.md:7	A / Sub	In sub'
+lacks "cf2 h1 resets" '^heads.md:9	A'
 
 [ "$F" = 0 ] && { echo 'ok crss-query'; exit 0; }
 exit 1

@@ -31,6 +31,7 @@ case $out in *41*) echo "FAIL chrome pid listed"; fail=1 ;; esac
 mk 40 1 python3 me python3 train.py;                      mk 41 1 node me node server-ish.js; chk plain quiet
 mk 50 1 python3 me python3 shot.py;                       mk 51 50 chrome - chrome --headless; chk py-chrome block 50
 mk 51 50 chrome - chrome --type=renderer;                 chk helper-only quiet
+mk 53 50 chrome-headless-shell me chrome-headless-shell --headless; chk shell-main block 53; rm -rf "$T/proc/53"
 # live 12-14: `google-chrome --headless &` leaves Chrome main untagged with its shell gone; its `cat` helpers keep the tag
 mk 60 1 chrome - "chrome --headless=new --no-first-run"; mk 61 60 cat me cat; chk orphan-chrome block 60  # one-string argv, as live Chrome shows it
 mk 62 60 chrome - "chrome --type=renderer --lang=en";                          chk joined-helper-not-charged block 60
