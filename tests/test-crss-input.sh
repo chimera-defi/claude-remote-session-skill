@@ -122,6 +122,19 @@ rm -f "$TM"/box "$TM"/pending "$TM"/log "$TM"/sent
 wait "$S1" "$S2"
 check "send: concurrent sends are not merged into one message" [ "$(sort "$TM/sent" | tr '\n' ,)" = "one,two," ]
 
+# A retry of text already in the box must wait for the other sender's lock before pressing Enter.
+if command -v flock >/dev/null 2>&1; then
+  : >"$tr3"
+  rm -f "$TM"/pending "$TM"/log "$TM"/sent; printf hello >"$TM/box"
+  exec 8>>"$SS/.n.paste.lock"; flock 8
+  "$T/run3" "$C" send n hello >/dev/null 2>&1 8>&- & S1=$!
+  sleep 3
+  early=$(cat "$TM/sent" 2>/dev/null || true)
+  exec 8>&-
+  wait "$S1"
+  check "send: a retry of text already in the box waits for the paste lock" [ "$early/$(cat "$TM/sent")" = "/hello" ]
+fi
+
 # spawn over a tmux session that has no state file must refuse, not report success and drop the brief.
 printf '#!/bin/sh\ncase "$1" in list-sessions) echo ah_taken ;; has-session) exit 0 ;; esac\n' >"$T/tm5"; chmod +x "$T/tm5"
 out=$(HOME=$SH CRSS_STATE=$T/state5 CRSS_TMUX=$T/tm5 CRSS_NO_SYSTEMD=1 "$C" spawn taken "$SW" 2>&1); rc=$?
