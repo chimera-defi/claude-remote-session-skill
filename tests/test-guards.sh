@@ -66,6 +66,11 @@ run swarm-queue-write2 block swarm-queue-guard.py "$(jcmd 'echo x > swarm/queue/
 run swarm-queue-wtool block swarm-queue-guard.py "$(jwrite '/tmp/x/.sessions/launcher-ledger/swarm/queue/x.md' 'x')"
 run swarm-queue-read allow swarm-queue-guard.py "$(jcmd 'cat /tmp/x/.sessions/launcher-ledger/swarm/queue/x.md')"
 
+# a trailing redirect must not hide the copy destination
+run swarm-queue-redir block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md swarm/queue/ 2>&1')"
+run swarm-queue-redir2 block swarm-queue-guard.py "$(jcmd 'mv /tmp/brief.md swarm/queue/x.md >/dev/null')"
+run swarm-queue-read-redir allow swarm-queue-guard.py "$(jcmd 'cp swarm/queue/x.md /tmp/y 2>&1')"
+
 # brief-format-lint
 printf 'cwd: /tmp/work\nlane: any\nTask: do a small thing.\nLine budget: 20 lines.\nTest: bash tests/test-x.sh\n' >"$T/good.md"
 printf 'cwd: /tmp/work\nlane: deepseek\nTask: x\nLine budget: 5\nTest: true\n' >"$T/pinned.md"

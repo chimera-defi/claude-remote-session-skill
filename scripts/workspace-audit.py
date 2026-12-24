@@ -621,6 +621,8 @@ md = [f"# Workspace audit {time.strftime('%Y-%m-%d %H:%MZ', time.gmtime())}", ""
       "| repo | dirty | untracked >3d | >50MB | stray worktrees | scratch dirs | owner |", "|---|---|---|---|---|---|---|"]
 md += [f"| {r['repo']} | {r['dirty']} | {r['old']} | {r['big']} | {r['stray']} | {', '.join(r['scratch']) or '-'} | {', '.join(r['owner']) or 'unknown'} |"
        for r in rows if r["dirty"] or r["stray"] or r["scratch"] or r["big"]]
+if not live_ok:
+    md += ["", "WARNING: crss ls failed or returned no sessions: stale dirs, stray worktrees and owners below are unchecked against live sessions."]
 md += ["", f"Stale ~/.sessions dirs (not live, untouched 7d+): {len(stale)}", ", ".join(sorted(stale)[:60]),
        "", "Session-scoped crons live in process memory and cannot be audited here."]
 md += ["", "## Processes", ""] + lines

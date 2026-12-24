@@ -10,13 +10,14 @@ OPENCODE_RUN = re.compile(r"(?:^|[;&|(\s\"'])(?:\S*/)?opencode\s+run\b")
 REDIR = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s*['\"]?[^\s;&|]*queue")
 WRITE_OPEN = re.compile(r"\bopen\s*\([^\n;]*queue[^\n;]*['\"](?:w|a|wb|ab)['\"]")
 COPY = re.compile(r"\b(?:cp|mv|install|touch|truncate|ln)\b([^\n;&|]*)")
+REDIRECTION = re.compile(r"\d*>&[\d-]|(?:&|\d*)(?:>>?|<)\s*[^\s;&|<>]+")
 MSG = "queue swarm work with `swarm add FILE`; caps belong to the fleet's swarm queue (no direct opencode run or hand-written queue files)"
 
 
 def writes_queue(cmd):
     if REDIR.search(cmd) or WRITE_OPEN.search(cmd) or re.search(r"\bsed\s+-i\b[^\n;]*queue", cmd):
         return True
-    for m in COPY.finditer(cmd):
+    for m in COPY.finditer(REDIRECTION.sub(" ", cmd)):  # a trailing 2>&1 is not the destination
         toks = m.group(1).split()
         if toks and QUEUE.search(toks[-1]):
             return True

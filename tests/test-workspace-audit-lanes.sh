@@ -341,4 +341,8 @@ grep -q Traceback <<<"$o" && { echo "FAIL malformed crss row traceback: $o"; fai
 o=$(CRSS_AUDIT_SAMPLE_S=nan python3 "$S" --procs --no-post 2>&1); rc=$?
 [ "$rc" = 2 ] || { echo "FAIL non-finite sample exit $rc: $o"; fail=1; }
 grep -q Traceback <<<"$o" && { echo "FAIL non-finite sample traceback: $o"; fail=1; }
+# A failed `crss ls` must be named in the report: stale dirs and stray worktrees are otherwise read as facts.
+printf '#!/bin/sh\nexit 1\n' >"$T/bin/crss"
+o=$(python3 "$S" --no-post 2>&1)
+grep -q 'crss ls failed or returned no sessions' <<<"$o" || { echo "FAIL report silent on failed crss ls: $o"; fail=1; }
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail
