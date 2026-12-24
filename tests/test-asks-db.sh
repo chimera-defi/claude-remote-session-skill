@@ -92,6 +92,9 @@ eq "free-form kept" "$(q "$DB" "select count(*) from legacy where source='ASKS.m
 OUT=$(python3 "$A" open --db "$DB" --limit 0 2>&1); RC=$?
 chk "open query runs" 0 "legacy-import is not open"
 grep -qE '^100 ' <<<"$OUT" && { echo "FAIL open lists legacy-import row 100"; fail=1; }
+total=$(q "$DB" "select count(*) from asks where status='open'")
+OUT=$(python3 "$A" open --db "$DB" --limit 1 2>&1); RC=$?
+chk "capped open reports the total" 0 "showing 1 of $total open"
 
 python3 - "$DB" <<'PY'
 import json, sqlite3, sys

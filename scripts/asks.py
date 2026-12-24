@@ -1208,11 +1208,13 @@ def cmd_open(args):
     try:
         rows = con.execute("SELECT id,line,date,owner,state FROM asks WHERE status='open' ORDER BY line LIMIT ?",
                            (args.limit or -1,)).fetchall()
+        total = con.execute("SELECT count(*) FROM asks WHERE status='open'").fetchone()[0]
     finally:
         con.close()
     for r in rows:
         print(f"{r['id']:<6} line {r['line']:<4} {r['date'] or '':<10} {r['owner'] or '':<22} {r['state'] or ''}")
-    print(f"{len(rows)} open (legacy-import is not open)")
+    count = total if len(rows) == total else f"showing {len(rows)} of {total}"
+    print(f"{count} open (legacy-import is not open)")
     return 0
 
 
