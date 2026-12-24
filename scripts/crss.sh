@@ -436,6 +436,7 @@ spawn_via_swarm() { # NAME DIR LANE WAIT BRIEF [TASK...]
   local n=$1 dir=$2 lane=${3:-any} wait=$4 brief=$5 body src by
   shift 5
   command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "via-swarm: swarm CLI not found (set CRSS_SWARM)"
+  [[ $lane =~ ^[A-Za-z0-9._-]+$ ]] || die "bad lane: '$lane'" # it lands raw in the brief
   if [ -n "$brief" ]; then body=$(<"$brief"); elif [ $# -gt 0 ]; then body="$*"; else die "via-swarm: give --brief FILE or a task after --"; fi
   [ -n "$body" ] || die "via-swarm: empty task"
   by=$(caller); src=${by:-claude}; src=${src//[^A-Za-z0-9._-]/-}
