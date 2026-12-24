@@ -221,6 +221,22 @@ def test_26_malformed_field_types_are_ignored():
     assert dec4.action == "wake" and [b["branch"] for b in sent4[0].branches] == ["b"]
 
 
+def test_27_iso_acked_at_counts_as_acked():
+    t0 = 1798139525.0  # just after 2026-12-24T19:12:04Z
+    for key, val in (("acked_at", "2026-12-24T19:12:04Z"),
+                     ("acked_at", "2026-12-24T19:12:04.123456+00:00"),
+                     ("acked_at", "2026-12-24 19:12:04"),
+                     ("acknowledged_at", "2026-12-24T19:12:04Z")):
+        state = pwf.new_state()
+        dec, sent = tick(state, req([row(5, **{key: val})]), t0)
+        assert dec.action == "skip" and not sent, (key, val, dec)
+    state = pwf.new_state()
+    dec, sent = tick(state, req([row(5, acked_at="2030-01-01T00:00:00Z")]), t0)
+    assert dec.action == "wake" and sent and [r["sequence"] for r in sent[0].rows] == [5]
+    dec3, sent3 = tick(pwf.new_state(), req([row(5, acked_at="²")]), t0)
+    assert dec3.action == "wake"
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0
