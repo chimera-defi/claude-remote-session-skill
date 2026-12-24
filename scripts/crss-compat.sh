@@ -57,7 +57,7 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   [ -n "$name" ] || name=$(clean_name "$folder")
   [ -n "$name" ] || name=session
   name=$name-$(date +%m%d-%H%M); n0=$name
-  [ ${#name} -le 200 ] || die "name too long (max 200)"
+  [ ${#name} -le 195 ] || die "name too long (max 195)" # spawn takes 200; leave room for a -N suffix
   taken=$'\n'$(ls_json | jq -r '.[].name')$'\n' # add -2, -3 if live, down or kept as a branch
   while [[ $taken == *$'\n'$name$'\n'* ]] || git -C "$dir" rev-parse -q --verify "session/$name" >/dev/null 2>&1; do
     k=$((k + 1)); name=$n0-$k

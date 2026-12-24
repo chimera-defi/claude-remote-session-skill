@@ -92,6 +92,8 @@ out=$("$T/bin/new-session" proj --model x 2>&1)
 check "new-session: a dropped flag points at crss spawn" [ "$?/$out" = "2/new-session: --model is not kept; use crss spawn" ]
 out=$("$T/bin/new-session" 2>&1)
 check "new-session: no folder is a usage refusal" bash -c '[ "$1" = 2 ] && [[ $2 == "new-session: usage: new-session FOLDER"* ]]' _ "$?" "$out"
+out=$("$T/bin/new-session" "$(printf 'p%.0s' {1..188})" workspace 2>&1)
+check "new-session: a name with no room for a -N suffix is refused" [ "$?/$out" = "2/new-session: name too long (max 195)" ]
 check "new-session: refusals spawn nothing" bash -c '! grep -q "^spawn " "$1"' _ "$T/calls"
 
 [ "$F" = 0 ] && { echo "test-crss-compat: PASS"; exit 0; }
