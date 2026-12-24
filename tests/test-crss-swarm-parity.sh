@@ -33,6 +33,7 @@ printf '%s\n' "$*" >>"$FAKE_LOG"
 case ${1:-} in
   lint-brief) echo "ok $2"; exit "${FAKE_LINT_RC:-0}";;
   notify) echo "swarm-notify $*";;
+  pulse) echo "swarm-pulse $*";;
 esac
 SH
 chmod +x "$T/swarm"
@@ -59,6 +60,11 @@ CRSS_SWARM=$T/swarm FAKE_LOG=$T/log "$C" notify rm pfx >/dev/null 2>&1; rc3=$?
 check "notify: add/ls/rm pass through to swarm notify" bash -c '[ "$1$2$3" = 000 ] && [ "$(sed -n 1p "$4")" = "notify add pfx --to box" ] && [ "$(sed -n 2p "$4")" = "notify ls" ] && [ "$(sed -n 3p "$4")" = "notify rm pfx" ] && [[ $5 == *"swarm-notify notify add pfx --to box"* ]]' _ "$rc1" "$rc2" "$rc3" "$T/log" "$out"
 out=$(CRSS_SWARM=$T/nope "$C" notify ls 2>&1); rc=$?
 check "notify: missing swarm CLI is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"swarm CLI not found"* ]]' _ "$rc" "$out"
+: >"$T/log"
+out=$(CRSS_SWARM=$T/swarm FAKE_LOG=$T/log "$C" pulse --json --lane alpha --hours 3 2>&1); rc=$?
+check "pulse: read-only flags pass through to swarm pulse" bash -c '[ "$1" = 0 ] && [ "$(sed -n 1p "$2")" = "pulse --json --lane alpha --hours 3" ] && [[ $3 == *"swarm-pulse pulse --json --lane alpha --hours 3"* ]]' _ "$rc" "$T/log" "$out"
+out=$(CRSS_SWARM=$T/nope "$C" pulse 2>&1); rc=$?
+check "pulse: missing swarm CLI is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"swarm CLI not found"* ]]' _ "$rc" "$out"
 
 cat >"$T/tmux-down" <<'SH'
 #!/usr/bin/env bash
@@ -164,5 +170,70 @@ out=$(CRSS_TMUX=$T/tmux-down "$C" gc --reap 2>&1); rc=$?
 check "gc: --reap without --days is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"--reap needs --days"* ]]' _ "$rc" "$out"
 out=$(CRSS_TMUX=$T/tmux-down "$C" gc --force 2>&1); rc=$?
 check "gc: --force is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"--force is not supported"* ]]' _ "$rc" "$out"
+
+u=$ROOT/systemd/crss-up.service
+check "crss-up.service: gc reaps after up, failure ignored, no --force" bash -c '
+  mapfile -t e < <(grep "^ExecStart=" "$1")
+  [ ${#e[@]} = 2 ] || exit 1
+  case ${e[0]} in *"crss up") ;; *) exit 1 ;; esac
+  g=${e[1]}
+  case $g in ExecStart=-*) ;; *) exit 1 ;; esac
+  case $g in *"crss gc --reap --days 7"*) ;; *) exit 1 ;; esac
+  case $g in *--force*) exit 1 ;; esac
+  exit 0' _ "$u"
+
+mkdir -p "$T/bin"
+REAL_NICE=$(command -v nice); REAL_IONICE=$(command -v ionice || true)
+[ -z "$REAL_IONICE" ] || ionice -c3 true 2>/dev/null || REAL_IONICE=
+cat >"$T/bin/nice" <<SH
+#!/usr/bin/env bash
+printf 'nice %s\n' "\$*" >>"\${FAKE_LOG:-/dev/null}"
+exec $REAL_NICE "\$@"
+SH
+chmod +x "$T/bin/nice"
+if [ -n "$REAL_IONICE" ]; then
+  cat >"$T/bin/ionice" <<SH
+#!/usr/bin/env bash
+printf 'ionice %s\n' "\$*" >>"\${FAKE_LOG:-/dev/null}"
+exec $REAL_IONICE "\$@"
+SH
+  chmod +x "$T/bin/ionice"
+fi
+cat >"$T/pace.sh" <<SH
+#!/usr/bin/env bash
+printf '%s %s %s %s\n' "\${OMP_NUM_THREADS:-u}" "\${OPENBLAS_NUM_THREADS:-u}" "\${MKL_NUM_THREADS:-u}" "\${UV_CONCURRENT_BUILDS:-u}" >"\$1"
+rm -f "\$CRSS_STATE/\$2.env"
+SH
+chmod +x "$T/pace.sh"
+printf 'DIR=%s\nSID=x\nCMD=(bash %s/pace.sh %s/pace1.out pace1)\n' "$T" "$T" "$T" >"$CRSS_STATE/pace1.env"
+: >"$T/log"
+PATH="$T/bin:$PATH" CRSS_PAUSE=0 FAKE_LOG=$T/log timeout 20 "$C" _loop pace1; rc=$?
+check "pacing: spawned session work runs niced with the thread caps set" bash -c '
+  [ "$1" = 0 ] || exit 1
+  [ "$(cat "$2")" = "2 2 2 2" ] || exit 1
+  grep -q -- "-n 10" "$3" || exit 1
+  if [ -n "$4" ]; then grep -q "ionice -c3" "$3" || exit 1; fi
+  exit 0' _ "$rc" "$T/pace1.out" "$T/log" "$REAL_IONICE"
+printf 'DIR=%s\nSID=x\nCMD=(bash %s/pace.sh %s/pace2.out pace2)\n' "$T" "$T" "$T" >"$CRSS_STATE/pace2.env"
+: >"$T/log"
+PATH="$T/bin:$PATH" CRSS_PAUSE=0 FAKE_LOG=$T/log OMP_NUM_THREADS=7 timeout 20 "$C" _loop pace2; rc=$?
+check "pacing: a caller-set OMP_NUM_THREADS is kept" bash -c '[ "$1" = 0 ] && [ "$(cat "$2")" = "7 2 2 2" ]' _ "$rc" "$T/pace2.out"
+
+cat >"$T/bin/claude" <<'SH'
+#!/usr/bin/env bash
+printf '%s %s %s %s\n' "${OMP_NUM_THREADS:-u}" "${OPENBLAS_NUM_THREADS:-u}" "${MKL_NUM_THREADS:-u}" "${UV_CONCURRENT_BUILDS:-u}" >"$PACE_CLAUDE_OUT"
+rm -f "$CRSS_STATE/pacecl.env"
+SH
+chmod +x "$T/bin/claude"
+printf '%s\n' '{}' >"$HOME/.claude.json"
+printf 'DIR=%s\nSID=x\nARGS=()\nENVS=()\n' "$T" >"$CRSS_STATE/pacecl.env"
+: >"$T/log"
+PATH="$T/bin:$PATH" CRSS_PAUSE=0 FAKE_LOG=$T/log PACE_CLAUDE_OUT=$T/pacecl.out timeout 20 "$C" _loop pacecl; rc=$?
+check "pacing: the claude launch is niced with the thread caps set" bash -c '
+  [ "$1" = 0 ] || exit 1
+  [ "$(cat "$2")" = "2 2 2 2" ] || exit 1
+  if [ -n "$4" ]; then grep -q "^nice -n 10 ionice -c3 env " "$3" || exit 1
+  else grep -q "^nice -n 10 env " "$3" || exit 1; fi
+  exit 0' _ "$rc" "$T/pacecl.out" "$T/log" "$REAL_IONICE"
 
 [ "$F" = 0 ] && echo "ok test-crss-swarm-parity" || exit 1
