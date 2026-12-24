@@ -1158,7 +1158,8 @@ restart1() { # NAME WAIT
     working "$n" && { echo "$n: skipped, still busy after 1h"; return 0; }
   fi
   old=$(cpid "$n"); f=$(mktemp); printf /exit >"$f"
-  if paste_to "$n" "$f"; then :; else rm -f -- "$f"; echo "$n: could not send /exit" >&2; return 2; fi
+  box_is "$n" "" || { rm -f -- "$f"; echo "$n: skipped, input box is not empty"; return 0; }
+  if paste_to "$n" "$f" box_is /exit; then :; else rm -f -- "$f"; echo "$n: could not send /exit" >&2; return 2; fi
   rm -f -- "$f"
   sleep 5
   if [[ $(tm capture-pane -p -t "=ah_$n:") == *'Exit and stop tasks'* ]]; then

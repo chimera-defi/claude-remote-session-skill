@@ -140,6 +140,11 @@ printf '#!/bin/sh\ncase "$1" in list-sessions) echo ah_taken ;; has-session) exi
 out=$(HOME=$SH CRSS_STATE=$T/state5 CRSS_TMUX=$T/tm5 CRSS_NO_SYSTEMD=1 "$C" spawn taken "$SW" 2>&1); rc=$?
 check "spawn: an existing tmux session without a state file is refused" bash -c '[ "$1" = 1 ] && [[ $2 == *"already exists"* ]] && [ ! -e "$3" ]' _ "$rc" "$out" "$T/state5/taken.env"
 
+# Restart must never submit a typed draft: /exit is a command only when the input box held nothing else.
+rm -f "$TM/box" "$TM/pending" "$TM/log" "$TM/sent" "$TM/fail-enter"; printf draft >"$TM/box"
+out=$(timeout 8 "$T/run3" "$C" restart n 2>&1); rc=$?
+check "restart: a typed draft is left unsubmitted and /exit is not pasted" bash -c '[ "$1" = 0 ] && [[ $2 == *"input box is not empty"* ]] && [ ! -s "$3" ] && [ "$(cat "$4")" = draft ]' _ "$rc" "$out" "$TM/sent" "$TM/box"
+
 # Restart must report a failed /exit paste at once instead of waiting for a restart that never comes.
 rm -f "$TM/box" "$TM/pending" "$TM/fail-enter"; touch "$TM/fail-enter"
 out=$(timeout 5 "$T/run3" "$C" restart n 2>&1); rc=$?
