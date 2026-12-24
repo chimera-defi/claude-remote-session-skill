@@ -290,4 +290,85 @@ for bad in '{"statusCheckRollup":[{"conclusion":5}],"reviewDecision":""}' '{"sta
   grep -q Traceback "$T/err" && { echo "FAIL bad view shape ($bad): traceback"; fail=1; }
   cmp -s "$PR_WATCH_STATE" "$T/state.before" || { echo "FAIL bad view shape ($bad): state changed"; fail=1; }
 done
+# deploy workflow preference: a standby workflow that never succeeds must not shadow the real deploy workflow,
+# and an entry already recorded with the wrong workflow id recovers instead of flagging "not deployed" falsely
+F2="$T/pw"; mkdir -p "$F2/bin"
+cat >"$F2/bin/gh" <<'X'
+#!/bin/sh
+case "$1 $2" in
+  "search prs") cat "$F2/search.json" ;;
+  "pr view") case "$*" in *"--json state"*) echo '{"state":"MERGED","mergeCommit":{"oid":"222f423"}}' ;; *) cat "$F2/view.json" ;; esac ;;
+  "api repos/o/r/actions/workflows") cat "$F2/wf.json" ;;
+  "run list") case "$*" in *"--workflow 11"*) echo '[]' ;; *"--workflow 12"*) echo '[{"headSha":"222f423"}]' ;; *) echo '[{"headSha":"fff0000"}]' ;; esac ;;
+  api*) case "$2" in */compare/*) cat "$F2/cmp.json" ;; esac ;;
+esac
+X
+printf '#!/bin/sh\necho "$1" >>"$F2/sent"\n' >"$F2/bin/notify"
+printf '#!/bin/sh\necho "$1" >>"$F2/flags"\n' >"$F2/bin/flag"
+printf '#!/bin/sh\necho "$1" >>"$F2/digest"\n' >"$F2/bin/digest"
+chmod +x "$F2/bin/"*
+export F2 FAKE="$F2" PR_WATCH_NOTIFY="$F2/bin/notify" PR_WATCH_FLAG_CMD="$F2/bin/flag" PR_WATCH_DIGEST_CMD="$F2/bin/digest"
+unset PR_WATCH_ASKS
+pwstate() { PR_WATCH_STATE="$F2/st/pr-watch.json" PATH="$F2/bin:$PATH" python3 "$S"; }
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$F2/search.json"
+echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$F2/view.json"
+echo '{"workflows":[{"id":11,"name":"Pages standby","path":".github/workflows/standby.yml","state":"active"},{"id":12,"name":"Deploy to GitHub Pages","path":".github/workflows/pages.yml","state":"active"}]}' >"$F2/wf.json"
+echo '{"status":"identical"}' >"$F2/cmp.json"
+rm -f "$F2/flags"; PR_WATCH_STATE="$F2/st/pr-watch.json" PATH="$F2/bin:$PATH" python3 "$S" >/dev/null
+echo '[]' >"$F2/search.json"
+pwstate >/dev/null; pwstate >/dev/null
+[ -s "$F2/flags" ] && grep -q "not deployed" "$F2/flags" && { echo "FAIL standby workflow shadowed the deploy workflow"; fail=1; }
+python3 - "$F2/st/pr-watch.json" >/dev/null <<'PY' || fail=1
+import json,sys
+d=json.load(open(sys.argv[1])).get("_deploy",{})
+assert not any("o/r#7" in k for k in d), "deployed PR kept or flagged"
+PY
+# an entry already recorded with the standby workflow id recovers to the deploy workflow
+printf '{"status":"behind"}' >"$F2/cmp.json"
+rm -f "$F2/flags" "$F2/st/pr-watch.json"
+echo '[]' >"$F2/search.json"
+python3 - "$F2/st/pr-watch.json" <<'PY'
+import json,time,sys
+json.dump({"_deploy":{"o/r#8":{"sha":"9999999","title":"t","wf":11,"seen":0,"t":time.time()}}},open(sys.argv[1],"w"))
+PY
+pwstate >/dev/null
+python3 - "$F2/st/pr-watch.json" >/dev/null <<'PY' || fail=1
+import json,sys
+e=json.load(open(sys.argv[1]))["_deploy"]["o/r#8"]
+assert e["wf"] == 12, "recorded workflow id did not recover"
+PY
+[ -s "$F2/flags" ] && grep -q "not deployed" "$F2/flags" && { echo "FAIL wrong workflow id flagged not deployed"; fail=1; }
+# all deploy-named workflows standby: no deploy workflow, so a merged PR is not tracked and never flagged;
+# a recorded entry is kept unflagged until a live deploy workflow appears, then it recovers to that id
+echo '{"workflows":[{"id":11,"name":"Pages standby","path":".github/workflows/standby.yml","state":"active"},{"id":13,"name":"Deploy site","path":".github/workflows/d.yml","state":"disabled_manually"}]}' >"$F2/wf.json"
+echo '{"status":"behind"}' >"$F2/cmp.json"
+rm -f "$F2/flags" "$F2/st/pr-watch.json"
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$F2/search.json"
+pwstate >/dev/null
+echo '[]' >"$F2/search.json"
+pwstate >/dev/null; pwstate >/dev/null
+[ -s "$F2/flags" ] && grep -q "not deployed" "$F2/flags" && { echo "FAIL all-standby repo tracked a standby workflow"; fail=1; }
+python3 - "$F2/st/pr-watch.json" >/dev/null <<'PY' || fail=1
+import json,sys
+d=json.load(open(sys.argv[1])).get("_deploy",{})
+assert "o/r#7" not in d, "merged PR tracked against a standby-only repo"
+PY
+python3 - "$F2/st/pr-watch.json" <<'PY'
+import json,time,sys
+json.dump({"_deploy":{"o/r#8":{"sha":"9999999","title":"t","wf":11,"seen":0,"t":time.time()}}},open(sys.argv[1],"w"))
+PY
+rm -f "$F2/flags"; pwstate >/dev/null; pwstate >/dev/null
+[ -s "$F2/flags" ] && grep -q "not deployed" "$F2/flags" && { echo "FAIL recorded standby id flagged in an all-standby repo"; fail=1; }
+python3 - "$F2/st/pr-watch.json" >/dev/null <<'PY' || fail=1
+import json,sys
+e=json.load(open(sys.argv[1])).get("_deploy",{}).get("o/r#8")
+assert e and e["wf"] == 11, "recorded entry dropped or changed while no deploy workflow is live"
+PY
+echo '{"workflows":[{"id":11,"name":"Pages standby","path":".github/workflows/standby.yml","state":"active"},{"id":12,"name":"Deploy to GitHub Pages","path":".github/workflows/pages.yml","state":"active"}]}' >"$F2/wf.json"
+pwstate >/dev/null
+python3 - "$F2/st/pr-watch.json" >/dev/null <<'PY' || fail=1
+import json,sys
+e=json.load(open(sys.argv[1]))["_deploy"]["o/r#8"]
+assert e["wf"] == 12, "recorded entry did not recover to the live deploy workflow"
+PY
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail
