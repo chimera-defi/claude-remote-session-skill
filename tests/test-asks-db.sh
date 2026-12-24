@@ -154,6 +154,10 @@ eq "failed build leaves nothing" "$(find "$D" -name new -o -name '.asksdb-*')" "
 fresh r2; echo "appended after build" >>"$D/ASKS.md"
 run render --db "$D/db" --out "$D"; chk "render merges append after build" 0 "merged 1"
 grep -q '| 940 | .*| appended after build |' "$D/ASKS.md" || { echo "FAIL appended line not imported as row"; fail=1; }
+fresh r2; printf '\n| --- |\n| 940 | 12-09 | after a separator | a | us | OPEN | e | - |\n' >>"$D/ASKS.md"
+cp "$D/ASKS.md" "$D/appended"
+run render --db "$D/db" --out "$D"; chk "render merges append past a separator" 0 "merged 1"
+cmp -s "$D/appended" "$D/ASKS.md" || { echo "FAIL appended separator line lost or renumbered"; fail=1; }
 fresh r2; echo "appended after build" >>"$D/OPERATOR_TODO.md"
 before=$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")
 run render --db "$D/db" --out "$D"; refused "render over a changed OPERATOR_TODO.md" "$D/ASKS.md" "$D/OPERATOR_TODO.md"
