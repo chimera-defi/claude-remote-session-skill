@@ -10,6 +10,7 @@ import copy
 import math
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 LAUNCHER = "claude-launcher"
 HUMAN = {"operator", "human", "user"}
@@ -77,10 +78,26 @@ def _stamp(v):
     return None
 
 
+def _iso_epoch(v):
+    if not isinstance(v, str): return None
+    s = v.strip()
+    if not s: return None
+    if s[-1] in "Zz": s = s[:-1] + "+00:00"
+    try: d = datetime.fromisoformat(s)
+    except (ValueError, TypeError): return None
+    if d.tzinfo is None: d = d.replace(tzinfo=timezone.utc)
+    try: return d.timestamp()
+    except (OverflowError, OSError, ValueError): return None
+
+
 def _acked(row, now):
     if isinstance(row.get("acked"), bool): return row["acked"]
     vals = [row.get(k) for k in ("acked_at", "acknowledged_at")]
-    stamps = [s for s in (_stamp(v) for v in vals) if s is not None]
+    stamps = []
+    for v in vals:
+        s = _stamp(v)
+        if s is None: s = _iso_epoch(v)
+        if s is not None: stamps.append(s)
     if stamps: return min(stamps) <= now
     return any(v is True for v in vals) or bool(row.get("acknowledged"))
 
