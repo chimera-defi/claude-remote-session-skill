@@ -3,9 +3,12 @@
 import os
 import re
 import shlex
+import stat
 from _hook import command, deny, payload, tool
 
 SEPARATORS = (";", "&&", "||", "|", "&", "(", ")")
+STDIN_PATHS = ("/dev/stdin", "/dev/fd/0", "/proc/self/fd/0", "/proc/self/fd/stdin")
+VALUE_OPTIONS = {"--repo", "--task", "--lane", "--where", "--run", "--model", "--id", "--by"}
 
 
 def brief_path(fp):
@@ -55,10 +58,23 @@ def read_brief(name, args):
         for i, tok in enumerate(toks):
             if os.path.basename(tok) != "swarm" or i + 1 >= len(toks) or toks[i + 1] != "add":
                 continue
+            skip_value = False
             for a in toks[i + 2:]:
                 if a in SEPARATORS:
                     break
-                if a.startswith("-"):
+                if skip_value:
+                    skip_value = False
+                    continue
+                if a in VALUE_OPTIONS:
+                    skip_value = True
+                    continue
+                if a.startswith("-") or a in STDIN_PATHS:
+                    continue
+                try:
+                    st = os.stat(os.path.expanduser(a))
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
                     continue
                 try:
                     with open(os.path.expanduser(a), encoding="utf-8") as f:

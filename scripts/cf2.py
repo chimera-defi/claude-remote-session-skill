@@ -93,10 +93,15 @@ def main(argv):
             continue
         if fence:
             continue
-        if line.startswith("## "):
-            section, sub = line[3:].strip(), ""
-        elif line.startswith("### "):
-            sub = line[4:].strip()
+        h = re.match(r"^(#{1,3})\s+(.*?)(?:\s+#+)?\s*$", line)
+        if h:
+            level, title = len(h.group(1)), h.group(2).strip()
+            if level == 1:
+                section, sub = "", ""
+            elif level == 2:
+                section, sub = title, ""
+            else:
+                sub = title
         else:
             m = re.match(r"^\s*[-*]\s+\*\*(.+?)\*\*(.*)$", line)
             if not m:
@@ -108,7 +113,7 @@ def main(argv):
                 label = label[:57] + "..."
             if len(gist) > 60:
                 gist = gist[:57] + "..."
-            sec = section + (f" / {sub}" if sub else "")
+            sec = " / ".join(p for p in (section, sub) if p)
             rows.append((n, sec, label, gist))
     base = os.path.basename(path)
     for n, sec, label, gist in rows[:limit]:

@@ -1045,7 +1045,7 @@ bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [ack]
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 orig=("$@")
+  local n=${1:-} f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline orig=("$@")
   if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
   known "$n" || return 2
   shift
@@ -1095,7 +1095,8 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }
   follow "$sid0"
-  for _ in $(seq 40); do
+  deadline=$((SECONDS + 10)) # a fixed give-up time: 40 polls also cost the work each one does, which a loaded host doubles
+  while [ "$SECONDS" -lt "$deadline" ]; do
     r=$(rec "$n"); s=$(jf "$r" sessionId)
     # a parked session already reads shell: it took the message once it stops being parked
     case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) echo delivered; return 0 ;; esac
