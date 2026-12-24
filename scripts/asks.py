@@ -577,6 +577,9 @@ def import_appended(con, name, base_text, suffix):
         if line.strip().startswith("|"):
             cells = LED.split_row(line)
             if all(re.fullmatch(r":?-+:?", x.replace(" ", "")) for x in cells):
+                con.execute("INSERT INTO legacy (source,line,kind,text,eol) VALUES (?,?,?,?,?)",
+                            (name, nxt, "table", line, eol))
+                last = nxt
                 continue
             if not cells:
                 cells = [""]

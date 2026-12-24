@@ -539,6 +539,11 @@ fresh m3; sed -i 's/plain open/edited in markdown/' "$D/ASKS.md"; before=$(sum "
 run render --db "$D/db" --out "$D"; refused "render refuses a non-append edit" "$D/ASKS.md"
 chk "non-append edit message" 1 "changed since build"
 
+# An appended table separator is kept as legacy text, not silently dropped.
+fresh m5; printf '| 950 | 12-09 | outside ask | rook | us | OPEN | e | - |\n|---|---|---|---|---|---|---|---|\n' >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "separator append merges" 0 "merged 1"
+eq "separator append kept" "$(grep -c '^|---' "$D/ASKS.md")" 2
+
 # 5b. An append rendered to another folder is consumed once, not merged twice.
 fresh m4; setcell 1 5 DONE
 printf '| 950 | 12-09 | outside ask | rook | us | OPEN | e | - |\n' >>"$D/ASKS.md"
