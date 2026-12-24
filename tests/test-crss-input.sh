@@ -8,7 +8,8 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/state" "$T/home" "$T/bin"
 export HOME=$T/home CRSS_STATE=$T/state CRSS_CONFIG=$T/none CRSS_TMUX=true
 F=0
-check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/check.sh"
 
 printf 'DIR=/tmp\nSID=x\nARGS=()\n' >"$T/state/n.env"
 printf 'touch "$HOME/pwned"\n' >"$T/victim.env"

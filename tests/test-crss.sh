@@ -135,7 +135,8 @@ while True:
 PY
 chmod +x "$T/claude"
 
-check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/check.sh"
 wait_for() { local _; for _ in $(seq "$1"); do eval "$2" && return 0; sleep 1; done; return 1; }
 st() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.status'; }
 sid() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.sid'; }
