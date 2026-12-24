@@ -26,4 +26,22 @@ grep -q '^UPDATE rook-report$' "$TMP/check3" && grep -q '^-# local edit' "$TMP/c
 if CRSS_INSTALL_ANY_REF=0 bash "$ROOT/scripts/install.sh" --apply >/dev/null 2>&1; then
   [[ $(git -C "$ROOT" rev-parse HEAD) == "$(git -C "$ROOT" rev-parse origin/main 2>/dev/null)" ]] || fail "apply off origin/main refused"
 fi
+# hooks/guards: reported in both modes, never written, exit code unchanged.
+G="$TMP/claude/hooks/guards"
+bash "$ROOT/scripts/install.sh" --apply > "$TMP/g0"
+[[ ! -e $G ]] || fail "--apply must not install guards"
+grep -q '^ABSENT guards/_hook.py$' "$TMP/g0" || fail "absent guard reported"
+mkdir -p "$G"
+cp "$ROOT/hooks/guards/_hook.py" "$G/_hook.py"
+echo '# live only' > "$G/commit-trailer-guard.py"
+echo '# unknown' > "$G/live-only.py"
+before=$(cd "$G" && stat -c '%n %a %Y' -- *.py && cat -- *.py)
+for mode in --check --apply; do
+  bash "$ROOT/scripts/install.sh" "$mode" > "$TMP/g1" 2> "$TMP/g1.err" || fail "guard drift keeps exit 0 ($mode)"
+  grep -q '^same guards/_hook.py$' "$TMP/g1" || fail "same guard ($mode)"
+  grep -q '^DRIFT guards/commit-trailer-guard.py$' "$TMP/g1" && grep -q '^-# live only' "$TMP/g1" || fail "guard drift shown with diff ($mode)"
+  grep -q '^EXTRA guards/live-only.py$' "$TMP/g1" || fail "live-only guard reported ($mode)"
+  grep -q '2 live file(s) differ' "$TMP/g1.err" || fail "guard summary ($mode)"
+done
+[[ $(cd "$G" && stat -c '%n %a %Y' -- *.py && cat -- *.py) == "$before" ]] || fail "--apply must leave live guards alone"
 echo "ok install"
