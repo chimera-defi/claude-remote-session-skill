@@ -23,12 +23,14 @@ crss ls [NAME...] [--json]       # name, status (idle|busy|shell|parked|waiting|
 crss ls --all [--hours N] [--tmp]  # also conversations no crss session has: "- STATE AGE SID DIR TITLE [entrypoint, pid]"
 crss adopt SID NAME [DIR]        # run one of those as crss session NAME (SID: the id or its first 8+ characters)
 crss peek NAME [LINES]           # "NAME STATUS TITLE" line + last LINES (30) non-blank pane lines; exit 2 if no such session
-crss wait NAME... [--timeout S]  # until each is idle or parked, on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other (a NAME that is no session is refused at once)
+crss wait NAME... [--timeout S] [--notify MAILBOX]  # until each is idle or parked, on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other (a NAME that is no session is refused at once)
 crss ls/peek/wait/send NAME       # a NAME that is no crss session passes through to the same swarm command when it is a swarm job id
 crss restart NAME... | --all [--wait-idle]
 crss up [NAME...]                # start what should be running and isn't
 crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it)
 crss reap NAME [--force]
+crss gc [--reap --days N]        # list down sessions with transcript age and worktree state; --reap removes only those idle over N days (dirty or unpushed worktrees kept)
+crss review BRANCH               # queue a swarm review brief for a branch checked out in a worktree and ahead of its base
 crss fable --uses [--since D] [--file F]  # fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]      # print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   # open rows from launcher-ledger/TASKS.tsv or TASKS.md (~3 KB, not the whole file)
@@ -58,7 +60,7 @@ column), and the title survives `crss restart`. `--title T` sets the first title
 at spawn) names it `ah-NAME` instead. A session whose state file has no `NAMES=auto` line is an `ah-NAME` session. Rename a live
 one: `crss send NAME "/rename New title"`. On an `ah-NAME` session the rename lasts until its next
 restart; to keep it, add the line `NAMES=auto` to its state file first (a loop started by an older
-`crss` reads that line only after its tmux session is recreated). `crss SUB --help` prints usage.
+`crss` reads that line only after its tmux session is recreated). `crss SUB --help` prints the one usage block for every command and exits 0 without running SUB.
 
 Use `crss wait` and `crss peek` instead of a sleep loop or a raw `tmux capture-pane`. Idle means the
 turn ended (and, for a session spawned with `--brief`, that the brief was sent), not that the task
