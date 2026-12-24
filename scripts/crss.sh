@@ -25,7 +25,7 @@ crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parke
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME|PATH [--force]    kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
-crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; the crss-up unit reaps idle ones)
+crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; the crss-up unit retries sessions crss reap marked but kept)
 crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
@@ -1331,8 +1331,9 @@ worktree_state() { # WT
   echo 'clean'
 }
 
-# A down session is not garbage because crss up revives every state file with no tmux session, so gc
-# reaps only what stayed down past --days with a clean pushed worktree; the crss-up unit calls it after up.
+# A down session is not garbage: crss up revives every unmarked state file with no tmux session. The crss-up
+# unit calls gc after up, so there it reaps only sessions crss reap marked but kept, once past --days with a
+# clean pushed worktree. Before up it would reap idle sessions a reboot stopped.
 # Default is a listing; --reap needs --days N.
 GC_MARKED=''
 gc_unmark() { [ -z "$GC_MARKED" ] || unmark_reaped "$GC_MARKED" 2>/dev/null || true; GC_MARKED=''; }
