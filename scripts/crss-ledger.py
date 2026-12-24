@@ -10,7 +10,7 @@ Subcommands (all stdlib, read each ledger once):
 
 Env: LAUNCHER_LEDGER, CRSS_HOME, CRSS_TOOL_INDEX, CRSS_REPEATS, CRSS_STATE, CRSS_NAME, CRSS_NOW.
 """
-import argparse, json, os, re, signal, subprocess, sys
+import argparse, hashlib, json, os, re, signal, subprocess, sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -153,6 +153,14 @@ def id_match(cell, query):
     return False
 
 
+def older_than(digest, source):
+    """True when a snapshot's recorded sha256 no longer matches its source."""
+    try:
+        return bool(digest) and hashlib.sha256(source.read_bytes()).hexdigest() != digest
+    except OSError:
+        return False
+
+
 def cmd_asks(args):
     path = LEDGER / "ASKS_OPEN.json"
     try:
@@ -169,6 +177,9 @@ def cmd_asks(args):
     if not isinstance(records, list):
         print(f"crss asks: {path}: expected a JSON array", file=sys.stderr)
         return 1
+    first = records[0] if records and isinstance(records[0], dict) else {}
+    if older_than(first.get("source_sha256"), LEDGER / "ASKS.md"):
+        print("crss asks: ASKS_OPEN.json is older than ASKS.md; rows may be missing or closed (run asks-open)", file=sys.stderr)
     rows = []
     for r in records:
         if not isinstance(r, dict) or not r.get("open_status"):
@@ -265,9 +276,14 @@ def cmd_fleet(args):
     view = LEDGER / "FLEET_TASKS_OPEN.md"
     raw = LEDGER / "FLEET_TASKS.md"
     try:
-        if view.is_file():
+        text = view.read_text(encoding="utf-8", errors="replace") if view.is_file() else None
+        made = re.search(r"^Source: .*sha256:([0-9a-f]{64})", text or "", re.M)
+        if made and older_than(made.group(1), raw):
+            print("crss fleet: FLEET_TASKS_OPEN.md is older than FLEET_TASKS.md; reading FLEET_TASKS.md", file=sys.stderr)
+            text = None
+        if text is not None:
             source = view
-            rows = fleet_cells(view.read_text(encoding="utf-8", errors="replace"))
+            rows = fleet_cells(text)
         else:
             source = raw
             rows = fleet_from_raw(raw.read_text(encoding="utf-8", errors="replace"))

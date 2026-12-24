@@ -161,6 +161,18 @@ chk "fleet fallback counts open rows" 0 "2 open rows for rook"
 no "fleet fallback skips closed" "raw closed task"
 rm -f "$T/led/FLEET_TASKS.md"; mv "$T/led/FLEET_TASKS_OPEN.good" "$T/led/FLEET_TASKS_OPEN.md"
 
+# --- stale snapshots: a source hash mismatch is reported; fleet reads the source instead ---
+mkdir -p "$T/old"; zero=$(printf '%064d' 0)
+printf '| 700 | 12-05 | new ask | b | us | OPEN |\n' >"$T/old/ASKS.md"
+printf '[{"line":1,"cells":["699","12-04","old ask","b","us","OPEN"],"open_status":"OPEN","source_sha256":"%s"}]\n' "$zero" >"$T/old/ASKS_OPEN.json"
+printf -- '- [ ] F2 | proj | new task | b | check | OPEN\n' >"$T/old/FLEET_TASKS.md"
+printf 'Source: FLEET_TASKS.md sha256:%s\n\n| ID | Task | Owner | Status | Source |\n|---|---|---|---|---|\n' "$zero" >"$T/old/FLEET_TASKS_OPEN.md"
+LAUNCHER_LEDGER=$T/old run asks --open
+chk "stale asks snapshot warns" 0 "ASKS_OPEN.json is older than ASKS.md"
+LAUNCHER_LEDGER=$T/old run fleet --owner b
+chk "stale fleet view warns" 0 "FLEET_TASKS_OPEN.md is older than FLEET_TASKS.md"
+chk "stale fleet view reads source" 0 "new task"
+
 # --- repeats: desk filter, RECURRED only, limit and order ---
 cat >"$T/repeats.md" <<'X'
 # repeated rules
