@@ -25,7 +25,7 @@ crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parke
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME|PATH [--force]    kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
-crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; manual only)
+crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; the crss-up unit reaps idle ones)
 crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
@@ -37,6 +37,7 @@ crss review BRANCH                 queue an rv-<id> swarm review brief for a che
 crss lanes                                  lanes, caps and meters from routing.json and swarm METERS.md, one line per lane
 crss lint-brief FILE                        run swarm lint-brief and card-lint --limits on a brief, print hits
 crss notify add PREFIX [--to MAILBOX] | ls | rm PREFIX   swarm notify watches (landed_notify)
+crss pulse [--json] [--lane LANE] [--hours HOURS]   swarm pulse, read-only
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
 ~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named), CRSS_SPAWN_GAP (minimum seconds between local spawns; default 2). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
@@ -685,8 +686,13 @@ PY
 
 # runs inside the pane
 cmd_loop() {
-  local n=$1 t0 a rc first live
+  local n=$1 t0 a rc first live v PACE=()
   set -m # claude gets its own foreground process group, so the pane reports "claude", not "bash"
+  if command -v nice >/dev/null 2>&1; then PACE+=(nice -n 10); fi
+  if command -v ionice >/dev/null 2>&1 && ionice -c3 true 2>/dev/null; then PACE+=(ionice -c3); fi
+  for v in OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS UV_CONCURRENT_BUILDS; do
+    [ -n "${!v+x}" ] || export "$v"=2
+  done
   while [ -f "$(envf "$n")" ]; do
     load "$n"; t0=$SECONDS
     [ -z "$REAPED" ] || break
@@ -696,7 +702,7 @@ cmd_loop() {
       sleep "${CRSS_PAUSE:-5}"; continue
     fi
     if [ ${#CMD[@]} -gt 0 ]; then
-      rc=0; "${CMD[@]}" || rc=$?
+      rc=0; "${PACE[@]}" "${CMD[@]}" || rc=$?
     else
       trust "$DIR" || echo "crss: could not pre-trust $DIR; answer the trust dialog"
       first=1; if [ -n "$(transcript_of "$SID")" ]; then first=''; fi
@@ -724,7 +730,7 @@ cmd_loop() {
       # CRSS_CLAUDE may carry words
       rc=0
       # shellcheck disable=SC2086
-      env "${ENVS[@]}" $CRSS_CLAUDE "${a[@]}" || rc=$?
+      "${PACE[@]}" env "${ENVS[@]}" $CRSS_CLAUDE "${a[@]}" || rc=$?
     fi
     # back off only on a failing start (crash loop); /exit and restart come back in seconds
     if [ "$rc" -ne 0 ] && [ $((SECONDS - t0)) -lt 30 ]; then sleep "${CRSS_BACKOFF:-300}"; else sleep "${CRSS_PAUSE:-5}"; fi
@@ -1325,8 +1331,9 @@ worktree_state() { # WT
   echo 'clean'
 }
 
-# manual only: never called from a unit or timer. A down session is not garbage because crss up
-# revives every state file with no tmux session. Default is a listing; --reap needs --days N.
+# A down session is not garbage because crss up revives every state file with no tmux session, so gc
+# reaps only what stayed down past --days with a clean pushed worktree; the crss-up unit calls it after up.
+# Default is a listing; --reap needs --days N.
 GC_MARKED=''
 gc_unmark() { [ -z "$GC_MARKED" ] || unmark_reaped "$GC_MARKED" 2>/dev/null || true; GC_MARKED=''; }
 cmd_gc() {
@@ -1473,6 +1480,11 @@ cmd_lint_brief() {
 cmd_notify() {
   command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "notify: swarm CLI not found (set CRSS_SWARM)"
   swarm_cli notify "$@"
+}
+
+cmd_pulse() {
+  command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "pulse: swarm CLI not found (set CRSS_SWARM)"
+  swarm_cli pulse "$@"
 }
 
 cmd_fable() {
@@ -1654,6 +1666,7 @@ case $c in
   lanes) cmd_lanes "$@" ;;
   lint-brief) cmd_lint_brief "$@" ;;
   notify) cmd_notify "$@" ;;
+  pulse) cmd_pulse "$@" ;;
   handoff) cmd_handoff "$@" ;;
   tasks | asks | fleet | repeats | tool)
     lhp=$(ledger_helper) || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"

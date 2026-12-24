@@ -7,7 +7,8 @@ The session manager is one script, `scripts/crss.sh`. Each session is a tmux ses
 running `claude --remote-control` in a restart loop that resumes the same conversation after a
 crash, restart or reboot. State is one env file per session in `~/.local/state/crss/`;
 `crss-up.timer` runs `crss up` at boot and every 5 minutes, which starts any session that should
-run and isn't and compacts a big idle one once before its cache expires. The repo also ships a
+run and isn't and compacts a big idle one once before its cache expires, then reaps down sessions
+idle over 7 days. The repo also ships a
 compatibility shim (`scripts/crss-compat.sh`), ledger row queries (`scripts/crss-ledger.py`), launcher and
 audit tools (`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/owner-live`, `scripts/reap-idle-report.sh`), a Stop hook
 (`hooks/`), systemd units and an example host overlay (`examples/`).
@@ -26,6 +27,7 @@ crss review session/my-lane               # queue a swarm review of a checked-ou
 crss lanes                                # lanes, caps and meters from routing.json and swarm METERS.md
 crss lint-brief brief.md                  # swarm lint-brief + card-lint --limits
 crss notify add sw1 --to my-mailbox       # swarm notify watches: add PREFIX --to MAILBOX | ls | rm PREFIX
+crss pulse --json                         # swarm pulse, read-only: lanes, caps and meters
 ```
 
 Commands, receipts and safety rules: [`SKILL.md`](SKILL.md).
