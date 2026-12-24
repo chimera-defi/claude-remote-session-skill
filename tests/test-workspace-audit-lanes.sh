@@ -345,4 +345,29 @@ grep -q Traceback <<<"$o" && { echo "FAIL non-finite sample traceback: $o"; fail
 printf '#!/bin/sh\nexit 1\n' >"$T/bin/crss"
 o=$(python3 "$S" --no-post 2>&1)
 grep -q 'crss ls failed or returned no sessions' <<<"$o" || { echo "FAIL report silent on failed crss ls: $o"; fail=1; }
+# A long post must fit the bus limit, and a rejected post must fail the run (a same-day key conflict must not).
+mkdir -p "$T/ws4/big" "$T/bus2/bin"
+printf '#!/bin/sh\necho '"'"'[{"name":"own","dir":"%s/ws4/big"}]'"'"'\n' "$T" >"$T/bin/crss"; chmod +x "$T/bin/crss"
+cat >"$T/bus2/bin/coordination_bus_cli.py" <<'EOF'
+import os, sys
+a = sys.argv
+to, s, mode = a[a.index("--recipient") + 1], a[a.index("--summary") + 1], os.environ.get("STUB", "limit")
+if mode == "conflict": print("IDEMPOTENCY_CONFLICT"); sys.exit(1)
+if mode == "reject" or len(s) > 4000: print("INVALID_INPUT"); sys.exit(1)
+open("posts", "a").write(to + " " + s + "\n")
+EOF
+big="$T/ws4/big"; git init -q -b main "$big"; git -C "$big" commit -q --allow-empty -m a
+for i in $(seq 1 40); do GIT_COMMITTER_DATE=$OLD git -C "$big" branch "tmp-leftover-$i"; done
+bus() { CRSS_AUDIT_BUS_DIR="$T/bus2" CRSS_AUDIT_WORKSPACE="$T/ws4" CRSS_AUDIT_OUT="$T/out4.md" python3 "$S" "$@" >/dev/null 2>&1; }
+bus; rc=$?
+[ "$rc" = 0 ] || { echo "FAIL long post run rc=$rc"; fail=1; }
+grep -q "^own Lane leftovers (40).*(cut, [0-9]* chars; full list: $T/out4.md)$" "$T/bus2/posts" || { echo "FAIL long post not accepted by the bus"; fail=1; }
+for args in "" --procs; do
+  # shellcheck disable=SC2086
+  STUB=reject bus $args; rc=$?
+  [ "$rc" = 1 ] || { echo "FAIL rejected post must fail the run ${args:-daily}: rc=$rc"; fail=1; }
+  # shellcheck disable=SC2086
+  STUB=conflict bus $args; rc=$?
+  [ "$rc" = 0 ] || { echo "FAIL key conflict must not fail the run ${args:-daily}: rc=$rc"; fail=1; }
+done
 [ $fail = 0 ] && echo "ok workspace-audit-lanes"; exit $fail

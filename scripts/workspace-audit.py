@@ -51,9 +51,22 @@ def load_live():
 live, live_ok = load_live()
 dirs = {s["name"]: s.get("dir") or "" for s in live}
 
+POST_FAILED = []
+BUS_MAX = 4000  # the bus rejects a longer summary
+
 def bus_post(key, to, summary):
-    subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
-        "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR)
+    if len(summary) > BUS_MAX:
+        head = summary[:3800]
+        cut = max(head.rfind(" | "), head.rfind("; "))
+        full = "journalctl --user -u workspace-audit-procs" if "--procs" in sys.argv else OUT
+        summary = f"{head[:cut] if cut > 0 else head} ... (cut, {len(summary)} chars; full list: {full})"
+    r = subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
+        "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR, capture_output=True, text=True, errors="replace")
+    print(r.stdout, end="", flush=True)
+    print(r.stderr, end="", file=sys.stderr, flush=True)
+    # a key reused within the day is refused as a conflict: that post already went out
+    if r.returncode != 0 and "IDEMPOTENCY_CONFLICT" not in r.stdout:
+        POST_FAILED.append(key)
 
 PTO = os.environ.get("CRSS_AUDIT_PROC_TO", BUS_TO); LI = {}  # LI: owner -> lane-leftover lines
 LANES = dict(kv.split("=", 1) for kv in os.environ.get("CRSS_AUDIT_LANE_UNITS", "").split(",") if "=" in kv)
@@ -354,10 +367,11 @@ def proc_audit():
     if not math.isfinite(up) or up < 0:
         up = 0.0
     ps = proc_table(root)
-    cand, pytest = [], 0
+    cand, runs, above = [], set(), set()
     for p in ps.values():
         a0 = prog(p["argv"])
-        pytest += a0 == "pytest" or any(a == "pytest" or a.endswith("/pytest") for a in p["argv"][:3])
+        if a0 == "pytest" or any(a == "pytest" or a.endswith("/pytest") for a in p["argv"][:3]):
+            runs.add(p["pid"])
         k = kind(p["argv"])
         par = rd(root / p["ppid"] / "comm").strip()
         p["age"] = up - p["start"] / CLK
@@ -375,6 +389,14 @@ def proc_audit():
         if p.get("idle_check") or p.get("eligible"):
             p["kind"] = "chrome-gpu" if gpu else k
             cand.append(p)
+    # a wrapper (timeout, uv run) matches too: count only matches with no matching descendant
+    for pid in runs:
+        seen = set()
+        while pid in ps and pid not in seen:
+            seen.add(pid)
+            pid = ps[pid]["ppid"]
+            above.add(pid)
+    pytest = len(runs - above)
     smp = env_num("CRSS_AUDIT_SAMPLE_S", 2.0, float, 3600)
     hot = [p for p in cand if p.get("eligible")]
     if hot and smp:
@@ -439,7 +461,7 @@ if "--procs" in sys.argv:  # fast path for the 15-min timer: no git walk, no fil
     print("\n".join(lines))
     if BUS_DIR and "--no-post" not in sys.argv and (found or pytest > pmax): post_procs(found, pytest, pmax)
     if BUS_DIR and "--no-post" not in sys.argv and LI: post_lanes("-p")
-    sys.exit(0)
+    sys.exit(1 if POST_FAILED else 0)
 
 GIT_STATUS_CACHE, WT_SAFE, REPO_META, REFLOG_CACHE = {}, {}, {}, {}
 
@@ -652,3 +674,4 @@ if post and over:
     bus_post(f"workspace-audit-{time.strftime('%Y%m%d')}", BUS_TO, f"Workspace audit: {len(over)} repos over threshold; top: {top}. Table: {OUT}")
 if post and (found or pytest > pmax): post_procs(found, pytest, pmax)
 if post and LI: post_lanes()
+if POST_FAILED: sys.exit(1)
