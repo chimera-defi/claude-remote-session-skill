@@ -5,7 +5,7 @@ This repo is the session tool `crss` (`scripts/crss.sh`; the old names `new-sess
 `crss-compat`, installed from `scripts/crss-compat.sh`). A deployed copy (for example in `~/.local/bin`) may be what every live
 session runs, so a bad change can break the whole fleet. Skill docs: `SKILL.md`, `handoff/`,
 `references/`, `agents/`, `.claude/commands/create-session.md`; other tools: `scripts/crss-ledger.py`,
-`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`,
+`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/owner-live`,
 `scripts/reap-idle-report.sh`, `scripts/pre_wake_filter.py`, `scripts/install.sh`, `hooks/`.
 
 ## What "done" means for a change here
@@ -113,6 +113,7 @@ After merge, run `scripts/install.sh` (check only: diffs each file and agent it 
 | `systemd/pr-watch.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
 | `scripts/rook-report.py` | `~/.local/bin/rook-report` | `diff` first, then `install -m 755` |
 | `scripts/cf2.py` | `~/.local/bin/cf2` | `diff` first, then `install -m 755` |
+| `scripts/owner-live` | `~/.local/bin/owner-live` | `diff` first, then `install -m 755` |
 | `agents/<name>.md` | `~/.claude/agents/<name>.md` | `diff` first, then `install -m 644` |
 | `.claude/commands/create-session.md` | `~/.claude/commands/create-session.md` | `mkdir -p ~/.claude/commands`, then `ln -sT "$PWD/.claude/commands/create-session.md" ~/.claude/commands/create-session.md` |
 | `SKILL.md`, `handoff/`, `references/` | symlinked from the canonical checkout | canonical checkout must be on `origin/main` |

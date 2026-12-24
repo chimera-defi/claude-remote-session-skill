@@ -140,6 +140,7 @@ mkdir -p ~/.local/bin ~/.config/systemd/user
 install -m 755 scripts/crss.sh ~/.local/bin/crss
 install -m 755 scripts/crss-ledger.py ~/.local/bin/crss-ledger   # for crss tasks/asks/fleet/repeats/tool
 install -m 755 scripts/cf2.py ~/.local/bin/cf2
+install -m 755 scripts/owner-live ~/.local/bin/owner-live
 install -m 644 systemd/crss-up.service systemd/crss-up.timer ~/.config/systemd/user/
 ```
 
