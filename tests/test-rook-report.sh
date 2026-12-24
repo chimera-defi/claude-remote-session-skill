@@ -211,5 +211,14 @@ OUT=$(LEDG="$T/leap" ROOK_REPORT_NOW=2028-01-01T00:00Z run asks); RC=$?
 chk "leap-day fallback works" 0 '#1 .*leap ask'
 chk "impossible date is not fatal" 0 '#2 .*bad ask'
 grep -q Traceback <<<"$OUT" && { echo "FAIL leap-day traceback"; fail=1; }
+# open_status from asks-open decides what is open, and short rows are kept
+mkdir -p "$T/status"; : >"$T/status/DEADLINES.tsv"
+cat >"$T/status/ASKS_OPEN.json" <<'X'
+[{"line":2,"cells":["902","12-04","half done","wren-b-1","us","PARTIAL"],"open_status":"PARTIAL: half"},{"line":3,"cells":["907","12-04","short row","wren-b-1"],"open_status":"OPEN: no state cell"},{"line":4,"cells":["909","12-04","closed row","wren-b-1","us","OPEN then DONE"],"open_status":null}]
+X
+OUT=$(LEDG="$T/status" run asks); RC=$?
+chk "open_status count" 0 '2 OPEN of 3 rows'
+chk "partial row listed" 0 '#902 '
+chk "short row listed" 0 '#907 '
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail
