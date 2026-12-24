@@ -1402,7 +1402,7 @@ cmd_review() {
   path=$(git -C "$top" worktree list --porcelain | awk -v want="branch refs/heads/$br" '
     /^worktree / { wt = substr($0, 10); next }
     /^$/ { wt = ""; next }
-    $0 == want { print wt; exit }
+    $0 == want && !seen { print wt; seen = 1 }
   ')
   # the brief says "commits X..HEAD in this repo": HEAD there must be the branch, never the caller's checkout
   [ -n "$path" ] && [ -d "$path" ] || die "review: $br is not checked out (add a worktree for it first)"
