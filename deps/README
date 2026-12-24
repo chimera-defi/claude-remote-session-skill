@@ -1,0 +1,2 @@
+Install on Debian/Ubuntu: `sudo apt-get update && xargs -a deps/apt.txt sudo apt-get install -y`
+`gh` is not in stock archives; `scripts/install-deps.sh` adds GitHub's official apt repository for it.
