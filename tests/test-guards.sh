@@ -37,6 +37,7 @@ run commit-clean allow commit-trailer-guard.py "$(jcmd "git commit -m 'Co-Author
 run commit-session block commit-trailer-guard.py "$(jcmd "git commit -m 'Claude-Session: abc'")"
 run commit-link block commit-trailer-guard.py "$(jcmd "git commit -m 'see https://claude.ai/code/session_abc'")"
 run pr-footer allow commit-trailer-guard.py "$(jcmd "gh pr create --body 'Co-Authored-By: model'")"
+run merge-m block commit-trailer-guard.py "$(jcmd "git merge --no-ff -m 'Claude-Session: abc'")"
 
 # message and body files written by an earlier call are read too
 printf 'fix\n\nClaude-Session: abc\n' >"$T/body.md"; printf 'fix\n' >"$T/clean.md"; mkdir -p "$T/sub"; cp "$T/body.md" "$T/sub/b.md"
