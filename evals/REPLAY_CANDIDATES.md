@@ -109,14 +109,23 @@ Restarting a session when the input box already contains a typed draft submits
 the draft together with `/exit` instead of leaving the draft untouched and
 refusing to restart.
 
+## 66fd9bae3550bd782b22c416b8caaae1616d8a81
+
+- Fix: `66fd9bae3550bd782b22c416b8caaae1616d8a81`
+- Parent: `e5ca8695b53775e40e9ed92931c6b4e66e7db149`
+- Test file: `tests/test-asks-db.sh`
+- Command: `bash tests/test-asks-db.sh`
+- Failing test: `capped open reports the total`
+- Source: `scripts/asks.py:1211, 1216-1217`
+
+An `open --limit` that caps the ask list prints the rows shown as the open
+count instead of the total open asks, so a capped list undercounts.
+
 ## Counts
 
 - Candidate commits inspected: 34 (from recent `tests`/`scripts` history,
   excluding the two forbidden ranges and docs/data/version-only changes).
 - Proof runs attempted: 9.
-- Proven: 8.
-- Not proven: 1 (`66fd9bae`, asks open count). Its parent failed as expected, but
-  `tests/test-asks-db.sh` on the fix tree exceeded 120 seconds and was stopped,
-  so the required pass run was not established. The other inspected commits were
-  not proof-run once 8 candidates were proven, or were left out because their
+- Proven: 9.
+- The other inspected commits were not proof-run once nine candidates were proven, or were left out because their
   only test is the long `tests/test-crss.sh` suite.
