@@ -130,6 +130,15 @@ out=$(COLAND_SWARM="$S" COLAND_TEST="$T/write-cache" "$C" "$R" main t11 lane11 -
 [ "$rc" = 0 ] || fail "cache landing exit $rc: $out"
 [ ! -e "$S/work/coland-t11" ] || fail "worktree kept only for a test cache"
 
+# ... also when the repo does not ignore them: git then needs them gone before it will remove the worktree.
+sed -i '/^__pycache__\/$/d' "$R/.git/info/exclude"; git -C "$R" config core.excludesFile /dev/null
+git -C "$R" checkout -qb lane14 main; echo 14 > "$R/lane14"; git -C "$R" add lane14; git -C "$R" commit -qm lane14
+git -C "$R" checkout -q main
+out=$(COLAND_SWARM="$S" COLAND_TEST="$T/write-cache" "$C" "$R" main t14 lane14 --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "unignored cache landing exit $rc: $out"
+[ ! -e "$S/work/coland-t14" ] || fail "worktree kept for an unignored test cache: $out"
+git -C "$R" config --unset core.excludesFile
+
 # A git that cannot list the files is not a git that found none.
 mkdir -p "$T/badgit"; printf '#!/bin/sh\nfor a; do [ "$a" = ls-files ] && exit 128; done\nexec %s "$@"\n' "$(command -v git)" >"$T/badgit/git"; chmod +x "$T/badgit/git"
 echo artifact.bin >>"$R/.git/info/exclude"

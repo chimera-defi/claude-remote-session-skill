@@ -34,6 +34,18 @@ chk tellwhen-quiet quiet false "Tell me when you have signed in."
 chk letmeknow-quiet quiet false "Open. Let me know when you\u2019ve signed in."
 chk tell-logged-in-quiet quiet false "Tabs are open. Tell me 'logged in' once you are through."
 chk tellwhen-done-block block false "Sign-in succeeded. Let me know when you need another export."
+# a failed call opens and closes nothing, unless the tab is already gone or the outcome is unknown
+call() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s","name":"mcp__claude-in-chrome__%s"}]}}\n' "$1" "$2"; }
+err() { printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":true,"content":[{"type":"text","text":"%s"}]}]}}\n' "$1" "$2"; }
+{ call a tabs_create_mcp; err a "boom"; } >"$T/t.jsonl"; chk failed-create quiet false
+{ call a navigate; err a "boom"; } >"$T/t.jsonl"; chk failed-navigate quiet false
+{ call a tabs_create_mcp; call b tabs_close_mcp; err b "Missing required parameter tabId (integer)"; } >"$T/t.jsonl"; chk failed-close block false
+{ call a tabs_create_mcp; call b tabs_close_mcp; err b "Tab 1 is not in Claude's tab group for this session."; } >"$T/t.jsonl"; chk gone-close quiet false
+{ call a tabs_create_mcp; call b tabs_close_mcp; err b "Tab 1 is not in Claude's tab group for this session. The input schema is: {\\\"type\\\":\\\"object\\\"}"; } >"$T/t.jsonl"; chk gone-close-quoted quiet false
+{ call a tabs_create_mcp; call b tabs_close_mcp; err b "This session's tab group no longer exists. Its tabs were closed."; } >"$T/t.jsonl"; chk gone-group quiet false
+{ call a tabs_create_mcp; call b navigate; err b "boom"; } >"$T/t.jsonl"; chk open-failed-navigate block false
+{ call a tabs_create_mcp; err a "The connection was lost. The action may have happened."; } >"$T/t.jsonl"; chk unknown-create block false
+{ call a browser_batch | sed 's/"name"/"input":{"actions":[{"name":"navigate"}]},"name"/'; err a "boom"; } >"$T/t.jsonl"; chk failed-batch block false
 say() { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$1"; }
 two() { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"},{"type":"text","text":"%s"}]}}\n' "$1" "$2"; }
 nf() { out=$(printf '{"transcript_path":"%s","stop_hook_active":false}' "$T/t.jsonl" | python3 "$H"); case "$2:$out" in block:*close\ your*|quiet:) ;; *) echo "FAIL $1: got '$out'"; fail=1;; esac; }
