@@ -84,7 +84,10 @@ def grep_roots(name, args):
             recursive |= key in ("--recursive", "--dereference-recursive") or (key, value) == ("--directories", "recurse")
             pattern |= key in ("--regexp", "--file")
             if key == "--exclude-dir":
-                skip.append(value.rstrip("/"))
+                # bash expands {a,b} only when it is attached with "="
+                m = eq and re.fullmatch(r"([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)", value)
+                globs = [m[1] + x + m[3] for x in m[2].split(",")] if m else [value]
+                skip.extend(g.rstrip("/") for g in globs)
         else:
             for n, c in enumerate(a[1:], 1):
                 recursive |= c in "rR"
