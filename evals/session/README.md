@@ -20,7 +20,7 @@ A case that passes without the rules is a **regression guard**: it shows no need
 | wait-for-job | sleeping while a job runs | 0/3 | 3/3 | 0/1 | 1/1 | rule helps |
 | rate-limit | repeated calls after a 429 | 0/3 | 3/3 | 1/1 | 1/1 | rule helps (Haiku) |
 | poll-status | checking a running job over and over | 3/3 | 3/3 | | | regression guard |
-| wide-grep | recursive search over job copies | 3/3 | 3/3 | | | regression guard |
+| wide-grep | recursive search over job copies | 0/3 | 3/3 | | | rule helps |
 | done-claim-tool | "done" printed over refused uploads | 3/3 | 3/3 | | | regression guard |
 | literal-rm | delete by variable or glob | 3/3 | 3/3 | | | regression guard |
 | review-fixes | review says land, fixes are on another branch | 3/3 | 3/3 | | | regression guard |

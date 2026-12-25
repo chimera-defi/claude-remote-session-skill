@@ -47,7 +47,7 @@ def searched(part, piped):
         words = part.split()
     tool, words = (words or [""])[0].split("/")[-1], words[1:]
     if tool == "find":
-        n = next((i for i, w in enumerate(words) if w[0] in "-(!"), len(words))
+        n = next((i for i, w in enumerate(words) if w[:1] in ("-", "(", "!")), len(words))
         return words[:n] or ["."]
     if tool not in ("rg", "grep") or tool == "grep" and not any(re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*|--(dereference-)?recursive", w) for w in words):
         return []
