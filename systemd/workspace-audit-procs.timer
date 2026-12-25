@@ -1,8 +1,8 @@
 [Unit]
-Description=Workspace audit process check every 15 min
+Description=Workspace audit process check every 30 min
 
 [Timer]
-OnCalendar=*:0/15
+OnCalendar=*:0/30
 Persistent=false
 
 [Install]
