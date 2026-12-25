@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """PreToolUse Bash guard: `gh repo create` must pass --private; other gh commands pass through."""
+import re
 import shlex
 from _hook import command, deny, payload, tool
 
@@ -51,6 +52,17 @@ def main():
     for rest in create_arg_list(cmd):
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
+            deny(MSG)
+    # gh api POSTs to a repo-creation endpoint make the same choice
+    for m in re.finditer(r"\bgh\s+api\b([^\n;&|]*)", cmd):
+        rest = m.group(1)
+        post = re.search(r"(?:--method|-X)\s*[= ]POST|--method=POST", rest)
+        create = re.search(r"(?:^|[\s/])(?:user/|orgs/[^/\s]+/)?repos(?:\s|$)", rest)
+        if not (post and create):
+            continue
+        if "--input" in rest or "private=true" not in rest.replace(" ", ""):
+            deny(MSG)
+        if re.search(r"private=false|visibility=public", rest):
             deny(MSG)
 
 
