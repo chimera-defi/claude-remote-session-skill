@@ -66,7 +66,7 @@ def main():
                 fh.write("1\n")
         except OSError:
             pass
-        sys.stdout.write(json.dumps({"hookSpecificOutput": {"additionalContext": MSG}}) + "\n")
+        sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": MSG}}) + "\n")
     except Exception:
         pass
     raise SystemExit(0)

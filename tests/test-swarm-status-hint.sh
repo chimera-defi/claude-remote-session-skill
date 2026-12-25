@@ -45,6 +45,10 @@ run mention-quoted "$(hintjson SG "git commit -m 'see grep STATUS.tsv'")" none
 run badjson '{"tool_name":"Bash",' none
 run notbash "$(printf '{"tool_name":"Read","tool_input":{"path":"STATUS.tsv"}}')" none
 run empty '' none
+# Claude Code drops added context whose event name is missing
+out=$(printf '%s' "$(hintjson SH 'tail STATUS.tsv')" | XDG_STATE_HOME="$T/state" python3 "$G/swarm-status-hint.py")
+ev=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"].get("hookEventName"))')
+[ "$ev" = PreToolUse ] || { echo "FAIL event name: $ev"; fail=1; }
 # marker file is named by a hash of the session id
 h=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' S1)
 [ -f "$T/state/crss/swarm-status-hint/$h" ] || { echo "FAIL marker S1 missing"; fail=1; }
