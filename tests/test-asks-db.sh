@@ -6,6 +6,8 @@ set -u
 . "$(dirname "$0")/lib/no-live-model.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); A=${ASKS_PY:-$ROOT/scripts/asks.py}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export HOME=$T/home; mkdir -p "$HOME"  # never the live repeats file, lock or ledger
+unset CRSS_REPEATS CRSS_HOME LAUNCHER_LEDGER RSI_LEDGER_LOCK RSI_LEDGER_LOCK_TIMEOUT
 L=$T/led; mkdir -p "$L"
 export ASKS_TODO_LOCK=$T/todo.lock  # never the live lock
 # Stand-in for asks-open, so a clean clone checks the import and parity. It calls row 101
@@ -943,5 +945,79 @@ chk "changed repeats message" 1 "source operator-repeats.md changed since build"
 rm "$RR/led/operator-repeats.md"
 run migrate --ledger "$RR/led" --work "$RR/w2"; chk "migrate without repeats" 0 "cmp OPERATOR_TODO.md: OK"
 [ ! -e "$RR/w2/out/operator-repeats.md" ] || { echo "FAIL render wrote repeats without a source"; fail=1; }
+run migrate --ledger "$RR/led" --work "$RR/w3"; chk "no repeats announces none found" 0 "repeats: none found"
+
+# 11. Deployed names: install.sh drops the .py from both scripts, asks loads crss-ledger beside it.
+TB=$T/bin; rm -rf "$TB"; mkdir -p "$TB"
+cp "$ROOT/scripts/asks.py" "$TB/asks"; cp "$ROOT/scripts/crss-ledger.py" "$TB/crss-ledger"; chmod +x "$TB/asks"
+OUT=$(ASKS_OPEN_BIN=$STUB "$TB/asks" --help 2>&1); RC=$?
+chk "deployed asks starts" 0 "build"
+OUT=$(ASKS_OPEN_BIN=$STUB "$TB/asks" migrate --ledger "$L" --work "$T/wd" 2>&1); RC=$?
+chk "deployed names migrate" 0 "cmp ASKS.md: OK"
+chk "deployed names todo cmp" 0 "cmp OPERATOR_TODO.md: OK"
+
+# 12. A repeats file in another folder: every write goes back to its own source path.
+RF=$T/rf; rm -rf "$RF"; mkdir -p "$RF/led" "$RF/rep"
+cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$RF/led/"
+cat >"$RF/rep/operator-repeats.md" <<'X'
+# repeats elsewhere
+Notes said twice: fan out.
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | Fan out to subagents. | 2 | perp | card | code | 01-02 | - | RECURRED | P 01-04 |
+X
+run build --ledger "$RF/led" --db "$RF/db" --repeats "$RF/rep/operator-repeats.md"
+chk "build announces repeats path" 0 "repeats: $RF/rep/operator-repeats.md"
+eq "repeats elsewhere imported" "$(q "$RF/db" 'select count(*) from repeats')" 1
+ino=$(stat -c %i "$RF/rep/operator-repeats.md"); before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md")
+run note 1 "elsewhere note" --db "$RF/db"; chk "note with repeats elsewhere" 0 "noted 1"
+eq "repeats rewritten in place" "$(stat -c %i "$RF/rep/operator-repeats.md")" "$ino"
+[ ! -e "$RF/led/operator-repeats.md" ] || { echo "FAIL repeats copied beside ASKS.md"; fail=1; }
+grep -qF "elsewhere note" "$RF/led/ASKS.md" || { echo "FAIL note lost"; fail=1; }
+python3 - "$RF/db" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+line, cells = con.execute("select line, cells from repeats where id='1'").fetchone()
+cells = json.loads(cells); cells[1] = "edited elsewhere"
+con.execute("update repeats set cells=? where line=?", (json.dumps(cells), line)); con.commit()
+PY
+run render --db "$RF/db" --out "$RF/led"; chk "render to ledger writes repeats back" 0 "render"
+eq "repeats edited back in place" "$(stat -c %i "$RF/rep/operator-repeats.md")" "$ino"
+grep -qF "edited elsewhere" "$RF/rep/operator-repeats.md" || { echo "FAIL repeats edit not in its own file"; fail=1; }
+[ ! -e "$RF/led/operator-repeats.md" ] || { echo "FAIL repeats written beside ASKS.md"; fail=1; }
+rm -rf "$RF/other"; run render --db "$RF/db" --out "$RF/other"; chk "render elsewhere writes all three" 0 "render"
+cmp -s "$RF/rep/operator-repeats.md" "$RF/other/operator-repeats.md" || { echo "FAIL other folder misses repeats"; fail=1; }
+# ASKS.md and OPERATOR_TODO.md must still share a folder.
+mkdir "$RF/other2"; cp "$RF/led/OPERATOR_TODO.md" "$RF/other2/"
+python3 - "$RF/db" "$RF/other2/OPERATOR_TODO.md" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("update meta set value=? where key='source_path:OPERATOR_TODO.md'", (sys.argv[2],)); con.commit()
+PY
+before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md")
+run note 1 "split folders" --db "$RF/db"; refused "note with split sources" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md"
+chk "split folders message" 1 "different folders"
+python3 - "$RF/db" "$RF/led/OPERATOR_TODO.md" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("update meta set value=? where key='source_path:OPERATOR_TODO.md'", (sys.argv[2],)); con.commit()
+PY
+# A symlinked repeats source is refused by the edit commands.
+mv "$RF/rep/operator-repeats.md" "$RF/real.md"; ln -s "$RF/real.md" "$RF/rep/operator-repeats.md"
+before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md")
+run note 1 "symlink source" --db "$RF/db"; refused "note with a symlinked repeats source" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md"
+chk "symlinked source message" 1 "symlink"
+rm "$RF/rep/operator-repeats.md"; mv "$RF/real.md" "$RF/rep/operator-repeats.md"
+
+# 13. The repeats lock other writers hold: busy means refused and nothing written.
+export RSI_LEDGER_LOCK=$T/rsi.lock RSI_LEDGER_LOCK_TIMEOUT=2
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md")
+run render --db "$RF/db" --out "$RF/led"; refused "render under a held repeats lock" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md"
+chk "held lock message" 1 "repeats lock"
+run note 1 "locked note" --db "$RF/db"; refused "note under a held repeats lock" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md"
+exec 9<&-
+run render --db "$RF/db" --out "$RF/led"; chk "render after the lock frees" 0 "render"
+grep -qF "locked note" "$RF/led/ASKS.md" && { echo "FAIL locked note was written"; fail=1; }
 
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi

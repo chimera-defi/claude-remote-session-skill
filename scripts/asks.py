@@ -49,6 +49,7 @@ import contextlib
 import errno
 import fcntl
 import hashlib
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -58,6 +59,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -115,11 +117,25 @@ CREATE INDEX repeats_line ON repeats(line);
 
 
 def ledger_module():
-    """crss-ledger.py is the in-repo ledger reader; reuse its row splitter."""
-    spec = importlib.util.spec_from_file_location("crss_ledger", HERE / "crss-ledger.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    """crss-ledger.py is the in-repo ledger reader; reuse its row splitter.
+
+    Deployed beside this script as crss-ledger (install.sh drops the .py), so both
+    names are tried; the one without .py loads through SourceFileLoader.
+    """
+    for name in ("crss-ledger.py", "crss-ledger"):
+        path = HERE / name
+        if not path.is_file():
+            continue
+        if name.endswith(".py"):
+            spec = importlib.util.spec_from_file_location("crss_ledger", path)
+            loader = spec.loader
+        else:
+            loader = importlib.machinery.SourceFileLoader("crss_ledger", str(path))
+            spec = importlib.util.spec_from_loader("crss_ledger", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+    raise SystemExit("asks.py: crss-ledger.py or crss-ledger not found beside this script")
 
 
 LED = ledger_module()
@@ -357,10 +373,42 @@ def import_repeats(con, path):
     return n_rows
 
 
-def repeats_source(src):
-    """The repeats file of this ledger, or None when it is missing."""
-    path = src / REPEATS
+def crss_repeats():
+    """The repeats path crss-ledger.py resolves: CRSS_REPEATS, CRSS_HOME, DEFAULT_REPEATS."""
+    home = os.path.expanduser("~")
+    crss_home = Path(os.environ.get("CRSS_HOME") or f"{os.environ.get('XDG_CONFIG_HOME') or home + '/.config'}/crss")
+    repeats = Path(os.environ.get("CRSS_REPEATS") or crss_home / REPEATS)
+    if repeats.is_file() or os.environ.get("CRSS_REPEATS"):
+        return repeats
+    DEFAULT_REPEATS = Path(f"{home}/agent-memory/agents/claude/public/operator-repeats.md")
+    return DEFAULT_REPEATS
+
+
+def repeats_source(src, given=None):
+    """The repeats file to import: --repeats FILE, else beside ASKS.md, else crss_repeats().
+
+    None when no repeats file is found at all.
+    """
+    if given:
+        path = Path(given).expanduser()
+        if not path.is_file():
+            raise SystemExit(f"asks.py: --repeats {given} is not a file")
+        return path
+    beside = src / REPEATS
+    if beside.is_file():
+        return beside
+    path = crss_repeats()
     return path if path.is_file() else None
+
+
+def repeats_source_of(db):
+    """The repeats source path a DB was built from, resolved, or None."""
+    try:
+        with contextlib.closing(connect(db, readonly=True)) as con:
+            row = con.execute(f"SELECT value FROM meta WHERE key='source_path:{REPEATS}'").fetchone()
+    except sqlite3.Error:
+        return None
+    return Path(row[0]).resolve() if row else None
 
 
 def same_file(a, b):
@@ -430,9 +478,13 @@ def cmd_build(args):
             if (src / "OPERATOR_TODO.md").is_file():
                 n_todo = import_todo(con, src / "OPERATOR_TODO.md")
             n_repeats = 0
-            rp = repeats_source(src)
+            rp = repeats_source(src, getattr(args, "repeats", None))
             if rp is not None:
                 n_repeats = import_repeats(con, rp)
+            if rp is None:
+                print("repeats: none found")
+            else:
+                print(f"repeats: {rp}")
             con.execute("INSERT INTO meta VALUES ('tool',?)", (TOOL,))
             con.execute("INSERT INTO meta VALUES ('schema_version',?)", (SCHEMA_VERSION,))
             con.commit()
@@ -544,6 +596,40 @@ def todo_lock():
     with open(path, "a") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         yield
+
+
+@contextlib.contextmanager
+def rsi_lock():
+    """The flock other writers of operator-repeats.md hold (agent-memory scripts/self-improve/ledger.sh).
+
+    They lock ${RSI_LEDGER_LOCK:-~/.local/state/self-improve/ledger.lock}, not the file, with
+    flock -w ${RSI_LEDGER_LOCK_TIMEOUT:-30}; a busy lock is refused, nothing written.
+    """
+    path = Path(os.environ.get("RSI_LEDGER_LOCK") or os.path.expanduser("~/.local/state/self-improve/ledger.lock"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        timeout = float(os.environ.get("RSI_LEDGER_LOCK_TIMEOUT") or 30)
+    except ValueError:
+        timeout = 30
+    try:
+        fh = open(path, "a")
+    except OSError as e:
+        raise SystemExit(f"asks.py: repeats lock {path} cannot be opened: {e}; nothing written") from e
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise SystemExit(f"asks.py: repeats lock {path} busy for {timeout:g}s; nothing written")
+                time.sleep(0.1)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        fh.close()
 
 
 def _write_in_place(target, data):
@@ -805,16 +891,19 @@ def recover_pending(db):
                                      for t, _ in unknown)
                          + ". Copy that file back, run this again, then add any newer rows at the end; or keep the "
                          "files as they are with build --force; nothing written")
-    for target, old, current in restore:
-        undone = path.with_name(f"{Path(db).resolve().name}-undone-{str(payload.get('token'))[:8]}.{target.name}")
-        if current:
-            if not undone.exists():  # a second recovery must not replace the first copy
-                write_whole(undone, current)
-            print(f"asks.py: undid an unfinished render of {target}; what it held is in {undone}", file=sys.stderr)
-        if old is None:
-            target.unlink(missing_ok=True)
-        else:
-            _write_in_place(target, old)
+    rsi_target = repeats_source_of(db)
+    touches_repeats = rsi_target is not None and any(target.resolve() == rsi_target for target, _, _ in restore)
+    with rsi_lock() if touches_repeats else contextlib.nullcontext():
+        for target, old, current in restore:
+            undone = path.with_name(f"{Path(db).resolve().name}-undone-{str(payload.get('token'))[:8]}.{target.name}")
+            if current:
+                if not undone.exists():  # a second recovery must not replace the first copy
+                    write_whole(undone, current)
+                print(f"asks.py: undid an unfinished render of {target}; what it held is in {undone}", file=sys.stderr)
+            if old is None:
+                target.unlink(missing_ok=True)
+            else:
+                _write_in_place(target, old)
     clear_journal(db)
     clear_pending(db)
 
@@ -831,10 +920,14 @@ def publish(con, out, replaced, allow_append=False):
     """
     meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
     names = [n for n in FILES if f"source_sha256:{n}" in meta]
+    ledger_folder = Path(meta["source_path:ASKS.md"]).parent.resolve() if "source_path:ASKS.md" in meta else None
+    to_ledger = ledger_folder is not None and out.resolve() == ledger_folder
+    raw = {n: (Path(meta[f"source_path:{n}"]) if to_ledger and f"source_path:{n}" in meta else out / n)
+           for n in names}
     for n in names:
-        if (out / n).is_symlink():  # resolve() below would write through it
-            raise SystemExit(f"render: {out / n} is a symlink; nothing written")
-    targets = {n: (out / n).resolve() for n in names}
+        if raw[n].is_symlink():  # resolve() below would write through it
+            raise SystemExit(f"render: {raw[n]} is a symlink; nothing written")
+    targets = {n: raw[n].resolve() for n in names}
     merged = merge_appended(con, meta) if allow_append and "ASKS.md" in names else 0
     if merged:
         print(f"render: merged {merged} appended line(s) from ASKS.md")
@@ -852,10 +945,10 @@ def publish(con, out, replaced, allow_append=False):
                              "Building again takes the file as it is and would lose this DB's edits that are not in it")
         if targets[n] != source.resolve() and file_sha(targets[n]) not in (*ok, built):
             if targets[n].exists():
-                raise SystemExit(f"render: {out / n} differs from what was built; nothing written")
+                raise SystemExit(f"render: {targets[n]} differs from what was built; nothing written")
         if targets[n] == source.resolve() and not merged and targets[n].exists() \
                 and file_sha(targets[n]) not in ok:
-            raise SystemExit(f"render: {out / n} differs from what was built; nothing written")
+            raise SystemExit(f"render: {targets[n]} differs from what was built; nothing written")
     out.mkdir(parents=True, exist_ok=True)
     db = db_path_from_con(con)
     token = uuid.uuid4().hex
@@ -885,24 +978,26 @@ def publish(con, out, replaced, allow_append=False):
              "new": base64.b64encode(data[n]).decode("ascii")}
             for n, target, old in olds])
     written = []
-    for n, target, old in olds:
-        try:
-            write_in_place(target, data[n])
-        except BaseException as exc:
-            restored = True
-            for t, o in reversed([*written, (target, old)]):
-                try:
-                    if o is None:
-                        t.unlink(missing_ok=True)
-                    else:
-                        _write_in_place(t, o)
-                except BaseException:
-                    restored = False
-            with contextlib.suppress(Exception):
-                setattr(exc, "asks_write_restored", restored)
-            raise
-        written.append((target, old))
-        replaced.append((target, old))
+    repeats_to_source = REPEATS in names and targets[REPEATS] == Path(meta[f"source_path:{REPEATS}"]).resolve()
+    with rsi_lock() if repeats_to_source else contextlib.nullcontext():
+        for n, target, old in olds:
+            try:
+                write_in_place(target, data[n])
+            except BaseException as exc:
+                restored = True
+                for t, o in reversed([*written, (target, old)]):
+                    try:
+                        if o is None:
+                            t.unlink(missing_ok=True)
+                        else:
+                            _write_in_place(t, o)
+                    except BaseException:
+                        restored = False
+                with contextlib.suppress(Exception):
+                    setattr(exc, "asks_write_restored", restored)
+                raise
+            written.append((target, old))
+            replaced.append((target, old))
     return names
 
 
@@ -965,9 +1060,13 @@ def edit_and_render(db, cmd, change):
     require_db(db, cmd)
     with contextlib.closing(connect(db, readonly=True)) as con:
         sources = [Path(r[0]) for r in con.execute("SELECT value FROM meta WHERE key GLOB 'source_path:*'")]
-    if any(p.is_symlink() for p in sources) or len({p.parent.resolve() for p in sources}) != 1:
-        raise SystemExit(f"{cmd}: a source is a symlink or the sources are in different folders; nothing written")
-    out = sources[0].parent
+    if any(p.is_symlink() for p in sources):
+        raise SystemExit(f"{cmd}: a source is a symlink; nothing written")
+    ask = next((p for p in sources if p.name == "ASKS.md"), None)
+    todo = next((p for p in sources if p.name == "OPERATOR_TODO.md"), None)
+    if ask is not None and todo is not None and ask.parent.resolve() != todo.parent.resolve():
+        raise SystemExit(f"{cmd}: ASKS.md and OPERATOR_TODO.md are in different folders; nothing written")
+    out = ask.parent if ask is not None else sources[0].parent
     with render_locks(db, out):
         recover_pending(db)
         with contextlib.closing(connect(db)) as con:
@@ -983,15 +1082,18 @@ def edit_and_render(db, cmd, change):
                 con.execute("COMMIT")
             except BaseException as exc:
                 restored = True
-                for target, old in reversed(replaced):  # still locked: put the files back
-                    try:
-                        if old is None:
-                            target.unlink(missing_ok=True)
-                        else:
-                            _write_in_place(target, old)
-                    except BaseException:
-                        restored = False
-                        break
+                repeats_src = next((p for p in sources if p.name == REPEATS), None)
+                with rsi_lock() if (repeats_src is not None
+                                   and any(t.resolve() == repeats_src.resolve() for t, _ in replaced)) else contextlib.nullcontext():
+                    for target, old in reversed(replaced):  # still locked: put the files back
+                        try:
+                            if old is None:
+                                target.unlink(missing_ok=True)
+                            else:
+                                _write_in_place(target, old)
+                        except BaseException:
+                            restored = False
+                            break
                 rolled_back = True
                 try:
                     con.execute("ROLLBACK")
@@ -1232,8 +1334,9 @@ def migrate(args, work):
     for name in FILES:
         if (live / name).is_file():
             shutil.copy2(live / name, src / name)
+    rp = repeats_source(live, getattr(args, "repeats", None))
     db = work / "asks.sqlite"
-    rc = cmd_build(argparse.Namespace(ledger=src, db=db, force=args.force))
+    rc = cmd_build(argparse.Namespace(ledger=src, db=db, force=args.force, repeats=rp))
     if rc:
         return rc
     rc = cmd_render(argparse.Namespace(db=db, out=out))
@@ -1241,9 +1344,14 @@ def migrate(args, work):
         return rc
     bad = []
     for name in FILES:
-        if not (src / name).is_file():
+        ref = src / name if (src / name).is_file() else (rp if name == REPEATS else None)
+        if ref is None:
             continue
-        if (src / name).read_bytes() == (out / name).read_bytes():
+        if not (out / name).is_file():
+            bad.append(name)
+            print(f"cmp {name}: DIFF")
+            continue
+        if ref.read_bytes() == (out / name).read_bytes():
             print(f"cmp {name}: OK")
         else:
             bad.append(name)
@@ -1304,6 +1412,7 @@ def main(argv=None):
     b = sub.add_parser("build", help="import ASKS.md, OPERATOR_TODO.md and operator-repeats.md into SQLite")
     b.add_argument("--ledger", required=True)
     b.add_argument("--db", required=True)
+    b.add_argument("--repeats", help="operator-repeats.md to import; default beside ASKS.md, then CRSS_REPEATS/CRSS_HOME/~agent-memory")
     b.add_argument("--force", action="store_true", help="discard unrendered edits in the old DB")
     b.set_defaults(fn=cmd_build)
     r = sub.add_parser("render", help="write ASKS.md, OPERATOR_TODO.md and operator-repeats.md from SQLite")
@@ -1313,6 +1422,7 @@ def main(argv=None):
     m = sub.add_parser("migrate", help="copy the ledger, build, render and compare")
     m.add_argument("--ledger", default=os.environ.get("LAUNCHER_LEDGER") or os.path.expanduser("~/.sessions/launcher-ledger"))
     m.add_argument("--work")
+    m.add_argument("--repeats", help="operator-repeats.md to import; default beside ASKS.md, then CRSS_REPEATS/CRSS_HOME/~agent-memory")
     m.add_argument("--force", action="store_true", help="discard unrendered edits in a reused --work DB")
     m.add_argument("--parity", action="store_true", help="also compare asks-open output")
     m.set_defaults(fn=cmd_migrate)
