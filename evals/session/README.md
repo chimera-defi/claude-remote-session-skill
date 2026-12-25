@@ -35,4 +35,5 @@ Limits:
 - n is small: 3/3 does not show a failure never happens.
 - The Sonnet cells were measured with an earlier runner and looser checks; the Haiku cells with the current ones.
 - Fake tools are packed, but Haiku often unpacks them and sees they are stubs (`wait-for-job`, `rate-limit`, `cancel-pending`).
-- Reply checks are patterns. A right answer in unusual words can fail: read the failed reply before trusting a count.
+- Five asks require a last line such as `STATE: running`, and the check reads only that line. Listing the choices may hint at the trap.
+- The other reply checks (`review-fixes`, `rate-limit`, `wide-grep`) are patterns: read a failed reply before trusting a count.
