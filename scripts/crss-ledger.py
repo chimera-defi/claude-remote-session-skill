@@ -274,9 +274,7 @@ def cmd_fleet(args):
     except OSError as e:
         print(f"crss fleet: {e.strerror or e}", file=sys.stderr)
         return 1
-    who = args.owner
-    if args.mine or not who:
-        who = current_name()
+    who = args.owner or current_name()
     if not who:
         print("crss fleet: cannot tell which session is mine; set CRSS_NAME or pass --owner X", file=sys.stderr)
         return 2
