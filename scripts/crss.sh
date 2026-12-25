@@ -154,7 +154,7 @@ index_paths() { # SID...
     python3 - "$HOME/.claude/projects" "$CRSS_STATE" "$@" <<'PY'
 import json, os, re, sys
 proj, state = sys.argv[1:3]
-wanted = {s for s in sys.argv[3:] if s}
+wanted = {s for s in sys.argv[3:] if s}  # paths and titles only for these; names for every env file
 byname = {}
 try:
     for name in sorted(os.listdir(state)):
@@ -169,7 +169,6 @@ try:
         for line in text.splitlines():
             if line.startswith("SID=") and len(line) > 4:
                 sid = line[4:]
-                wanted.add(sid)
                 if sid not in byname:
                     byname[sid] = name[:-4]
 except OSError:
@@ -201,15 +200,16 @@ def tail_lines(path, n=400):
         with open(path, "rb") as fh:
             fh.seek(0, 2)
             pos = fh.tell()
-            data = b""
-            while pos > 0 and data.count(b"\n") <= n:
-                step = min(65536, pos)
+            parts, seen = [], 0
+            while pos > 0 and seen <= n:
+                step = min(262144, pos)
                 pos -= step
                 fh.seek(pos)
-                data = fh.read(step) + data
+                parts.append(fh.read(step))
+                seen += parts[-1].count(b"\n")
     except OSError:
         return []
-    lines = data.split(b"\n")
+    lines = b"".join(reversed(parts)).split(b"\n")
     if lines and not lines[-1]:
         lines.pop()
     return lines[-n:]
