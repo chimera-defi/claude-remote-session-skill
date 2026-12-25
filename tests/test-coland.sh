@@ -158,6 +158,7 @@ git -C "$R" checkout -qb lane13 main; echo 13 > "$R/lane13"; git -C "$R" add lan
 git -C "$R" checkout -q main
 out=$(COLAND_SWARM="$S" COLAND_TEST='test -f remote-only' PATH="$T:$PATH" "$C" "$R" main t13 lane13 --pr 2>&1); rc=$?
 [ "$rc" = 0 ] || fail "PR tested without the remote base: $rc: $out"
+case $out in *"on main@$(git -C "$T/other" rev-parse --short=12 HEAD) "*"(1 file changed"*) ;; *) fail "PR receipt does not name the tested base or counts its files: $out" ;; esac
 
 [ "$F" = 0 ] && echo "PASS test-coland"
 exit "$F"
