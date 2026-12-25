@@ -830,6 +830,7 @@ check "bus mirror: malformed mailbox registry fails closed" bash -c '[ "$2" = 0 
 rm -f "$HOME/.config/agent-host/mailbox-owners.json"
 # 12. restart with a down session first must still see the later ones restart
 "$C" spawn rs1 "$T/work" >/dev/null; "$C" spawn rs2 "$T/work" >/dev/null; idle rs1; idle rs2
+"$C" send rs2 hi >/dev/null; idle rs2 # the fake draws its input box only once it has read input
 tmux -L "$SOCK" kill-session -t =ah_rs1
 out=$("$C" restart rs1 rs2 2>&1); rc=$?
 check "restart: a down session in the list does not fail the later ones" bash -c '[ "$1" = 0 ] && grep -qE "^rs2: [0-9]+ -> [0-9]+" <<<"$2"' _ "$rc" "$out"
