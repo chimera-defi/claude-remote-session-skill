@@ -44,7 +44,7 @@ clean_stale_servers
 start_run
 F=0
 export HOME=$T/home CRSS_STATE=$T/state CRSS_TMUX="tmux -L $SOCK" CRSS_CLAUDE=$T/claude CRSS_CONFIG=$T/none
-export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_SPAWN_GAP=0 CRSS_NO_SYSTEMD=1 FAKE_LOG=$T/log TERM=xterm
+export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_SPAWN_GAP=0 CRSS_SID_POLL=1 CRSS_NO_SYSTEMD=1 FAKE_LOG=$T/log TERM=xterm
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 unset CRSS_MODEL CLAUDE_SESSION_MODEL TMUX CLAUDE_CODE_SESSION_ID CRSS_BY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE; export CRSS_CGROUP=/dev/null; mkdir -p "$HOME/.claude" "$T/work" "$T/proj"; echo '{}' >"$HOME/.claude.json"
 ln -s "$T/proj" "$HOME/.claude/projects" # a symlink, as on a host that keeps transcripts elsewhere
@@ -367,6 +367,32 @@ out=$(PATH="$T/datebin:$PATH" "$C" reap "$T/plain-8" 2>/dev/null)
 check "reap path: kept rather than replace an archive of the same second" bash -c '[ -f "$1/art/x" ] && [ "$(cat "$2")" = first ]' _ "$T/plain-8" "$arc-20260101T000000Z.tgz"
 "$C" reap "$T/plain-8" >/dev/null
 check "reap path: removed once nothing holds it" [ ! -d "$T/plain-8" ]
+mkdir -p "$T/subsrc"
+git -c init.defaultBranch=main init -q "$T/subsrc"
+git -C "$T/subsrc" commit -q --allow-empty -m base
+git -C "$T/subsrc" tag base
+mkdir -p "$T/super"
+git -c init.defaultBranch=main init -q "$T/super"
+git -C "$T/super" -c protocol.file.allow=always submodule add -q "$T/subsrc" sm
+git -C "$T/super" commit -q -m "add submodule"
+git -C "$T/super" worktree add -q -b s1 "$T/s1" main
+git -C "$T/s1" -c protocol.file.allow=always submodule update --init --recursive >/dev/null 2>&1
+"$C" reap "$T/s1" >/dev/null
+check "reap path: clean submodule worktree removed" [ ! -d "$T/s1" ]
+git -C "$T/super" config -f .gitmodules submodule.sm.ignore untracked
+git -C "$T/super" add .gitmodules && git -C "$T/super" commit -q -m "ignore untracked in submodule"
+git -C "$T/super" worktree add -q -b s2 "$T/s2" main
+git -C "$T/s2" -c protocol.file.allow=always submodule update --init --recursive >/dev/null 2>&1
+echo untracked >"$T/s2/sm/untracked"
+out=$("$C" reap "$T/s2")
+check "reap path: submodule with an untracked file kept" bash -c '[ -d "$1" ] && [[ $2 == *"submodule sm has work of its own"* ]]' _ "$T/s2" "$out"
+check "reap path: submodule with an untracked file writes no archive" bash -c '! compgen -G "$1"/backups/reaped-worktree-ignored/s2-*.tgz >/dev/null' _ "$HOME"
+git -C "$T/super" worktree add -q -b s3 "$T/s3" main
+git -C "$T/s3" -c protocol.file.allow=always submodule update --init --recursive >/dev/null 2>&1
+git -C "$T/s3/sm" for-each-ref --format='%(refname)' refs/remotes refs/tags | while IFS= read -r r; do git -C "$T/s3/sm" update-ref -d "$r"; done
+out=$("$C" reap "$T/s3")
+check "reap path: submodule with an unpushed commit kept" bash -c '[ -d "$1" ] && [[ $2 == *"submodule sm has work of its own"* ]]' _ "$T/s3" "$out"
+check "reap path: submodule with an unpushed commit writes no archive" bash -c '! compgen -G "$1"/backups/reaped-worktree-ignored/s3-*.tgz >/dev/null' _ "$HOME"
 
 # 4. old command names, as outside callers use them
 mkdir -p "$T/bin" "$T/ws/proj"
@@ -526,6 +552,31 @@ check "send /clear: the env file follows the new id" bash -c "[ '$(sidf n1)' != 
 S1=$(sidf n1); tmux -L "$SOCK" send-keys -t =ah_n1: /clear Enter; wait_for 5 '! grep -lq "$S1" "$HOME"/.claude/sessions/*.json'
 out=$("$C" send n1 "/rename After clear"); check "send /rename: confirmed after a /clear crss did not see" [ "$out" = delivered ]
 check "send /rename after /clear: ls shows the new title" [ "$(tj n1)" = "After clear" ]
+# 5a. /clear then /exit or kill -9 before the next up timer: the env id follows the live record
+relaunched() { [ "$(wc -l <"$FAKE_LOG.args")" -gt "$1" ] && grep -qF "\"--resume\", \"$2\"" <<<"$(tail -1 "$FAKE_LOG.args")"; }
+"$C" spawn cb1 "$T/work" >/dev/null; idle cb1
+old=$(sidf cb1)
+tmux -L "$SOCK" send-keys -t =ah_cb1: old Enter
+wait_for 5 "grep -qxF '\"old\"' '$FAKE_LOG'"
+tmux -L "$SOCK" send-keys -t =ah_cb1: /clear Enter
+check "sid poll: env id follows an in-TUI /clear before the next up" wait_for 10 "[ \"\$(sidf cb1)\" != '$old' ]"
+new=$(sidf cb1); [ "$new" != "$old" ] || new=none
+tmux -L "$SOCK" send-keys -t =ah_cb1: newwork Enter
+wait_for 5 "[ -f '$HOME/.claude/projects/p/$new.jsonl' ]"
+lines=$(wc -l <"$FAKE_LOG.args")
+tmux -L "$SOCK" send-keys -t =ah_cb1: /exit Enter
+check "sid poll: /exit relaunches with --resume on the new id" wait_for 20 "relaunched $lines $new"
+idle cb1
+pid=$(for f in "$HOME"/.claude/sessions/*.json; do p=$(jq -r --arg s "$new" 'select(.sessionId==$s)|.pid' "$f" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"; done | head -1)
+old2=$(sidf cb1)
+tmux -L "$SOCK" send-keys -t =ah_cb1: /clear Enter
+check "sid poll: env id follows /clear after relaunch" wait_for 10 "[ \"\$(sidf cb1)\" != '$old2' ]"
+new2=$(sidf cb1); [ "$new2" != "$old2" ] || new2=none
+tmux -L "$SOCK" send-keys -t =ah_cb1: newwork2 Enter
+wait_for 5 "[ -f '$HOME/.claude/projects/p/$new2.jsonl' ]"
+lines=$(wc -l <"$FAKE_LOG.args")
+kill -9 "$pid"
+check "sid poll: kill -9 relaunches with --resume on the new id" wait_for 20 "relaunched $lines $new2"
 out=$("$C" wait nosuch n1 --timeout 20 2>&1); check "wait: unknown session refused with 2, not reported down" [ "$?/$out" = "2/crss: no such session: nosuch" ]
 out=$("$C" ls nosuch 2>&1); check "ls NAME: an unknown name is named, exit 2" [ "$?/$out" = "2/crss: no such session: nosuch" ]
 out=$("$C" ls n1 nosuch 2>/dev/null); check "ls NAME...: known rows still print beside an unknown name" [ "$?/${out%% *}" = "2/n1" ]
