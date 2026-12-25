@@ -8,7 +8,7 @@ from _hook import command, deny, payload, tool
 BAD = re.compile(r"Claude-Session\s*:|claude\.ai/[^\s\"'<>)]+", re.I)
 GIT_OR_PR = re.compile(
     r"\bgit\b[^\n;|&]*\bcommit\b"
-    r"|\bgit\b[^\n;|&]*\bmerge\b[^\n;|&]*\s(?:-m|--message)\b"
+    r"|\bgit\b[^\n;|&]*\bmerge\b[^\n;|&]*\s(?:-m\b|--message\b|-F|--file\b)"
     r"|\bgh\s+pr\s+(?:create|edit)\b"
 )
 MSG = "blocked: no Claude-Session: trailer or claude.ai link in commits/PR bodies; allowed footer is the model Co-Authored-By line or PR footer"

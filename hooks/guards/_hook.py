@@ -1,6 +1,9 @@
 """Shared PreToolUse guard plumbing: read stdin JSON, allow quietly, block with exit 2 and one line on stderr."""
 import json
+import re
 import sys
+
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)(\w+)\1")
 
 
 def payload():

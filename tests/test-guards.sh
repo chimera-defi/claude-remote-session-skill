@@ -53,6 +53,10 @@ run file-cd block commit-trailer-guard.py "$(jcwd 'cd sub && git commit -F b.md'
 run file-C block commit-trailer-guard.py "$(jcwd 'git -C sub commit -F b.md')"
 run file-C-twice block commit-trailer-guard.py "$(jcwd 'git -C sub add x && git -C sub commit -F b.md')"
 HOME="$T" run file-var block commit-trailer-guard.py "$(jcwd 'git commit -F $HOME/body.md')"
+run merge-F block commit-trailer-guard.py "$(jcwd 'git merge --no-ff x -F body.md')"
+run merge-Fatt block commit-trailer-guard.py "$(jcwd 'git merge --no-ff x -FFile.md')"
+run merge-file block commit-trailer-guard.py "$(jcwd 'git merge --no-ff x --file=body.md')"
+run merge-plain allow commit-trailer-guard.py "$(jcwd 'git merge --no-ff x')"
 run file-clean allow commit-trailer-guard.py "$(jcwd 'git commit -F clean.md')"
 run file-missing allow commit-trailer-guard.py "$(jcwd 'git commit -F nothing.md')"
 run file-stdin allow commit-trailer-guard.py "$(jcwd 'git commit -F -')"
@@ -92,6 +96,30 @@ for c in 'OCRUN x' 'timeout 600 OCRUN x' 'env X=1 OCRUN x' '/usr/bin/OCRUN x' 't
   'xargs OCRUN' 'tmux new-session -d \"OCRUN x\"' 'ssh host \"OCRUN x\"' 'echo a#b && OCRUN x' \
   "bash -cl 'OCRUN x'" "bash -c -- 'OCRUN x'" "bash <<< 'OCRUN x'" "env -S 'OCRUN x'"; do
   i=$((i + 1)); run "exec-$i" block swarm-queue-guard.py "$(jocmd "$c")"
+done
+# multi-line commands: heredoc text nothing executes and a newline after a shell call are not execution
+jml() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1].replace("OCRUN","opencode"+" run")}}))' "$1"; }
+i=0
+for c in $'bash t.sh\ngit commit -m \'docs: never call OCRUN directly\'' \
+  $'bash tests/test-guards.sh\nrg \'OCRUN\' docs' \
+  $'git commit -m "$(cat <<\'EOF\'\nnever call OCRUN directly\nEOF\n)"' \
+  $'gh pr create --body "$(cat <<\'EOF\'\nnever call OCRUN directly\nEOF\n)"' \
+  $'cat > n.md <<\'EOF\'\nnever call OCRUN directly\nEOF'; do
+  i=$((i + 1)); run "mention-$i" allow swarm-queue-guard.py "$(jml "$c")"
+done
+i=0
+for c in $'bash <<EOF\nOCRUN x\nEOF' \
+  $'cat <<EOF | ssh host bash\nOCRUN x\nEOF' \
+  $'bash -c "$(cat <<EOF\nOCRUN x\nEOF\n)"' \
+  $'bash -c "$(cat <<\'EOF\'\nOCRUN x\nEOF\n)"' \
+  $'bash -c "\n$(cat <<\'EOF\'\nOCRUN x\nEOF\n)"' \
+  $'ssh host \'cd /x; . env\' <<EOF\nOCRUN x\nEOF' \
+  $'cat <<EOF\n$(OCRUN x)\nEOF' \
+  $'true\nOCRUN x' \
+  $'cat > n.md <<\'EOF\'\ntext\nEOF\nOCRUN x' \
+  $'echo $((1<<n))\nOCRUN x' \
+  $'bash \\\n -c \'OCRUN x\''; do
+  i=$((i + 1)); run "multi-exec-$i" block swarm-queue-guard.py "$(jml "$c")"
 done
 run swarm-add allow swarm-queue-guard.py "$(jcmd 'swarm add /tmp/brief.md')"
 run swarm-queue-write block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md /tmp/x/.sessions/launcher-ledger/swarm/queue/x.md')"
@@ -138,6 +166,9 @@ wide grep-subst block 'echo "$(grep -rl x .)"'
 wide grep-shell block "bash -c 'grep -r x .'"
 wide grep-exclude allow 'grep -rn x . --exclude-dir=work --exclude-dir=logs'
 wide grep-half block 'grep -rn x . --exclude-dir=work'
+wide grep-brace allow 'grep -rn x . --exclude-dir={work,logs}'
+wide grep-brace2 allow 'grep -rn --exclude-dir={work,logs,.git} x .'
+wide grep-brace-miss block 'grep -rn x . --exclude-dir={work,out}'
 wide grep-exclude2 allow 'grep -rn --exclude-dir work --exclude-dir=log* x .'
 wide grep-job allow 'grep -rn x swarm/work/job1'
 wide grep-other allow 'grep -rn x swarm/queue notes'

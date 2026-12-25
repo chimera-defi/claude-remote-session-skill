@@ -8,11 +8,10 @@ import os
 import re
 import shlex
 from fnmatch import fnmatch
-from _hook import command, deny, payload, tool
+from _hook import HEREDOC, command, deny, payload, tool
 
 GREPS = {"grep", "egrep", "fgrep", "rgrep"}
 QUICK = re.compile(r"grep|\bfind\b")
-HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)(\w+)\1")
 COMMENT = re.compile(r"^((?:[^'\"\n]*?[\s;])?)#.*$", re.M)  # only when no quote comes before it on the line
 ALL_COMMITS = re.compile(r"(?:\$\(|`)\s*git\b[^`)]{0,200}\brev-list\b([^`)]{0,200})")
 SHALLOW = 3  # find -maxdepth may look this many levels into a heavy folder
@@ -85,7 +84,10 @@ def grep_roots(name, args):
             recursive |= key in ("--recursive", "--dereference-recursive") or (key, value) == ("--directories", "recurse")
             pattern |= key in ("--regexp", "--file")
             if key == "--exclude-dir":
-                skip.append(value.rstrip("/"))
+                # bash expands {a,b} only when it is attached with "="
+                m = eq and re.fullmatch(r"([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)", value)
+                globs = [m[1] + x + m[3] for x in m[2].split(",")] if m else [value]
+                skip.extend(g.rstrip("/") for g in globs)
         else:
             for n, c in enumerate(a[1:], 1):
                 recursive |= c in "rR"
