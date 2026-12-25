@@ -371,4 +371,10 @@ import json,sys
 e=json.load(open(sys.argv[1]))["_deploy"]["o/r#8"]
 assert e["wf"] == 12, "recorded entry did not recover to the live deploy workflow"
 PY
+# a PR already red or already reviewed at first sight says so on its New line
+rm -f "$F2/st/pr-watch.json" "$F2/digest"; echo '[]' >"$F2/search.json"; pwstate >/dev/null
+echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":"CHANGES_REQUESTED"}' >"$F2/view.json"
+echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$F2/search.json"
+pwstate >/dev/null
+grep -q '^New PR o/r#7: Add x (checks red, review changes_requested)$' "$F2/digest" || { echo "FAIL new red PR: $(cat "$F2/digest")"; fail=1; }
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail

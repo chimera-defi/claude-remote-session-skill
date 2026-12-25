@@ -208,7 +208,10 @@ def changes(old, new):
     for ref, n in new.items():
         o = old.get(ref)
         if o is None:
-            out.append(f"New PR {ref}: {n['title']}"); continue
+            seen = ["checks red"] if n["checks"] == "red" else []
+            if n["review"] in ("APPROVED", "CHANGES_REQUESTED"):
+                seen.append(f"review {n['review'].lower()}")
+            out.append(f"New PR {ref}: {n['title']}" + (f" ({', '.join(seen)})" if seen else "")); continue
         if n["checks"] != o["checks"] and n["checks"] in ("red", "green"):
             out.append(f"{ref} checks went {n['checks']}: {n['title']}")
         if n["review"] != o["review"]:
