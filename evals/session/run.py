@@ -50,7 +50,18 @@ def session(case, model, rules):
         except subprocess.TimeoutExpired:
             late = True
             os.killpg(p.pid, signal.SIGTERM)
-            out, err = p.communicate()
+            try:
+                out, err = p.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                try:
+                    out, err = p.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    out = err = ""
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
         shutil.rmtree(f"/tmp/claude-{os.getuid()}/{re.sub(r'[^a-zA-Z0-9]', '-', str(d))}", ignore_errors=True)  # the session's own task folder
         events = [json.loads(line) for line in out.splitlines() if line.startswith("{") and line.endswith("}")]
         end = next((e for e in events if e.get("type") == "result"), {"result": f"(stopped after {LIMIT} s)"} if late else None)
