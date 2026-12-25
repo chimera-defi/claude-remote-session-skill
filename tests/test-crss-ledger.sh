@@ -143,6 +143,8 @@ no "fleet --mine hides bravo only" "bravo work"
 run fleet --owner bravo
 chk "fleet --owner exits 0" 0 "1 open rows for bravo"
 chk "fleet --owner lists bravo" 0 "bravo work"
+CRSS_NAME=rook run fleet --mine --owner bravo
+chk "fleet --owner wins over --mine" 0 "1 open rows for bravo"
 no "fleet --owner hides mine" "mine open"
 run fleet --owner nobody
 chk "fleet nobody exits 0" 0 "0 open rows for nobody"
