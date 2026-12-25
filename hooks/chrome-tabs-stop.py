@@ -48,12 +48,42 @@ def chrome_actions(block):
             if isinstance(action, dict) and isinstance(action.get("name"), str):
                 yield action["name"]
 
+GONE = re.compile(r"is not in Claude's tab group|tab group no longer exists")
+
+def errors(path):
+    """Error text by tool_use id, for every failed call in the transcript."""
+    out = {}
+    with open(path, "rb", buffering=1 << 20) as f:
+        for line in f:
+            if b'"is_error"' not in line:
+                continue
+            try:
+                content = (json.loads(line).get("message") or {}).get("content")
+            except (ValueError, AttributeError):
+                continue
+            for b in content if isinstance(content, list) else []:
+                if isinstance(b, dict) and b.get("is_error") is True and isinstance(b.get("tool_use_id"), str):
+                    out[b["tool_use_id"]] = str(b.get("content"))
+    return out
+
+def no_effect(block, failed):
+    """A failed call changed no tab. A batch may have run some actions; a lost reply may have run anything;
+    closing a tab that is already gone still counts as closed."""
+    err = failed.get(block.get("id"))
+    name = str(block.get("name"))
+    if err is None or name == P + "browser_batch":
+        return False
+    if name == P + "tabs_close_mcp":
+        return not GONE.search(err)
+    return "may have happened" not in err
+
 def tabs(h):
     """Ask for cleanup if tabs are open and no sign-in wait is pending."""
     balance = 0
     touched = waiting = False
     prefix = P.encode()
     try:
+        failed = errors(h["transcript_path"])
         with open(h["transcript_path"], "rb", buffering=1 << 20) as f:
             for line in f:
                 if prefix not in line or b'"tool_use"' not in line:
@@ -76,7 +106,7 @@ def tabs(h):
                         text = block.get("text")
                         if isinstance(text, str) and (WAIT.search(text) or OPWAIT.search(text)):
                             waiting = True
-                    if block.get("type") != "tool_use":
+                    if block.get("type") != "tool_use" or no_effect(block, failed):
                         continue
                     for name in chrome_actions(block):
                         if name == "tabs_close_mcp":
