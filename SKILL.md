@@ -24,11 +24,11 @@ crss ls --all [--hours N] [--tmp]  # also conversations no crss session has: "- 
 crss adopt SID NAME [DIR]        # run one of those as crss session NAME (SID: the id or its first 8+ characters)
 crss peek NAME [LINES]           # "NAME STATUS TITLE" line + last LINES (30) non-blank pane lines; exit 2 if no such session
 crss wait NAME... [--timeout S] [--notify MAILBOX]  # until each is idle or parked, on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other (a NAME that is no session is refused at once)
-crss ls/peek/wait/send NAME       # a NAME that is no crss session passes through to the same swarm command when it is a swarm job id
+crss ls/peek/wait/send/reap NAME  # a NAME that is no crss session passes through to the same swarm command when it is a swarm job id
 crss restart NAME... | --all [--wait-idle]
 crss up [NAME...]                # start what should be running and isn't
 crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it)
-crss reap NAME [--force]
+crss reap NAME [--force] [--why TEXT]
 crss gc [--reap --days N]        # list down sessions with transcript age and worktree state; --reap removes only those idle over N days (dirty or unpushed worktrees kept)
 crss review BRANCH               # queue a swarm review brief for a branch checked out in a worktree and ahead of its base
 crss fable --uses [--since D] [--file F]  # fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)

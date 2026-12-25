@@ -24,7 +24,7 @@ crss peek NAME [LINES]            header line (NAME STATUS TITLE) + last LINES (
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
-crss reap NAME|PATH [--force]    kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
+crss reap NAME|PATH [--force] [--why TEXT]   kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); a NAME that is no crss session drops the swarm job when it is a swarm job id (--why, default operator: crss reap); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
 crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; the crss-up unit retries sessions crss reap marked but kept)
 crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
@@ -1371,17 +1371,19 @@ reap_path() { # PATH
 }
 
 cmd_reap() {
-  local n=${1:-} force=''
+  local n=${1:-} force='' why='operator: crss reap'
   shift || true
   while [ $# -gt 0 ]; do
     case $1 in
       --force) force=1; shift ;;
+      --why) [ $# -ge 2 ] && [ -n "$2" ] || die "reap: --why needs a value"; why=$2; shift 2 ;;
       -*) die "reap: unknown option: $1" ;;
       *) die "reap: unexpected argument: $1" ;;
     esac
   done
-  [ -n "$n" ] || die "reap: usage: crss reap NAME|PATH [--force]"
+  [ -n "$n" ] || die "reap: usage: crss reap NAME|PATH [--force] [--why TEXT]"
   if [[ $n == /* ]]; then reap_path "$n"; return 0; fi
+  if swarm_only "$n"; then swarm_cli reap "$n" --why "$why"; return; fi
   load "$n"
   if working "$n" && [ -z "$force" ]; then die "$n is busy (use --force)"; fi
   if reap_session "$n"; then echo "$n: reaped"; fi # kept is not an error: reap again later
