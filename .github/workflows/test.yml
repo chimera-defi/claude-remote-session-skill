@@ -21,6 +21,6 @@ jobs:
           printf '%s\n' tests/test-*.sh | xargs -P 4 -I{} bash -c '
             log=$OUT/${1##*/}; rc=0; bash "$1" >"$log" 2>&1 || rc=$?
             flock "$OUT" bash -c "echo \"=== $1 rc=$rc ${SECONDS}s ===\"; cat \"$log\""
-            exit "$rc"' _ {}
+            exit $((rc > 0))' _ {}  # xargs would stop everything on 255
       - name: shellcheck
         run: shellcheck -S warning scripts/*.sh tests/*.sh
