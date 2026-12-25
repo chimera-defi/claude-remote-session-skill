@@ -6,6 +6,8 @@ set -u
 . "$(dirname "$0")/lib/no-live-model.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); A=${ASKS_PY:-$ROOT/scripts/asks.py}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export HOME=$T/home; mkdir -p "$HOME"  # never the live repeats file, lock or ledger
+unset CRSS_REPEATS CRSS_HOME LAUNCHER_LEDGER RSI_LEDGER_LOCK RSI_LEDGER_LOCK_TIMEOUT
 L=$T/led; mkdir -p "$L"
 export ASKS_TODO_LOCK=$T/todo.lock  # never the live lock
 # Stand-in for asks-open, so a clean clone checks the import and parity. It calls row 101
@@ -943,5 +945,170 @@ chk "changed repeats message" 1 "source operator-repeats.md changed since build"
 rm "$RR/led/operator-repeats.md"
 run migrate --ledger "$RR/led" --work "$RR/w2"; chk "migrate without repeats" 0 "cmp OPERATOR_TODO.md: OK"
 [ ! -e "$RR/w2/out/operator-repeats.md" ] || { echo "FAIL render wrote repeats without a source"; fail=1; }
+run migrate --ledger "$RR/led" --work "$RR/w3"; chk "no repeats announces none found" 0 "repeats: none found"
+
+# 11. Deployed names: install.sh drops the .py from both scripts, asks loads crss-ledger beside it.
+TB=$T/bin; rm -rf "$TB"; mkdir -p "$TB"
+cp "$ROOT/scripts/asks.py" "$TB/asks"; cp "$ROOT/scripts/crss-ledger.py" "$TB/crss-ledger"; chmod +x "$TB/asks"
+OUT=$(ASKS_OPEN_BIN=$STUB "$TB/asks" --help 2>&1); RC=$?
+chk "deployed asks starts" 0 "build"
+OUT=$(ASKS_OPEN_BIN=$STUB "$TB/asks" migrate --ledger "$L" --work "$T/wd" 2>&1); RC=$?
+chk "deployed names migrate" 0 "cmp ASKS.md: OK"
+chk "deployed names todo cmp" 0 "cmp OPERATOR_TODO.md: OK"
+
+# 12. A repeats file in another folder: every write goes back to its own source path.
+RF=$T/rf; rm -rf "$RF"; mkdir -p "$RF/led" "$RF/rep"
+cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$RF/led/"
+cat >"$RF/rep/operator-repeats.md" <<'X'
+# repeats elsewhere
+Notes said twice: fan out.
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | Fan out to subagents. | 2 | perp | card | code | 01-02 | - | RECURRED | P 01-04 |
+X
+run build --ledger "$RF/led" --db "$RF/db" --repeats "$RF/rep/operator-repeats.md"
+chk "build announces repeats path" 0 "repeats: $RF/rep/operator-repeats.md"
+eq "repeats elsewhere imported" "$(q "$RF/db" 'select count(*) from repeats')" 1
+ino=$(stat -c %i "$RF/rep/operator-repeats.md"); repbefore=$(sum "$RF/rep/operator-repeats.md"); before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md")
+run note 1 "elsewhere note" --db "$RF/db"; chk "note with repeats elsewhere" 0 "noted 1"
+eq "unchanged repeats left alone" "$(sum "$RF/rep/operator-repeats.md")" "$repbefore"
+eq "repeats inode kept" "$(stat -c %i "$RF/rep/operator-repeats.md")" "$ino"
+[ ! -e "$RF/led/operator-repeats.md" ] || { echo "FAIL repeats copied beside ASKS.md"; fail=1; }
+grep -qF "elsewhere note" "$RF/led/ASKS.md" || { echo "FAIL note lost"; fail=1; }
+python3 - "$RF/db" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+line, cells = con.execute("select line, cells from repeats where id='1'").fetchone()
+cells = json.loads(cells); cells[1] = "edited elsewhere"
+con.execute("update repeats set cells=? where line=?", (json.dumps(cells), line)); con.commit()
+PY
+run render --db "$RF/db" --out "$RF/led"; chk "render to ledger writes repeats back" 0 "render"
+eq "repeats edited back in place" "$(stat -c %i "$RF/rep/operator-repeats.md")" "$ino"
+grep -qF "edited elsewhere" "$RF/rep/operator-repeats.md" || { echo "FAIL repeats edit not in its own file"; fail=1; }
+[ ! -e "$RF/led/operator-repeats.md" ] || { echo "FAIL repeats written beside ASKS.md"; fail=1; }
+rm -rf "$RF/other"; run render --db "$RF/db" --out "$RF/other"; chk "render elsewhere writes all three" 0 "render"
+cmp -s "$RF/rep/operator-repeats.md" "$RF/other/operator-repeats.md" || { echo "FAIL other folder misses repeats"; fail=1; }
+# ASKS.md and OPERATOR_TODO.md must still share a folder.
+mkdir "$RF/other2"; cp "$RF/led/OPERATOR_TODO.md" "$RF/other2/"
+python3 - "$RF/db" "$RF/other2/OPERATOR_TODO.md" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("update meta set value=? where key='source_path:OPERATOR_TODO.md'", (sys.argv[2],)); con.commit()
+PY
+before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md")
+run note 1 "split folders" --db "$RF/db"; refused "note with split sources" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md"
+chk "split folders message" 1 "different folders"
+python3 - "$RF/db" "$RF/led/OPERATOR_TODO.md" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("update meta set value=? where key='source_path:OPERATOR_TODO.md'", (sys.argv[2],)); con.commit()
+PY
+# A symlinked repeats source is refused by the edit commands.
+mv "$RF/rep/operator-repeats.md" "$RF/real.md"; ln -s "$RF/real.md" "$RF/rep/operator-repeats.md"
+before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md")
+run note 1 "symlink source" --db "$RF/db"; refused "note with a symlinked repeats source" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md"
+chk "symlinked source message" 1 "symlink"
+rm "$RF/rep/operator-repeats.md"; mv "$RF/real.md" "$RF/rep/operator-repeats.md"
+
+# 13. The repeats lock other writers hold: unchanged repeats need no lock, an edit does.
+export RSI_LEDGER_LOCK=$T/rsi.lock RSI_LEDGER_LOCK_TIMEOUT=2
+repbefore=$(sum "$RF/rep/operator-repeats.md")
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+run render --db "$RF/db" --out "$RF/led"; chk "render under a held lock, repeats unchanged" 0 "render"
+run note 1 "unlocked note" --db "$RF/db"; chk "note under a held lock, repeats unchanged" 0 "noted 1"
+eq "unchanged repeats untouched under a held lock" "$(sum "$RF/rep/operator-repeats.md")" "$repbefore"
+exec 9<&-
+grep -qF "unlocked note" "$RF/led/ASKS.md" || { echo "FAIL unlocked note not written"; fail=1; }
+python3 - "$RF/db" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+line, cells = con.execute("select line, cells from repeats where id='1'").fetchone()
+cells = json.loads(cells); cells[1] = "pending elsewhere"
+con.execute("update repeats set cells=? where line=?", (json.dumps(cells), line)); con.commit()
+PY
+before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md"); dbsum=$(sha256sum <"$RF/db")
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+run note 1 "locked edit" --db "$RF/db"; refused "note under a held repeats lock" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md"
+chk "held lock message" 1 "repeats lock"
+eq "refused edit leaves DB" "$(sha256sum <"$RF/db")" "$dbsum"
+[ ! -e "$RF/db-render-pending.json" ] || { echo "FAIL refused edit left a journal"; fail=1; }
+exec 9<&-
+run render --db "$RF/db" --out "$RF/led"; chk "render after the lock frees" 0 "render"
+grep -qF "pending elsewhere" "$RF/rep/operator-repeats.md" || { echo "FAIL repeats edit not rendered"; fail=1; }
+grep -qF "locked edit" "$RF/led/ASKS.md" && { echo "FAIL locked note was written"; fail=1; }
+
+# 14. Another writer's repeats row survives; an unchanged repeats file is not checked or written.
+editrep() { # db value
+python3 - "$1" "$2" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+line, cells = con.execute("select line, cells from repeats where id='1'").fetchone()
+cells = json.loads(cells); cells[1] = sys.argv[2]
+con.execute("update repeats set cells=? where line=?", (json.dumps(cells), line)); con.commit()
+PY
+}
+mkrep() { # dir
+  local d=$1; rm -rf "$d"; mkdir -p "$d/led" "$d/rep"
+  cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$d/led/"
+  cat >"$d/rep/operator-repeats.md" <<'X'
+# repeats lock fixture
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | Fan out. | 2 | perp | card | code | 01-02 | - | RECURRED | P 01-04 |
+X
+  ASKS_OPEN_BIN=$STUB python3 "$A" build --ledger "$d/led" --db "$d/db" --repeats "$d/rep/operator-repeats.md" >/dev/null 2>&1 \
+    || { echo "FAIL build $d"; fail=1; }
+}
+export RSI_LEDGER_LOCK_TIMEOUT=10
+
+# A DB repeats edit needs the lock: the row appended while note waits is not lost.
+LR=$T/lr1; mkrep "$LR"; editrep "$LR/db" "pending lock edit"
+beforeasks=$(sum "$LR/led/ASKS.md")
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+ASKS_OPEN_BIN=$STUB timeout 60 python3 "$A" note 1 "locked out" --db "$LR/db" >"$LR/log" 2>&1 9<&- & pid=$!
+sleep 2
+echo "| 2 | other writer row. | 1 | all | card | code | 01-02 | - | FIXED | none |" >>"$LR/rep/operator-repeats.md"
+exec 9<&-
+wait "$pid"; RC=$?; OUT=$(cat "$LR/log")
+[ "$RC" != 0 ] || { echo "FAIL note over an edited repeats accepted the awaited write"; fail=1; }
+grep -qF "source operator-repeats.md changed since build" "$LR/log" || { echo "FAIL lost-row refusal: $OUT"; fail=1; }
+grep -qF "other writer row" "$LR/rep/operator-repeats.md" || { echo "FAIL other writer row lost"; fail=1; }
+eq "refused edit leaves ASKS.md" "$(sum "$LR/led/ASKS.md")" "$beforeasks"
+eq "refused edit leaves DB" "$(q "$LR/db" "select count(*) from asks where words like '%locked out%'")" 0
+[ ! -e "$LR/db-render-pending.json" ] || { echo "FAIL lost-row refusal left a journal"; fail=1; }
+
+# A plain note needs no repeats lock: it lands and the other writer's row stays.
+LR=$T/lr2; mkrep "$LR"
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+ASKS_OPEN_BIN=$STUB timeout 60 python3 "$A" note 1 "plain note" --db "$LR/db" >"$LR/log" 2>&1 9<&- & pid=$!
+sleep 2
+echo "| 2 | other writer row. | 1 | all | card | code | 01-02 | - | FIXED | none |" >>"$LR/rep/operator-repeats.md"
+exec 9<&-
+wait "$pid"; RC=$?; OUT=$(cat "$LR/log")
+chk "plain note under a held lock" 0 "noted 1"
+grep -qF "plain note" "$LR/led/ASKS.md" || { echo "FAIL plain note not written"; fail=1; }
+grep -qF "other writer row" "$LR/rep/operator-repeats.md" || { echo "FAIL plain note lost other writer row"; fail=1; }
+
+# Repeats edited after build: note, close and add all succeed and leave it byte-identical.
+LR=$T/lr3; mkrep "$LR"
+echo "| 2 | edited after build. | 1 | all | card | code | 01-02 | - | FIXED | none |" >>"$LR/rep/operator-repeats.md"
+repbefore=$(sum "$LR/rep/operator-repeats.md")
+run note 1 "after repeats edit" --db "$LR/db"; chk "note after repeats edit" 0 "noted 1"
+run close 1 --receipt bus:9 --db "$LR/db"; chk "close after repeats edit" 0 "closed 1"
+run add "after repeats edit" --db "$LR/db"; chk "add after repeats edit" 0 "940"
+eq "repeats byte-identical after note close add" "$(sum "$LR/rep/operator-repeats.md")" "$repbefore"
+
+# A held lock with a repeats edit pending refuses, rolls back the DB and leaves no journal.
+LR=$T/lr4; mkrep "$LR"; editrep "$LR/db" "pending blocked edit"
+before=$(sum "$LR/led/ASKS.md"); dbsum=$(sha256sum <"$LR/db")
+RSI_LEDGER_LOCK_TIMEOUT=2
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+run note 1 "blocked edit" --db "$LR/db"
+exec 9<&-
+[ "$RC" != 0 ] || { echo "FAIL pending repeats edit accepted under a held lock"; fail=1; }
+grep -qF "repeats lock" <<<"$OUT" || { echo "FAIL pending lock message: $OUT"; fail=1; }
+eq "held lock leaves DB" "$(sha256sum <"$LR/db")" "$dbsum"
+eq "held lock leaves ASKS.md" "$(sum "$LR/led/ASKS.md")" "$before"
+[ ! -e "$LR/db-render-pending.json" ] || { echo "FAIL held lock left a journal"; fail=1; }
 
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi
