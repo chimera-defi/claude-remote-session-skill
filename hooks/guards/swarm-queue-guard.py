@@ -8,6 +8,7 @@ from _hook import HEREDOC, command, deny, payload, tool
 QUEUE = re.compile(
     r"(?:\.sessions/launcher-ledger/swarm/queue|(?:^|[\s'\"=:/])swarm/queue)(?:/|\b)"
 )
+COMMENT_LINE = re.compile(r"^((?:[^'\"\n]*?[\s;])?)#.*$", re.M)  # only when no quote comes before it on the line
 OPENCODE_RUN = re.compile(r"(?:^|[;&|(\s\"'])(?:\S*/)?opencode\s+run\b")
 REDIR = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s*['\"]?[^\s;&|]*queue")
 WRITE_OPEN = re.compile(r"\bopen\s*\([^\n;]*queue[^\n;]*['\"](?:w|a|wb|ab)['\"]")
@@ -74,6 +75,7 @@ def runs_opencode(cmd, depth=0, executed=False):
 
 
 def writes_queue(cmd):
+    cmd = COMMENT_LINE.sub(r"\1", cmd)  # a trailing comment is not executed, but must not hide the destination
     if REDIR.search(cmd) or WRITE_OPEN.search(cmd) or re.search(r"\bsed\s+-i\b[^\n;]*queue", cmd):
         return True
     for m in COPY.finditer(REDIRECTION.sub(" ", cmd)):  # a trailing 2>&1 is not the destination
@@ -90,6 +92,27 @@ def writes_queue(cmd):
             elif t.startswith("-t"):
                 dests.append(t[2:].lstrip("="))
         if any(QUEUE.search(d) for d in dests):
+            return True
+    for m in re.finditer(r"\bdd\b[^\n;&|]*\bof=([^\s;&|]+)", cmd):
+        if QUEUE.search(m.group(1)):
+            return True
+    for m in re.finditer(r"\brsync\b([^\n;&|]*)", cmd):
+        toks = m.group(1).split()
+        if toks and QUEUE.search(toks[-1]):
+            return True
+    for tool, flags in (("unzip", ("-d", "--directory")), ("tar", ("-C", "--directory"))):
+        for flag in flags:
+            for m in re.finditer(r"\b" + tool + r"\b[^\n;&|]*?(?:^|\s)" + re.escape(flag) + r"(?:\s|=)", cmd):
+                rest = cmd[m.end():].lstrip("= ").split()
+                if rest and QUEUE.search(rest[0]):
+                    return True
+    for m in re.finditer(r"\bunzip\b([^\n;&|]*)", cmd):
+        toks = [t for t in m.group(1).split() if not t.startswith("-")]
+        if toks and not re.search(r"(?:^|\s)(?:-l|-Z|-p|-t)(?:\s|$)", m.group(1)) and any(QUEUE.search(t) for t in toks):
+            return True
+    for m in re.finditer(r"\btar\b([^\n;&|]*)", cmd):
+        toks = [t for t in m.group(1).split() if not t.startswith("-")]
+        if toks and re.search(r"(?:^|\s)-[a-zA-Z]*[xXeE][a-zA-Z]*|--extract|--get", m.group(1)) and any(QUEUE.search(t) for t in toks):
             return True
     return False
 
