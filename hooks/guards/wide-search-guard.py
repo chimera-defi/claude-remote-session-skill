@@ -154,8 +154,12 @@ def plain(cmd):
 
 
 def every_commit(words):
-    """Whether these git rev-list words name every commit, with no limit on how many."""
-    return "--all" in words and not any(re.match(r"-\d|-n|--max-count", w) for w in words)
+    """Whether these git rev-list words name whole ref sets, with no count limit and no excluded side."""
+    if "--" in words:
+        words = words[:words.index("--")]
+    return (any(re.match(r"--(all|branches|tags|remotes)(=|$)", w) for w in words)
+            and "--not" not in words[:-1]
+            and not any(re.match(r"-\d|-n|--max-count|\^", w) or ".." in w for w in words))
 
 
 def git_grep(name, args):
@@ -202,7 +206,7 @@ def search(cmd, cwd, heavy, depth=0):
         if seg:
             name, args = os.path.basename(seg[0]), seg[1:]
             hit = []
-            if in_git_grep and "rev-list" in args and every_commit(args):
+            if in_git_grep and "rev-list" in args and every_commit(args[args.index("rev-list") + 1:]):
                 return ["history"]
             in_git_grep = git_grep(name, args) and seg[-1].endswith("$") and sep.startswith("(")
             if git_grep(name, args) and any(every_commit(m.split()) for m in ALL_COMMITS.findall(" ".join(args))):
