@@ -128,4 +128,4 @@ count instead of the total open asks, so a capped list undercounts.
 - Proof runs attempted: 9.
 - Proven: 9.
 - The other inspected commits were not proof-run once nine candidates were proven, or were left out because their
-  only test is the long `tests/test-crss.sh` suite.
+  only tests are the long `tests/test-crss-{a,b,c}.sh` suites.
