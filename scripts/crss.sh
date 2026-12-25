@@ -1219,7 +1219,18 @@ archive_and_remove() { # WT NAME [PATH_FORM]
   # git worktree remove cannot remove a worktree with initialized submodules without --force; check
   # before archiving that none of them has work of its own, so a kept worktree never gains an archive
   sl=$(mktemp) || { echo "kept $wt: no temp file"; return 1; }
-  git -C "$wt" submodule foreach --recursive --quiet 'printf "%s\0" "$displaypath"' >"$sl" || { rm -f -- "$sl"; echo "kept $wt: could not list submodules"; return 1; }
+  git -C "$wt" submodule foreach --recursive --quiet 'printf "%s\0" "$displaypath"' >"$sl" 2>/dev/null || {
+    # a submodule path with no .gitmodules entry fails the listing: go on only when no submodule folder holds anything
+    : >"$sl"
+    git -C "$wt" ls-files -s -z >"$sl" || { rm -f -- "$sl"; echo "kept $wt: could not list submodules"; return 1; }
+    while IFS= read -r -d '' s; do
+      [[ $s == 160000\ * ]] || continue
+      sub=${s#*$'\t'}
+      [ -e "$wt/$sub" ] || [ -L "$wt/$sub" ] || continue
+      c=$(ls -A -- "$wt/$sub") && [ -z "$c" ] || { rm -f -- "$sl"; echo "kept $wt: could not list submodules, and $sub is not empty"; return 1; }
+    done <"$sl"
+    : >"$sl"
+  }
   while IFS= read -r -d '' sub; do
     hadsubs=1
     s=$(git -C "$wt/$sub" status --porcelain --ignored) || { rm -f -- "$sl"; echo "kept $wt: could not check submodule $sub"; return 1; }
