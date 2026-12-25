@@ -18,7 +18,6 @@ clean_run() {
         tmux -S "$socket" kill-server 2>/dev/null
     done
     rm -rf -- "$dir"
-    rmdir -- "$registry" 2>/dev/null || true
 }
 
 clean_stale_servers() {
