@@ -13,7 +13,8 @@ cat >"$T/bin/gh" <<'X'
 [ -f "$FAKE/viewopen" ] && case "$*" in *"--json state"*) true;; *) false;; esac && { echo '{"state":"OPEN"}'; exit 0; }
 case "$1 $2" in
   "search prs") cat "$FAKE/search.json" ;;
-  "pr view") case "$*" in *"--json state"*) if [ -f "$FAKE/statejson" ]; then cat "$FAKE/statejson"; else echo '{"state":"MERGED","mergeCommit":{"oid":"abc1234def"}}'; fi ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
+  "pr view") case "$*" in *"--json state"*) if [ -f "$FAKE/statejson" ]; then cat "$FAKE/statejson"; else echo '{"state":"MERGED","mergeCommit":{"oid":"abc1234def"},"baseRefName":"main"}'; fi ;; *) cat "$FAKE/view-$3.json" ;; esac ;;
+  "api repos/o/r") echo '{"default_branch":"main"}' ;;
   "api repos/o/r/actions/workflows") [ -f "$FAKE/wfdown" ] && { echo "gh: api boom" >&2; exit 6; }; [ -f "$FAKE/wfbad" ] && { cat "$FAKE/wfbad"; exit 0; }; [ -f "$FAKE/wf" ] && echo '{"workflows":[{"id":5,"name":"Deploy site","path":".github/workflows/d.yml"}]}' || echo '{"workflows":[{"id":6,"name":"CI","path":"ci.yml"}]}' ;;
   "run list") echo '[{"headSha":"fff0000"}]' ;;
   api*) case "$2" in */compare/other123*) echo '{"status":"ahead"}' ;; */compare/*) [ -f "$FAKE/cmpdown" ] && { echo "gh: compare boom" >&2; exit 7; }; cat "$FAKE/cmp" ;; esac ;;
@@ -297,7 +298,8 @@ cat >"$F2/bin/gh" <<'X'
 #!/bin/sh
 case "$1 $2" in
   "search prs") cat "$F2/search.json" ;;
-  "pr view") case "$*" in *"--json state"*) echo '{"state":"MERGED","mergeCommit":{"oid":"222f423"}}' ;; *) cat "$F2/view.json" ;; esac ;;
+  "pr view") case "$*" in *"--json state"*) printf '{"state":"MERGED","mergeCommit":{"oid":"222f423"},"baseRefName":"%s"}\n' "$(cat "$F2/base" 2>/dev/null || echo main)" ;; *) cat "$F2/view.json" ;; esac ;;
+  "api repos/o/r") echo '{"default_branch":"main"}' ;;
   "api repos/o/r/actions/workflows") cat "$F2/wf.json" ;;
   "run list") case "$*" in *"--workflow 11"*) echo '[]' ;; *"--workflow 12"*) echo '[{"headSha":"222f423"}]' ;; *) echo '[{"headSha":"fff0000"}]' ;; esac ;;
   api*) case "$2" in */compare/*) cat "$F2/cmp.json" ;; esac ;;
@@ -377,4 +379,14 @@ echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":"CHANGES_
 echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$F2/search.json"
 pwstate >/dev/null
 grep -q '^New PR o/r#7: Add x (checks red, review changes_requested)$' "$F2/digest" || { echo "FAIL new red PR: $(cat "$F2/digest")"; fail=1; }
+# only a merge into the default branch is expected to deploy
+echo '{"status":"diverged"}' >"$F2/cmp.json"; echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$F2/view.json"
+for case in feature-a:0 main:1; do
+  echo "${case%:*}" >"$F2/base"; rm -f "$F2/st/pr-watch.json" "$F2/flags"
+  echo '[{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Add x"}]' >"$F2/search.json"; pwstate >/dev/null
+  echo '[]' >"$F2/search.json"; pwstate >/dev/null; pwstate >/dev/null
+  got=0; [ -f "$F2/flags" ] && got=$(grep -c 'not deployed' "$F2/flags")
+  [ "$got" = "${case#*:}" ] || { echo "FAIL merged into ${case%:*}: deploy flags: got '$got', want '${case#*:}'"; fail=1; }
+done
+rm -f "$F2/base"
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail

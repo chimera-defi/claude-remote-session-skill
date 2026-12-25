@@ -6,7 +6,7 @@ the state file. Routine changes (new PR, checks red or green, review decision ch
 digest per run to the digest command (default: bus post to claude-launcher), never to the operator's phone. The first run only writes the state file. A gh failure exits 1 and sends nothing, and the
 state file keeps its old content. A failed state lookup for one PR gone from the search keeps that entry, still handles the
 rest, and exits 1.
-Completion loop: when a PR goes merged it (a) is tracked under state key `_deploy` if the repo has a deploy/pages workflow, and
+Completion loop: when a PR goes merged it (a) is tracked under state key `_deploy` if it merged into the default branch and the repo has a deploy/pages workflow, and
 flagged once if the latest successful deploy run is not at or past the merge commit after one more run (dropped after 7 days);
 (b) is checked against the ASKS table for rows still open that mention it.
 Env: PR_WATCH_STATE (default $XDG_STATE_HOME/crss/pr-watch.json), PR_WATCH_NOTIFY (default ~/.local/bin/notify-op),
@@ -89,9 +89,9 @@ def snapshot():
     return snap
 
 def final_state(ref):
-    """(state, merge sha) once merged/closed, else None. A gh or shape error raises, never 'still open'."""
+    """(state, merge sha, base branch) once merged/closed, else None. A gh or shape error raises, never 'still open'."""
     repo, _, n = ref.rpartition("#")
-    v = gh("pr", "view", n, "-R", repo, "--json", "state,mergeCommit")
+    v = gh("pr", "view", n, "-R", repo, "--json", "state,mergeCommit,baseRefName")
     if not isinstance(v, dict) or not isinstance(v.get("state"), str):
         raise ValueError("pr view state response is not an object with a state string")
     mc = v.get("mergeCommit")
@@ -101,7 +101,16 @@ def final_state(ref):
     if not isinstance(oid, str):
         raise ValueError("mergeCommit oid is not a string")
     st = v["state"].lower()
-    return (st, oid) if st in ("merged", "closed") else None
+    base = v.get("baseRefName")
+    if st == "merged" and not isinstance(base, str):
+        raise ValueError("baseRefName is not a string")
+    return (st, oid, base) if st in ("merged", "closed") else None
+
+def default_branch(repo):
+    v = gh("api", f"repos/{repo}")
+    if not isinstance(v, dict) or not isinstance(v.get("default_branch"), str):
+        raise ValueError("repo response has no default_branch string")
+    return v["default_branch"]
 
 def deploy_wf(repo, cache):
     if repo not in cache:
@@ -203,7 +212,7 @@ def open_asks(ref):
     return out[:3]
 
 def changes(old, new):
-    """(messages, entries kept from old, merged [(ref, title, sha)], failed lookups): a PR gone from the search is reported only when a lookup says merged/closed."""
+    """(messages, entries kept from old, merged [(ref, title, sha, base)], failed lookups): a PR gone from the search is reported only when a lookup says merged/closed."""
     out, keep, merged, unavailable = [], {}, [], 0
     for ref, n in new.items():
         o = old.get(ref)
@@ -227,7 +236,7 @@ def changes(old, new):
                 continue
             if st:
                 out.append(f"{ref} {st[0]}: {o['title']}")
-                if st[0] == "merged": merged.append((ref, o["title"], st[1]))
+                if st[0] == "merged": merged.append((ref, o["title"], st[1], st[2]))
             else: keep[ref] = o
     return out, keep, merged, unavailable
 
@@ -294,10 +303,12 @@ def main():
         msgs, keep, merged, lookups_failed = changes(old, new) if old is not None else ([], {}, [], 0)
         new.update(keep)
         flags, cache = [], {}
-        for ref, title, sha in merged:
+        for ref, title, sha, base in merged:
             flags += open_asks(ref)
-            wf = deploy_wf(ref.rpartition("#")[0], cache) if sha else None
-            if wf: dep[ref] = dict(sha=sha, title=title, seen=0, wf=wf, t=time.time())
+            repo = ref.rpartition("#")[0]
+            wf = deploy_wf(repo, cache) if sha else None
+            if wf and base == default_branch(repo):  # a merge into another branch is not expected to deploy
+                dep[ref] = dict(sha=sha, title=title, seen=0, wf=wf, t=time.time())
         unavailable = lookups_failed + deploy_check(dep, flags, cache)
         new["_deploy"] = dep
     except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, OSError, re.error, subprocess.SubprocessError) as e:
