@@ -103,7 +103,7 @@ while True:
             if os.path.exists(os.environ["FAKE_LOG"] + ".late"): buf += "late"
         elif d[0] in "\r\n" and not paste:
             msg, buf, d = buf, "", d[1:]
-            if msg == "/exit": os.remove(rec); sys.exit(0)
+            if msg == "/exit": os.remove(rec); os._exit(0)  # not sys.exit: it waits for a pending idle timer, which writes rec again
             if msg == "/clear": sid = str(uuid.uuid4()); w("idle"); continue  # handled in the TUI: a new session id, no turn
             if msg.startswith("/rename "):  # handled in the TUI: a title line (trimmed), no turn, status stays idle
                 open(os.environ["HOME"] + "/.claude/projects/p/%s.jsonl" % sid, "a").write(json.dumps({"type": "custom-title", "customTitle": msg[8:].strip(), "sessionId": sid}, separators=(",", ":")) + "\n")
