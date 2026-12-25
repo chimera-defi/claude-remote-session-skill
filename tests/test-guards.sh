@@ -160,6 +160,24 @@ wide find-prune2 allow 'find . \( -name work -o -name out \) -prune -o -type f -
 wide find-job allow 'find swarm/work/job1 -name foo.py'
 wide history block 'git grep -n x $(git rev-list --all)'
 wide git-grep allow 'git grep -n x'
+wide history-tick block 'git -C repo grep x `git rev-list --all`'
+wide history-quoted block 'git grep x "$(git rev-list --all -- src)"'
+wide history-one allow 'git grep -n x $(git rev-list -1 HEAD)'
+wide history-max allow 'git grep -n x $(git rev-list --all --max-count=3) -- src'
+wide history-text allow "git commit -m 'guard: refuse git grep \$(git rev-list --all)'"
+wide history-log allow 'git log --grep=fix $(git rev-list -5 HEAD)'
+wide find-prune-parent allow 'find . -path ./swarm -prune -o -name x -print'
+wide find-odd-depth block 'find . -maxdepth ² -name a'
+wide comment allow 'ls # ok; grep -r x .'
+wide herestring block $'cat <<<EOF\ngrep -r x .'
+wide heredoc-open block $'echo $((1<<n))\ngrep -r x .'
+# long input stays fast: each of these once took over 20 s
+long() { wide "long-$1" allow "$(python3 -c "$2")"; }
+SECONDS=0
+long history 'print("echo \"" + "git x grep "*8000 + "\"")'
+long lines 'print("grep x f <<a" + "\n"*90000 + "b")'
+long heredocs 'print("grep x f; cat " + "<<a "*25000)'
+[ "$SECONDS" -lt 30 ] || { echo "FAIL long commands took $SECONDS s"; fail=1; }
 CRSS_HOME="$T/none" run wide-no-config allow wide-search-guard.py "$(jcwd 'grep -rn x /')"
 
 if [ "$fail" -eq 0 ]; then echo "test-guards: PASS"; else echo "test-guards: FAIL"; exit 1; fi

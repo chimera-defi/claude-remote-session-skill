@@ -12,7 +12,9 @@ from _hook import command, deny, payload, tool
 
 GREPS = {"grep", "egrep", "fgrep", "rgrep"}
 QUICK = re.compile(r"grep|\bfind\b")
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n\s*\2[ \t]*(?=\n|$)", re.S)
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)(\w+)\1")
+COMMENT = re.compile(r"^((?:[^'\"\n]*?[\s;])?)#.*$", re.M)  # only when no quote comes before it on the line
+ALL_COMMITS = re.compile(r"(?:\$\(|`)\s*git\b[^`)]{0,200}\brev-list\b([^`)]{0,200})")
 SHALLOW = 3  # find -maxdepth may look this many levels into a heavy folder
 SHELLS = {"bash", "sh", "zsh", "dash"}
 PREFIX = {"sudo", "nice", "ionice", "nohup", "time", "timeout", "env", "command", "rtk", "proxy", "exec",
@@ -125,12 +127,39 @@ def hits_find(args, cwd, heavy):
     for root in filter(None, (resolve(p, cwd) for p in roots)):
         for h in (h for h in heavy if h.find):
             rest = below(root, h)
-            if rest is None or (depth.isdigit() and int(depth) <= len(rest) + SHALLOW):
+            if rest is None or (depth.isdecimal() and int(depth) <= len(rest) + SHALLOW):
                 continue
+            # pruning the heavy folder or any folder above it is enough
+            chain = [os.path.join("/", *parts(h)[:len(parts(h)) - n]) for n in range(len(rest))]
             if not any(fnmatch(part, g) for part in rest for g in pruned) and \
-                    not any(fnmatch(h, g) or fnmatch(h, resolve(g, cwd) or g) for g in pruned):
+                    not any(fnmatch(c, g) or fnmatch(c, resolve(g, cwd) or g) for g in pruned for c in chain):
                 hits.append(h)
     return hits
+
+
+def plain(cmd):
+    """The command without heredoc bodies and comments."""
+    lines = cmd.split("\n")
+    last = {line.strip(): n for n, line in enumerate(lines)}
+    out, n = [], 0
+    while n < len(lines):
+        line, n = lines[n], n + 1
+        for _, word in HEREDOC.findall(line):
+            if last.get(word, -1) >= n:
+                n = next(i for i in range(n, len(lines)) if lines[i].strip() == word) + 1
+        out.append(HEREDOC.sub("", line))
+    return COMMENT.sub(r"\1", "\n".join(out))
+
+
+def every_commit(words):
+    """Whether these git rev-list words name every commit, with no limit on how many."""
+    return "--all" in words and not any(re.match(r"-\d|-n|--max-count", w) for w in words)
+
+
+def git_grep(name, args):
+    while name == "git" and args and args[0].startswith("-"):
+        args = args[2 if args[0] in ("-C", "-c") else 1:]
+    return name == "git" and args[:1] == ["grep"]
 
 
 def segments(cmd):
@@ -156,12 +185,10 @@ def segments(cmd):
 
 def search(cmd, cwd, heavy, depth=0):
     """The heavy folders the command would walk, ["history"] for an all-history git grep, or []."""
-    if re.search(r"\bgit\b[^\n;|&]*\bgrep\b[^\n;|&]*(?:\$\(|`)\s*git\b[^\n;|&]*\brev-list\b", cmd):
-        return ["history"]
     # find's \( \) \; are arguments, not shell syntax
     cmd = re.sub(r"\\\n", " ", cmd)
     cmd = re.sub(r"\\[();]", " \x01 ", cmd)
-    saved = []
+    saved, in_git_grep = [], False
     try:
         segs = list(segments(cmd))
     except ValueError:
@@ -173,6 +200,11 @@ def search(cmd, cwd, heavy, depth=0):
         if seg:
             name, args = os.path.basename(seg[0]), seg[1:]
             hit = []
+            if in_git_grep and "rev-list" in args and every_commit(args):
+                return ["history"]
+            in_git_grep = git_grep(name, args) and seg[-1].endswith("$") and sep.startswith("(")
+            if git_grep(name, args) and any(every_commit(m.split()) for m in ALL_COMMITS.findall(" ".join(args))):
+                return ["history"]
             if name in ("cd", "pushd"):
                 target = [a for a in args if a != "--"]
                 cwd = resolve(target[0], cwd) if target else os.path.expanduser("~")
@@ -207,7 +239,7 @@ def main():
     if not heavy:
         return
     cwd = p.get("cwd")
-    hit = search(HEREDOC.sub(r"\3", cmd), cwd if isinstance(cwd, str) and cwd else None, heavy)
+    hit = search(plain(cmd), cwd if isinstance(cwd, str) and cwd else None, heavy)
     if hit == ["history"]:
         deny("git grep over every commit runs for hours: use `git log -S TEXT` or `git log -G REGEX -- PATH`, or grep one commit")
     if hit:
