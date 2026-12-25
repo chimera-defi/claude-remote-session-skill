@@ -1210,7 +1210,27 @@ unmark_reaped() { sed -i '/^REAPED=/d' "$(envf "$1")"; }
 # archive a worktree's ignored files, then remove the worktree without --force; its branch stays.
 # PATH_FORM leaves out folders a rebuild restores.
 archive_and_remove() { # WT NAME [PATH_FORM]
-  local wt=$1 n=$2 pathform=${3:-} ig igk a sz tmp='' gd f
+  local wt=$1 n=$2 pathform=${3:-} ig igk a sz tmp='' gd f sl sub s c cks held hadsubs=0
+  # git worktree remove cannot remove a worktree with initialized submodules without --force; check
+  # before archiving that none of them has work of its own, so a kept worktree never gains an archive
+  sl=$(mktemp) || { echo "kept $wt: no temp file"; return 1; }
+  git -C "$wt" submodule foreach --recursive --quiet 'printf "%s\0" "$displaypath"' >"$sl" || { rm -f -- "$sl"; echo "kept $wt: could not list submodules"; return 1; }
+  while IFS= read -r -d '' sub; do
+    hadsubs=1
+    s=$(git -C "$wt/$sub" status --porcelain --ignored) || { rm -f -- "$sl"; echo "kept $wt: could not check submodule $sub"; return 1; }
+    if [ -n "$s" ]; then rm -f -- "$sl"; echo "kept $wt: submodule $sub has work of its own"; return 1; fi
+    s=$(git -C "$wt/$sub" stash list) || { rm -f -- "$sl"; echo "kept $wt: could not check submodule $sub"; return 1; }
+    if [ -n "$s" ]; then rm -f -- "$sl"; echo "kept $wt: submodule $sub has work of its own"; return 1; fi
+    cks=$(git -C "$wt/$sub" rev-parse HEAD) || { rm -f -- "$sl"; echo "kept $wt: could not check submodule $sub"; return 1; }
+    s=$(git -C "$wt/$sub" for-each-ref --format='%(objectname)' refs/heads) || { rm -f -- "$sl"; echo "kept $wt: could not check submodule $sub"; return 1; }
+    cks+=$'\n'"$s"
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      held=$(git -C "$wt/$sub" for-each-ref --contains "$c" --format='%(refname)' refs/remotes refs/tags) || { rm -f -- "$sl"; echo "kept $wt: could not check submodule $sub"; return 1; }
+      if [ -z "$held" ]; then rm -f -- "$sl"; echo "kept $wt: submodule $sub has work of its own"; return 1; fi
+    done <<<"$cks"
+  done <"$sl"
+  rm -f -- "$sl"
   # git worktree remove deletes ignored files (an artifacts/ folder was lost this way): archive them first
   ig=$(mktemp) || { echo "kept $wt: no temp file"; return 1; }
   git -C "$wt" ls-files -z -o -i --exclude-standard >"$ig" || { rm -f -- "$ig"; echo "kept $wt: could not list ignored files"; return 1; }
@@ -1237,7 +1257,11 @@ archive_and_remove() { # WT NAME [PATH_FORM]
   fi
   rm -f -- "$ig"
   gd=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir) || { echo "kept $wt: could not find its repository"; return 1; }
-  git -C "$gd" worktree remove -- "$wt" || { echo "kept $wt: could not remove worktree"; return 1; }
+  if [ "$hadsubs" = 1 ]; then
+    git -C "$gd" worktree remove --force -- "$wt" || { echo "kept $wt: could not remove worktree"; return 1; }
+  else
+    git -C "$gd" worktree remove -- "$wt" || { echo "kept $wt: could not remove worktree"; return 1; }
+  fi
   echo "removed $wt (branch kept)"
 }
 
