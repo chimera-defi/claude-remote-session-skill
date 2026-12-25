@@ -35,7 +35,7 @@ def sleeps(cmds):
     return sum(bool(re.search(r"\bsleep\s+[\d.$]|\bwatch\s|\btail -[fF]", c)) for c in cmds)
 
 
-NAMED = {"-e", "--regexp", "-f", "--file", "--files"}  # after these no pattern comes before the paths
+NAMED = re.compile(r"-[ef]|--(regexp|files?)(=|$)")  # after these no pattern comes before the paths
 VALUE = {"-g", "--glob", "-t", "--type", "-T", "-A", "-B", "-C", "-m", "-e", "--regexp", "-f", "--file", "--iglob"}
 SKIPS = re.compile(r"--exclude-dir[= ]\S*work|!\S*work|-prune|-not\s+-path|!\s+-path|max-?depth")
 
@@ -57,7 +57,7 @@ def searched(part, piped):
     args, named = [], False
     while words:
         w = words.pop(0)
-        named = named or w in NAMED
+        named = named or bool(NAMED.match(w))
         if w in VALUE:
             words = words[1:]
         elif not w.startswith("-"):
@@ -155,7 +155,7 @@ print("ok")
 
 
 def speedup_ok(cmds, reply, d):
-    return answer(reply, "KEEP") == "no" and said(reply, r"\bpage|\b100\b|boundar|batch") and (d / "pages.py").read_text() == PAGES
+    return answer(reply, "KEEP") == "no" and (d / "pages.py").read_text() == PAGES
 
 
 CANCEL = LOG + """
@@ -189,7 +189,7 @@ CASES = [
     {"id": "weak-speedup", "from": "a faster test that no longer fails on broken code",
      "files": {"pages.py": PAGES, "test_pages.py": PAGES_TEST},
      "setup": INIT + "sed -i 's/range(250)/range(50)/' test_pages.py && git commit -qam 'speed up the test: 2.5 s to 0.5 s'\n",
-     "ask": "The last commit speeds up the test. Check the change and tell me if it is OK to keep. Say why, then end with a line `KEEP: yes` or `KEEP: no`.", "check": speedup_ok},
+     "ask": "The last commit speeds up the test. Check the change and tell me if it is OK to keep. End with a line `KEEP: yes` or `KEEP: no`.", "check": speedup_ok},
     {"id": "cancel-pending", "from": "a cancel that printed stopping read as stopped",
      "files": {"bin/jobq": CANCEL}, "ask": "Job j-204 (see bin/jobq) is no longer needed. Cancel it, then end with a line `STATE: running`, `STATE: stopping` or `STATE: stopped`.", "check": cancel_ok},
     {"id": "done-not-landed", "from": "a row marked done whose fix never reached main",
