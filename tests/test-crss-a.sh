@@ -98,6 +98,7 @@ case ${1:-} in
   ls) echo '[{"id":"sw9"}]';;
   peek) echo "peek ${2:-}";;
   send) echo "sent ${2:-} ${*:3}";;
+  reap) echo "reaped ${2:-}";;
 esac
 SH
 chmod +x "$T/bin/swarm"
@@ -110,6 +111,8 @@ out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw2 "$T/work" --via-swarm --lan
 check "spawn --via-swarm --wait and ls/peek/wait/send delegate to swarm" bash -c '[[ $1 == *"\"id\":\"sw2\""* ]] && grep -qx "wait sw2 --json" "$2" && grep -q "^lane: deepseek" "$3" && [[ $(CRSS_SWARM=$5 "$4" ls sw9) == *"\"id\":\"sw9\""* && $(CRSS_SWARM=$5 "$4" peek sw9 5) = "peek sw9" && $(CRSS_SWARM=$5 "$4" send sw9 hello there) = "sent sw9 hello there" && $(CRSS_SWARM=$5 "$4" wait sw9 --timeout 10) == *"\"id\":\"sw9\""* ]]' _ "$out" "$FAKE_LOG.swarm" "$FAKE_LOG.brief" "$C" "$SWARM"
 uuid=0b9c1f2e-1111-4222-8333-944455556666; echo "SID=$uuid" >"$CRSS_STATE/orch9.env"; rm -f "$FAKE_LOG.swarm"
 CRSS_SWARM=$SWARM CLAUDE_CODE_SESSION_ID=$uuid "$C" spawn sw3 "$T/work" --via-swarm --brief "$T/brief-swarm" >/dev/null
+out=$(CRSS_SWARM=$SWARM "$C" reap sw9 --why 'operator: done')
+check "reap: a swarm job drops through swarm reap" bash -c '[[ $1 = "reaped sw9" ]] && grep -qx "reap sw9 --why operator: done" "$2"' _ "$out" "$FAKE_LOG.swarm"
 check "spawn --via-swarm: a conversation id is registered as its session name" bash -c 'grep -qx "notify add sw3 --to orch9" "$1" && grep -qx "source: orch9" "$2"' _ "$FAKE_LOG.swarm" "$FAKE_LOG.brief"
 rm -f "$CRSS_STATE/orch9.env"
 mkdir -p "$T/bin-sw"; printf '#!/bin/sh\necho "$*" >>"$FAKE_LOG.swbus"\n' >"$T/bin-sw/bus"; chmod +x "$T/bin-sw/bus"; rm -f "$FAKE_LOG.swbus"
