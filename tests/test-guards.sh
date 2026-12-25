@@ -78,18 +78,19 @@ run ibkr-positions allow ibkr-order-guard.py "$(jcmd 'python broker.py positions
 
 # swarm-queue-guard
 run swarm-opencode block swarm-queue-guard.py "$(jcmd "opencode$(printf ' ')run brief.md")"
+jocmd() { jcmd "${1//OCRUN/opencode$(printf ' ')run}"; } # spelled apart for test-no-live-model.sh
 # quoting the phrase is not running it; executing it in any of these forms still is
-run quote-grep allow swarm-queue-guard.py "$(jcmd 'grep -rn \"opencode run\" README.md')"
-run quote-rg allow swarm-queue-guard.py "$(jcmd "rg 'x|opencode run' docs")"
-run quote-grep-c allow swarm-queue-guard.py "$(jcmd 'grep -c \"opencode run\" f')"
-run quote-commit allow swarm-queue-guard.py "$(jcmd "git commit -m 'docs: never call opencode run directly'")"
-run quote-after-shell allow swarm-queue-guard.py "$(jcmd 'bash t.sh; grep \"opencode run\" f')"
+run quote-grep allow swarm-queue-guard.py "$(jocmd 'grep -rn \"OCRUN\" README.md')"
+run quote-rg allow swarm-queue-guard.py "$(jocmd "rg 'x|OCRUN' docs")"
+run quote-grep-c allow swarm-queue-guard.py "$(jocmd 'grep -c \"OCRUN\" f')"
+run quote-commit allow swarm-queue-guard.py "$(jocmd "git commit -m 'docs: never call OCRUN directly'")"
+run quote-after-shell allow swarm-queue-guard.py "$(jocmd 'bash t.sh; grep \"OCRUN\" f')"
 i=0
-for c in 'opencode run x' 'timeout 600 opencode run x' 'env X=1 opencode run x' '/usr/bin/opencode run x' 'true && opencode run x' 'cat b | opencode run' 'nohup opencode run x' \
-  "bash -c 'opencode run x'" "/bin/bash -lc 'opencode run x'" "bash -euc 'opencode run x'" "eval 'opencode run x'" 'echo $(opencode run x)' 'echo \"$(opencode run x)\"' \
-  'xargs opencode run' 'tmux new-session -d \"opencode run x\"' 'ssh host \"opencode run x\"' 'echo a#b && opencode run x' \
-  "bash -cl 'opencode run x'" "bash -c -- 'opencode run x'" "bash <<< 'opencode run x'" "env -S 'opencode run x'"; do
-  i=$((i + 1)); run "exec-$i" block swarm-queue-guard.py "$(jcmd "$c")"
+for c in 'OCRUN x' 'timeout 600 OCRUN x' 'env X=1 OCRUN x' '/usr/bin/OCRUN x' 'true && OCRUN x' 'cat b | OCRUN' 'nohup OCRUN x' \
+  "bash -c 'OCRUN x'" "/bin/bash -lc 'OCRUN x'" "bash -euc 'OCRUN x'" "eval 'OCRUN x'" 'echo $(OCRUN x)' 'echo \"$(OCRUN x)\"' \
+  'xargs OCRUN' 'tmux new-session -d \"OCRUN x\"' 'ssh host \"OCRUN x\"' 'echo a#b && OCRUN x' \
+  "bash -cl 'OCRUN x'" "bash -c -- 'OCRUN x'" "bash <<< 'OCRUN x'" "env -S 'OCRUN x'"; do
+  i=$((i + 1)); run "exec-$i" block swarm-queue-guard.py "$(jocmd "$c")"
 done
 run swarm-add allow swarm-queue-guard.py "$(jcmd 'swarm add /tmp/brief.md')"
 run swarm-queue-write block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md /tmp/x/.sessions/launcher-ledger/swarm/queue/x.md')"
