@@ -1111,6 +1111,20 @@ eq "held lock leaves DB" "$(sha256sum <"$LR/db")" "$dbsum"
 eq "held lock leaves ASKS.md" "$(sum "$LR/led/ASKS.md")" "$before"
 [ ! -e "$LR/db-render-pending.json" ] || { echo "FAIL held lock left a journal"; fail=1; }
 
+# 15. A repeats file under another name renders itself; its metadata is not keyed by basename.
+RN=$T/rn; rm -rf "$RN"; mkdir -p "$RN/led"
+cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$RN/led/"
+cat >"$RN/led/other.md" <<'X'
+# repeats other name
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | Other-name rule. | 2 | perp | card | code | 01-02 | - | RECURRED | P 01-04 |
+X
+run migrate --ledger "$RN/led" --work "$RN/w" --repeats "$RN/led/other.md"
+chk "other-name repeats migrate exits 0" 0 "cmp operator-repeats.md: OK"
+eq "other-name repeats rows" "$(q "$RN/w/asks.sqlite" 'select count(*) from repeats')" 1
+cmp -s "$RN/led/other.md" "$RN/w/out/operator-repeats.md" || { echo "FAIL other-name repeats render differs"; fail=1; }
+
 # A direct md editor writing between the checks and the write is never clobbered.
 editor_race() { # what the editor does to ASKS.md between checks and write: refuse, keep its bytes
   OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" "$1" 2>&1 <<'PY'
