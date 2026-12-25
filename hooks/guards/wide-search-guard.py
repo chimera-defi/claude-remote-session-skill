@@ -8,11 +8,10 @@ import os
 import re
 import shlex
 from fnmatch import fnmatch
-from _hook import command, deny, payload, tool
+from _hook import HEREDOC, command, deny, payload, tool
 
 GREPS = {"grep", "egrep", "fgrep", "rgrep"}
 QUICK = re.compile(r"grep|\bfind\b")
-HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)(\w+)\1")
 COMMENT = re.compile(r"^((?:[^'\"\n]*?[\s;])?)#.*$", re.M)  # only when no quote comes before it on the line
 ALL_COMMITS = re.compile(r"(?:\$\(|`)\s*git\b[^`)]{0,200}\brev-list\b([^`)]{0,200})")
 SHALLOW = 3  # find -maxdepth may look this many levels into a heavy folder

@@ -93,6 +93,30 @@ for c in 'OCRUN x' 'timeout 600 OCRUN x' 'env X=1 OCRUN x' '/usr/bin/OCRUN x' 't
   "bash -cl 'OCRUN x'" "bash -c -- 'OCRUN x'" "bash <<< 'OCRUN x'" "env -S 'OCRUN x'"; do
   i=$((i + 1)); run "exec-$i" block swarm-queue-guard.py "$(jocmd "$c")"
 done
+# multi-line commands: heredoc text nothing executes and a newline after a shell call are not execution
+jml() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1].replace("OCRUN","opencode"+" run")}}))' "$1"; }
+i=0
+for c in $'bash t.sh\ngit commit -m \'docs: never call OCRUN directly\'' \
+  $'bash tests/test-guards.sh\nrg \'OCRUN\' docs' \
+  $'git commit -m "$(cat <<\'EOF\'\nnever call OCRUN directly\nEOF\n)"' \
+  $'gh pr create --body "$(cat <<\'EOF\'\nnever call OCRUN directly\nEOF\n)"' \
+  $'cat > n.md <<\'EOF\'\nnever call OCRUN directly\nEOF'; do
+  i=$((i + 1)); run "mention-$i" allow swarm-queue-guard.py "$(jml "$c")"
+done
+i=0
+for c in $'bash <<EOF\nOCRUN x\nEOF' \
+  $'cat <<EOF | ssh host bash\nOCRUN x\nEOF' \
+  $'bash -c "$(cat <<EOF\nOCRUN x\nEOF\n)"' \
+  $'bash -c "$(cat <<\'EOF\'\nOCRUN x\nEOF\n)"' \
+  $'bash -c "\n$(cat <<\'EOF\'\nOCRUN x\nEOF\n)"' \
+  $'ssh host \'cd /x; . env\' <<EOF\nOCRUN x\nEOF' \
+  $'cat <<EOF\n$(OCRUN x)\nEOF' \
+  $'true\nOCRUN x' \
+  $'cat > n.md <<\'EOF\'\ntext\nEOF\nOCRUN x' \
+  $'echo $((1<<n))\nOCRUN x' \
+  $'bash \\\n -c \'OCRUN x\''; do
+  i=$((i + 1)); run "multi-exec-$i" block swarm-queue-guard.py "$(jml "$c")"
+done
 run swarm-add allow swarm-queue-guard.py "$(jcmd 'swarm add /tmp/brief.md')"
 run swarm-queue-write block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md /tmp/x/.sessions/launcher-ledger/swarm/queue/x.md')"
 run swarm-queue-write2 block swarm-queue-guard.py "$(jcmd 'echo x > swarm/queue/x.md')"
