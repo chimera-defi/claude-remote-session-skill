@@ -203,6 +203,7 @@ wide history-not-nothing block 'git grep -n x $(git rev-list --all --not)'
 wide history-parent-dir block 'git grep -n x $(git -C ../repo rev-list --all -- ../src)'
 wide history-range allow 'git grep -n x $(git rev-list --branches main..HEAD)'
 wide history-branch-max allow 'git grep -n x $(git rev-list --branches -20)'
+wide history-glob block 'git grep -n x $(git rev-list --glob=refs/*)'
 wide history-text allow "git commit -m 'guard: refuse git grep \$(git rev-list --all)'"
 wide history-log allow 'git log --grep=fix $(git rev-list -5 HEAD)'
 wide find-prune-parent allow 'find . -path ./swarm -prune -o -name x -print'

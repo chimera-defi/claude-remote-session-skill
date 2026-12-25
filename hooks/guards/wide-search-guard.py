@@ -157,7 +157,22 @@ def every_commit(words):
     """Whether these git rev-list words name whole ref sets, with no count limit and no excluded side."""
     if "--" in words:
         words = words[:words.index("--")]
-    return (any(re.match(r"--(all|branches|tags|remotes)(=|$)", w) for w in words)
+    flat = [w.strip("'\"") for w in words]
+    whole = any(re.match(r"--(all|branches|tags|remotes)(=|$)", w) for w in flat)
+    i = 0
+    while i < len(flat):
+        w = flat[i]
+        i += 1
+        if w == "--glob":
+            pat = flat[i] if i < len(flat) else ""
+            i += 1
+        elif w.startswith("--glob="):
+            pat = w[len("--glob="):]
+        else:
+            continue
+        whole = whole or bool(re.search(r"[*?[]", pat))
+    whole = whole or any(re.match(r"--(reflog|walk-reflogs)(=|$)", w) for w in flat)
+    return (whole
             and "--not" not in words[:-1]
             and not any(re.match(r"-\d|-n|--max-count|\^", w) or ".." in w for w in words))
 
