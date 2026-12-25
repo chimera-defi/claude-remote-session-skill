@@ -463,7 +463,11 @@ spawn_via_swarm() { # NAME DIR LANE WAIT BRIEF [TASK...]
   [[ $lane =~ ^[A-Za-z0-9._-]+$ ]] || die "bad lane: '$lane'" # it lands raw in the brief
   if [ -n "$brief" ]; then body=$(<"$brief"); elif [ $# -gt 0 ]; then body="$*"; else die "via-swarm: give --brief FILE or a task after --"; fi
   [ -n "$body" ] || die "via-swarm: empty task"
-  by=$(caller); src=${by:-claude}; src=${src//[^A-Za-z0-9._-]/-}
+  by=$(caller)
+  if [[ $by =~ $UUID ]]; then # a conversation id does not resolve to a mailbox; its session name does
+    src=$(grep -lxF -- "SID=$by" "$CRSS_STATE"/*.env 2>/dev/null | head -n1 || true); src=${src##*/}; by=${src:-$by}; by=${by%.env}
+  fi
+  src=${by:-claude}; src=${src//[^A-Za-z0-9._-]/-}
   printf 'cwd: %s\nlane: %s\nsource: %s\n\n%s\n' "$dir" "$lane" "$src" "$body" | swarm_cli add /dev/stdin --id "$n" || die "via-swarm: swarm add failed for $n"
   if [ -n "$by" ]; then swarm_cli notify add "$n" --to "$by" >/dev/null || echo "crss: via-swarm: wake not registered for $n" >&2; else swarm_cli notify add "$n" >/dev/null || echo "crss: via-swarm: wake not registered for $n" >&2; fi
   if [ -n "$wait" ]; then swarm_cli wait "$n" --json; fi
@@ -774,7 +778,7 @@ big_transcript_note() { # SID
 }
 
 cmd_up() {
-  local n ns cmd scope=() p
+  local n ns cmd scope=() p rc=0
   load_ptree
   # own scope: stopping a unit must not kill the shared tmux server
   if [ -z "${CRSS_NO_SYSTEMD:-}" ] && command -v systemd-run >/dev/null && [ -S "/run/user/$(id -u)/bus" ]; then
@@ -799,10 +803,14 @@ cmd_up() {
     cmd="env CRSS_STATE=$(printf %q "$CRSS_STATE") ${CRSS_CONFIG:+CRSS_CONFIG=$(printf %q "$CRSS_CONFIG")} $(printf %q "$SELF") _loop $n"
     # shellcheck disable=SC2086
     # CRSS_TMUX may carry words (default: env -u TMUX tmux)
-    "${scope[@]}" $CRSS_TMUX new-session -d -s "ah_$n" -x 220 -y 50 -c "$DIR" "$cmd"
+    if ! "${scope[@]}" $CRSS_TMUX new-session -d -s "ah_$n" -x 220 -y 50 -c "$DIR" "$cmd"; then
+      tm has-session -t "=ah_$n" 2>/dev/null || { echo "$n: not started" >&2; rc=1; } # else another starter won
+      continue
+    fi
     echo "$n: started"
   done
   [ $# -gt 0 ] || cmd_compact_idle || true # the timer path: compact big sessions about to lose their cache
+  return "$rc"
 }
 
 # A transcript no crss session has becomes one: an env file with its id, and cmd_loop resumes it.
@@ -922,7 +930,13 @@ cmd_wait() {
   if [ ${#ns[@]} -eq 0 ] || ! [[ $to =~ ^[0-9]{1,9}$ ]]; then echo "crss: usage: crss wait NAME... [--timeout SECONDS] [--notify MAILBOX]" >&2; return 2; fi
   to=$((10#$to))
   [[ $poll =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]] || { echo "crss: bad CRSS_POLL: $poll" >&2; return 2; }
-  if swarm_only "${ns[@]}"; then swarm_cli wait "${sw[@]}"; return; fi
+  if swarm_only "${ns[@]}"; then
+    swarm_cli wait "${sw[@]}" || rc=$?
+    if [ -n "$notify" ] && [ "$rc" != 2 ]; then # 2 is swarm's timeout
+      bus post "$notify" "${ns[*]} swarm wait rc=$rc" >/dev/null || echo "crss: wait: bus post failed for ${ns[*]}" >&2
+    fi
+    return $rc
+  fi
   for n in "${ns[@]}"; do known "$n" || return 2; done # a misspelled name is not a session that went down
   sent() { ! grep -qs '^BRIEF=' "$(envf "$1")" || [ -n "$(transcript_of "$(field "$1" sessionId)")" ]; }
   while :; do
@@ -1052,7 +1066,7 @@ mailbox_registered() { # NAME: a mailbox of this name is in the mailbox watcher'
 }
 
 # keep a bus row of a send to a registered mailbox. It is posted once the outcome is known: with ack when the
-# message reached the pane, so mailbox-watch does not deliver it again; open when it was refused, as the
+# message was delivered or queued, so mailbox-watch does not deliver it again; open when it was refused, as the
 # copy the recipient still has to read. Never changes the result of the send
 bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [ack]
   local m t k=note s out mid
@@ -1120,8 +1134,8 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
     return 2
   fi
-  bus_mirror "$n" "$tmp" "$f" ack
-  case $before in busy | shell) echo "queued (session $before)"; return 0 ;; esac
+  acked() { bus_mirror "$n" "$tmp" "$f" ack; } # only once delivery is seen: an acked row is never re-delivered
+  case $before in busy | shell) acked; echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }
   follow "$sid0"
@@ -1129,23 +1143,24 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   while [ "$SECONDS" -lt "$deadline" ]; do
     r=$(rec "$n"); s=$(jf "$r" sessionId)
     # a parked session already reads shell: it took the message once it stops being parked
-    case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) echo delivered; return 0 ;; esac
-    if [ -n "$s" ] && [ "$s" != "$sid0" ]; then follow "$s"; echo delivered; return 0; fi
+    case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) acked; echo delivered; return 0 ;; esac
+    if [ -n "$s" ] && [ "$s" != "$sid0" ]; then follow "$s"; acked; echo delivered; return 0; fi
     if [ -n "$want" ] && [ "$(title_of "$n" "$s" 2>/dev/null || true)" = "$want" ] &&
-      { [ "$title0" != "$want" ] || { [ -n "$tf" ] && new_title "$tf" "$sz" "$want"; }; }; then echo delivered; return 0; fi
+      { [ "$title0" != "$want" ] || { [ -n "$tf" ] && new_title "$tf" "$sz" "$want"; }; }; then acked; echo delivered; return 0; fi
     [ -z "$cw" ] || [ -n "$tf" ] || tf=$(transcript_of "$s") # no transcript before the paste: a file found now is all new
     if [ -n "$tf" ]; then
-      if [ -n "$cw" ] && local_cmd "$tf" "$sz" "$cw"; then return 0; fi
-      if new_msg "$tf" "$sz" "$tmp"; then echo delivered; return 0; fi
+      if [ -n "$cw" ] && local_cmd "$tf" "$sz" "$cw"; then acked; return 0; fi
+      if new_msg "$tf" "$sz" "$tmp"; then acked; echo delivered; return 0; fi
     fi
     sleep 0.25
   done
+  bus_mirror "$n" "$tmp" "$f" # left open: the recipient still has to read it
   echo "UNVERIFIED: status stayed $(flat "$before")"; return 1
 }
 
 restart1() { # NAME WAIT
   local n=$1 old p f k=0
-  tm has-session -t "=ah_$n" 2>/dev/null || { cmd_up "$n"; return; }
+  tm has-session -t "=ah_$n" 2>/dev/null || { ( cmd_up "$n" ); return; } # subshell: cmd_up's process snapshot would go stale here
   sync_sid "$n"
   [ -n "$(field "$n" status)" ] || { echo "$n: skipped, no live claude"; return 0; }
   [ "$(field "$n" status)" = waiting ] && { echo "$n: skipped, waiting on a dialog"; return 0; }

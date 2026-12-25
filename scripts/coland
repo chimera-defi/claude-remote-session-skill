@@ -170,13 +170,17 @@ def main(argv=None):
 
     ok = False
     try:
+        if a.pr:  # test on top of the remote base, keeping unpushed local base commits
+            git(wt, "fetch", "-q", "origin", a.base)
+            git(wt, "-c", "user.name=coland", "-c", "user.email=coland@localhost", "merge", "--ff", "--no-edit", "FETCH_HEAD")
+            base_before = git(wt, "rev-parse", "FETCH_HEAD").stdout.strip()  # what the size and the receipt name
         for lane in a.lanes:
             m = git(wt, "-c", "user.name=coland", "-c", "user.email=coland@localhost",
                     "merge", "--no-ff", "--no-edit", lane, check=False)
             if m.returncode:
                 raise RuntimeError(f"conflict merging {lane}: {(m.stdout + m.stderr).strip()[-300:]}")
         sha = git(wt, "rev-parse", "HEAD").stdout.strip()
-        short = git(wt, "diff", "--shortstat", a.base).stdout.strip().replace("\n", " ") or "no changes"
+        short = git(wt, "diff", "--shortstat", base_before).stdout.strip().replace("\n", " ") or "no changes"
         cmd = test_cmd(repo, a.test)
         tail = "skipped (no test)"
         if cmd:

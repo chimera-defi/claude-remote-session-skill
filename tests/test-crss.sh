@@ -502,6 +502,13 @@ out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw1 "$T/work" --via-swarm --bri
 check "spawn --via-swarm: brief, source, wake and async add" bash -c '[[ $1 = "queued sw1" && ! -e "$2/sw1.env" ]] && cmp -s "$3" "$4" && ! grep -q "^wait " "$5" && [[ $(sed -n "1,2p" "$5") = $'"'"'add /dev/stdin --id sw1\nnotify add sw1 --to orch1'"'"' ]]' _ "$out" "$CRSS_STATE" "$FAKE_LOG.brief" "$T/brief.want" "$FAKE_LOG.swarm"
 out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw2 "$T/work" --via-swarm --lane deepseek --wait --brief "$T/brief-swarm")
 check "spawn --via-swarm --wait and ls/peek/wait/send delegate to swarm" bash -c '[[ $1 == *"\"id\":\"sw2\""* ]] && grep -qx "wait sw2 --json" "$2" && grep -q "^lane: deepseek" "$3" && [[ $(CRSS_SWARM=$5 "$4" ls sw9) == *"\"id\":\"sw9\""* && $(CRSS_SWARM=$5 "$4" peek sw9 5) = "peek sw9" && $(CRSS_SWARM=$5 "$4" send sw9 hello there) = "sent sw9 hello there" && $(CRSS_SWARM=$5 "$4" wait sw9 --timeout 10) == *"\"id\":\"sw9\""* ]]' _ "$out" "$FAKE_LOG.swarm" "$FAKE_LOG.brief" "$C" "$SWARM"
+uuid=0b9c1f2e-1111-4222-8333-944455556666; echo "SID=$uuid" >"$CRSS_STATE/orch9.env"; rm -f "$FAKE_LOG.swarm"
+CRSS_SWARM=$SWARM CLAUDE_CODE_SESSION_ID=$uuid "$C" spawn sw3 "$T/work" --via-swarm --brief "$T/brief-swarm" >/dev/null
+check "spawn --via-swarm: a conversation id is registered as its session name" bash -c 'grep -qx "notify add sw3 --to orch9" "$1" && grep -qx "source: orch9" "$2"' _ "$FAKE_LOG.swarm" "$FAKE_LOG.brief"
+rm -f "$CRSS_STATE/orch9.env"
+mkdir -p "$T/bin-sw"; printf '#!/bin/sh\necho "$*" >>"$FAKE_LOG.swbus"\n' >"$T/bin-sw/bus"; chmod +x "$T/bin-sw/bus"; rm -f "$FAKE_LOG.swbus"
+PATH="$T/bin-sw:$PATH" CRSS_SWARM=$SWARM "$C" wait sw9 --notify my-box >/dev/null
+check "wait --notify: a swarm job posts one bus line" grep -q "^post my-box sw9 " "$FAKE_LOG.swbus"
 check "bus mirror: unregistered swarm recipient is not mirrored" bash -c '! grep -q "^BUS|post|sw9|" "$1"' _ "$BUSLOG"
 "$C" wait b1 --timeout 3 >/dev/null; check "wait: idle before the brief landed is not done" [ $? = 1 ]
 echo '{}' >"$HOME/.claude/projects/p/$(sidf b1).jsonl"; "$C" wait b1 --timeout 10 >/dev/null
@@ -762,6 +769,11 @@ out=$("$C" send bs1 hello there 2>"$T/err"); check "bus mirror: receipt unchange
 check "bus mirror: prints bus #SEQ on stderr" grep -qx "bus #17" "$T/err"
 check "bus mirror: real bus post args and sender" grep -qE '^BUS\|post\|bs1\|hello there\|note\|orch$' "$BUSLOG"
 check "bus mirror: row acked after paste so watcher won't re-wake" grep -qx "BUS|ack|bs1|msg-test17" "$BUSLOG"
+printf '#!/bin/sh\n[ "$1" = send-keys ] && exit 0\nexec tmux -L %s "$@"\n' "$SOCK" >"$T/tmux-swallow"; chmod +x "$T/tmux-swallow"
+idle bs1; : >"$T/swallow.bus"
+out=$(BUSLOG=$T/swallow.bus CRSS_TMUX=$T/tmux-swallow "$C" send bs1 swallowed 2>/dev/null); rc=$?
+check "bus mirror: an UNVERIFIED send posts the row open" bash -c '[ "$1" = 1 ] && grep -q "^BUS|post|bs1|swallowed|" "$2" && ! grep -q "^BUS|ack|" "$2"' _ "$rc" "$T/swallow.bus"
+tmux -L "$SOCK" send-keys -t =ah_bs1: C-u
 check "bus stub rejects unknown post flags like installed bus" bash -c '"$1" post bs1 hi note --idempotency-key k >/dev/null 2>&1; [ $? = 2 ]' _ "$T/bin/bus"
 idle bs1
 out=$("$C" send bs1 ready? 2>/dev/null); check "bus mirror: question kind" grep -qE '^BUS\|post\|bs1\|ready\?\|question\|orch$' "$BUSLOG"
@@ -816,4 +828,23 @@ n2=$(grep -c '^BUS|post|' "$BUSLOG")
 out=$("$C" send bs1 malformed 2>/dev/null); rc=$?
 check "bus mirror: malformed mailbox registry fails closed" bash -c '[ "$2" = 0 ] && [ "$(grep -c "^BUS|post|" "$3")" = "$4" ]' _ "$out" "$rc" "$BUSLOG" "$n2"
 rm -f "$HOME/.config/agent-host/mailbox-owners.json"
+# 12. restart with a down session first must still see the later ones restart
+"$C" spawn rs1 "$T/work" >/dev/null; "$C" spawn rs2 "$T/work" >/dev/null; idle rs1; idle rs2
+"$C" send rs2 hi >/dev/null; idle rs2 # the fake draws its input box only once it has read input
+tmux -L "$SOCK" kill-session -t =ah_rs1
+out=$("$C" restart rs1 rs2 2>&1); rc=$?
+check "restart: a down session in the list does not fail the later ones" bash -c '[ "$1" = 0 ] && grep -qE "^rs2: [0-9]+ -> [0-9]+" <<<"$2"' _ "$rc" "$out"
+# 13. up: a lost new-session race or one failed start must not leave the rest down
+US=$T/state-up; mkdir -p "$US"
+for n in ua ub uc; do printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$(cat /proc/sys/kernel/random/uuid)" >"$US/$n.env"; done
+upx() { local n; for n in ua ub uc; do tmux -L "$SOCK" kill-session -t "=ah_$n" 2>/dev/null; done; }
+printf '#!/bin/sh\ncase "$1 $*" in new-session*"-s ah_ua "*) tmux -L %s new-session -d -s ah_ua "sleep 60";; esac\nexec tmux -L %s "$@"\n' "$SOCK" "$SOCK" >"$T/tmux-race"
+printf '#!/bin/sh\ncase "$1 $*" in new-session*"-s ah_ua "*) exit 1;; esac\nexec tmux -L %s "$@"\n' "$SOCK" >"$T/tmux-fail"
+chmod +x "$T/tmux-race" "$T/tmux-fail"
+CRSS_STATE=$US CRSS_TMUX=$T/tmux-race "$C" up >/dev/null 2>&1; rc=$?
+check "up: a session another starter made first does not stop the rest" bash -c '[ "$1" = 0 ] && for n in ua ub uc; do tmux -L "$2" has-session -t "=ah_$n" || exit 1; done' _ "$rc" "$SOCK"
+upx
+out=$(CRSS_STATE=$US CRSS_TMUX=$T/tmux-fail "$C" up 2>&1); rc=$?
+check "up: a failed start is named, the rest start, exit 1" bash -c '[ "$1" = 1 ] && grep -qx "ua: not started" <<<"$2" && tmux -L "$3" has-session -t =ah_ub && tmux -L "$3" has-session -t =ah_uc' _ "$rc" "$out" "$SOCK"
+upx
 exit $F

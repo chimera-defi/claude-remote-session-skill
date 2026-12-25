@@ -7,7 +7,7 @@ session that will be retired. Resolution: exact match, else prefix base-, newest
 first among the live sessions crss ls --json reports. Exit 1 with a line per base that has no
 live session; --json prints {"base": "session"}.
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, datetime, json, os, re, subprocess, sys
 
 CRSS = os.environ.get("CRSS_BIN") or os.path.expanduser("~/.local/bin/crss")
 
@@ -38,11 +38,16 @@ def resolve(base, live):
         return None
     mmdd = re.compile(r"(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])$")
 
+    today = os.environ.get("OWNER_LIVE_TODAY")
+    today = datetime.date.fromisoformat(today) if today else datetime.date.today()
+    tomorrow = int((today + datetime.timedelta(days=1)).strftime("%m%d"))
+
     def key(n):
         parts = n[len(base) + 1 :].split("-")
         day = next((int(t) for t in parts if mmdd.fullmatch(t)), 0)
         order = tuple((1, int(t)) if t.isdigit() else (0, t) for t in parts)
-        return day, order
+        # a date later than tomorrow is last year's; undated names rank below dated ones
+        return bool(day), day <= tomorrow, day, order
     return max(hits, key=key)
 
 

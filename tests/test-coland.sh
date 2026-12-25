@@ -53,6 +53,7 @@ git -C "$R" worktree remove --force "$W"
 
 B="$T/origin.git"; git init -q --bare "$B"
 git -C "$R" remote add origin "$B"
+git -C "$R" push -q origin main
 git -C "$R" checkout -qb lane4; echo d > "$R/d"; git -C "$R" add d; git -C "$R" commit -qm d
 git -C "$R" checkout -q main
 cat > "$T/gh" <<'SH'
@@ -147,6 +148,17 @@ git -C "$R" checkout -q main
 out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t8 lane8 --local 2>&1); rc=$?
 [ "$rc" = 0 ] || fail "current land_ready exit $rc: $out"
 grep -qx "current lane8 $R main" "$MARK_LOG" || fail "swarm/current not used: $(cat "$MARK_LOG")"
+
+# --pr tests the lanes on top of what origin has, not only on the local base
+git -C "$R" push -q origin main
+git clone -q -b main "$B" "$T/other"
+echo r > "$T/other/remote-only"; git -C "$T/other" add remote-only
+git -C "$T/other" -c user.name=t -c user.email=t@t commit -qm remote-only; git -C "$T/other" push -q origin main
+git -C "$R" checkout -qb lane13 main; echo 13 > "$R/lane13"; git -C "$R" add lane13; git -C "$R" commit -qm lane13
+git -C "$R" checkout -q main
+out=$(COLAND_SWARM="$S" COLAND_TEST='test -f remote-only' PATH="$T:$PATH" "$C" "$R" main t13 lane13 --pr 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "PR tested without the remote base: $rc: $out"
+case $out in *"on main@$(git -C "$T/other" rev-parse --short=12 HEAD) "*"(1 file changed"*) ;; *) fail "PR receipt does not name the tested base or counts its files: $out" ;; esac
 
 [ "$F" = 0 ] && echo "PASS test-coland"
 exit "$F"
