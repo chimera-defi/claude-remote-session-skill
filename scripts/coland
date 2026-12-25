@@ -90,9 +90,15 @@ def remove_worktree(repo, wt):
     if dirty.returncode or others.returncode:
         print(f"coland: worktree kept at {wt} (could not list its files: {(dirty.stderr + others.stderr).strip()[-160:]})", file=sys.stderr)
         return
-    if dirty.stdout or any(p and not CACHE_DIRS.intersection(p.split("/")[:-1]) for p in others.stdout.split("\0")):
+    listed = [p for p in others.stdout.split("\0") if p]
+    if dirty.stdout or any(not CACHE_DIRS.intersection(p.split("/")[:-1]) for p in listed):
         print(f"coland: worktree kept at {wt} (untracked, ignored or modified files preserved)", file=sys.stderr)
         return
+    for p in listed:  # git refuses to remove over a cache the repo does not ignore; only the files just checked go
+        try:
+            os.unlink(os.path.join(wt, p))
+        except OSError:
+            pass  # git then names what is left
     r = git(repo, "worktree", "remove", str(wt), check=False)
     if r.returncode:
         print(f"coland: worktree kept at {wt} (remove failed: {(r.stdout + r.stderr).strip()[-160:]})", file=sys.stderr)
