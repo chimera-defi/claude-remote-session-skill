@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """PreToolUse guard: queue swarm work through `swarm add FILE`, not direct opencode run or hand-written queue files."""
+import os
 import re
+import shlex
 from _hook import command, deny, payload, tool
 
 QUEUE = re.compile(
@@ -12,6 +14,30 @@ WRITE_OPEN = re.compile(r"\bopen\s*\([^\n;]*queue[^\n;]*['\"](?:w|a|wb|ab)['\"]"
 COPY = re.compile(r"\b(?:cp|mv|install|touch|truncate|ln)\b([^\n;&|]*)")
 REDIRECTION = re.compile(r"\d*>&[\d-]|(?:&|\d*)(?:>>?|<)\s*[^\s;&|<>]+")
 MSG = "queue swarm work with `swarm add FILE`; caps belong to the fleet's swarm queue (no direct opencode run or hand-written queue files)"
+
+
+def runs_opencode(cmd, depth=0):
+    """True when the command executes it; a quoted mention (grep, commit message) does not count."""
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ""
+    try:
+        toks = list(lex)
+    except ValueError:
+        return bool(OPENCODE_RUN.search(cmd))
+    runner = False  # inside a call that executes its string arguments
+    for i, tok in enumerate(toks):
+        base, prev = os.path.basename(tok), toks[i - 1] if i else ""
+        if base == "opencode" and toks[i + 1:i + 2] == ["run"]:
+            return True
+        # a quoted string that something will execute is parsed again
+        nested = "$(" in tok or prev in ("eval", "-S") or (runner and " " in tok)
+        if nested and depth < 3 and tok != cmd and runs_opencode(tok, depth + 1):
+            return True
+        if not set(tok) - set(";|&()"):
+            runner = False
+        elif base in ("bash", "sh", "zsh", "dash", "su", "ssh", "tmux", "watch"):
+            runner = True
+    return False
 
 
 def writes_queue(cmd):
@@ -35,7 +61,7 @@ def main():
     if name and name not in ("Bash", "bash", "Shell"):
         return
     cmd = command(args)
-    if OPENCODE_RUN.search(cmd):
+    if runs_opencode(cmd):
         deny(MSG)
     if QUEUE.search(cmd) and writes_queue(cmd):
         deny(MSG)

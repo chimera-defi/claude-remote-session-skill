@@ -38,6 +38,24 @@ run commit-session block commit-trailer-guard.py "$(jcmd "git commit -m 'Claude-
 run commit-link block commit-trailer-guard.py "$(jcmd "git commit -m 'see https://claude.ai/code/session_abc'")"
 run pr-footer allow commit-trailer-guard.py "$(jcmd "gh pr create --body 'Co-Authored-By: model'")"
 
+# message and body files written by an earlier call are read too
+printf 'fix\n\nClaude-Session: abc\n' >"$T/body.md"; printf 'fix\n' >"$T/clean.md"; mkdir -p "$T/sub"; cp "$T/body.md" "$T/sub/b.md"
+jcwd() { printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"%s"}}' "$T" "$1"; }
+run file-F block commit-trailer-guard.py "$(jcwd 'git commit -F body.md')"
+run file-eq block commit-trailer-guard.py "$(jcwd 'git commit --file=body.md')"
+run file-bundled block commit-trailer-guard.py "$(jcwd 'git commit -aF body.md')"
+cp "$T/body.md" "$T/File.md"
+run file-attached block commit-trailer-guard.py "$(jcwd 'git commit -FFile.md')"
+run file-body block commit-trailer-guard.py "$(jcwd 'gh pr create --title fix#12 --body-file body.md')"
+run file-edit block commit-trailer-guard.py "$(jcwd 'gh pr edit 3 -F body.md')"
+run file-cd block commit-trailer-guard.py "$(jcwd 'cd sub && git commit -F b.md')"
+run file-C block commit-trailer-guard.py "$(jcwd 'git -C sub commit -F b.md')"
+run file-C-twice block commit-trailer-guard.py "$(jcwd 'git -C sub add x && git -C sub commit -F b.md')"
+HOME="$T" run file-var block commit-trailer-guard.py "$(jcwd 'git commit -F $HOME/body.md')"
+run file-clean allow commit-trailer-guard.py "$(jcwd 'git commit -F clean.md')"
+run file-missing allow commit-trailer-guard.py "$(jcwd 'git commit -F nothing.md')"
+run file-stdin allow commit-trailer-guard.py "$(jcwd 'git commit -F -')"
+
 # private-repo-guard
 run repo-bare block private-repo-guard.py "$(jcmd 'gh repo create org/name')"
 run repo-public block private-repo-guard.py "$(jcmd 'gh repo create --public org/name')"
@@ -60,6 +78,20 @@ run ibkr-positions allow ibkr-order-guard.py "$(jcmd 'python broker.py positions
 
 # swarm-queue-guard
 run swarm-opencode block swarm-queue-guard.py "$(jcmd "opencode$(printf ' ')run brief.md")"
+jocmd() { jcmd "${1//OCRUN/opencode$(printf ' ')run}"; } # spelled apart for test-no-live-model.sh
+# quoting the phrase is not running it; executing it in any of these forms still is
+run quote-grep allow swarm-queue-guard.py "$(jocmd 'grep -rn \"OCRUN\" README.md')"
+run quote-rg allow swarm-queue-guard.py "$(jocmd "rg 'x|OCRUN' docs")"
+run quote-grep-c allow swarm-queue-guard.py "$(jocmd 'grep -c \"OCRUN\" f')"
+run quote-commit allow swarm-queue-guard.py "$(jocmd "git commit -m 'docs: never call OCRUN directly'")"
+run quote-after-shell allow swarm-queue-guard.py "$(jocmd 'bash t.sh; grep \"OCRUN\" f')"
+i=0
+for c in 'OCRUN x' 'timeout 600 OCRUN x' 'env X=1 OCRUN x' '/usr/bin/OCRUN x' 'true && OCRUN x' 'cat b | OCRUN' 'nohup OCRUN x' \
+  "bash -c 'OCRUN x'" "/bin/bash -lc 'OCRUN x'" "bash -euc 'OCRUN x'" "eval 'OCRUN x'" 'echo $(OCRUN x)' 'echo \"$(OCRUN x)\"' \
+  'xargs OCRUN' 'tmux new-session -d \"OCRUN x\"' 'ssh host \"OCRUN x\"' 'echo a#b && OCRUN x' \
+  "bash -cl 'OCRUN x'" "bash -c -- 'OCRUN x'" "bash <<< 'OCRUN x'" "env -S 'OCRUN x'"; do
+  i=$((i + 1)); run "exec-$i" block swarm-queue-guard.py "$(jocmd "$c")"
+done
 run swarm-add allow swarm-queue-guard.py "$(jcmd 'swarm add /tmp/brief.md')"
 run swarm-queue-write block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md /tmp/x/.sessions/launcher-ledger/swarm/queue/x.md')"
 run swarm-queue-write2 block swarm-queue-guard.py "$(jcmd 'echo x > swarm/queue/x.md')"

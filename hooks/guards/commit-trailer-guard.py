@@ -1,11 +1,47 @@
 #!/usr/bin/env python3
 """PreToolUse guard: reject Claude-Session trailers and claude.ai session links in commits/PR bodies."""
+import os
 import re
+import shlex
 from _hook import command, deny, payload, tool
 
 BAD = re.compile(r"Claude-Session\s*:|claude\.ai/[^\s\"'<>)]+", re.I)
 GIT_OR_PR = re.compile(r"\bgit\b[^\n;|&]*\bcommit\b|\bgh\s+pr\s+(?:create|edit)\b")
 MSG = "blocked: no Claude-Session: trailer or claude.ai link in commits/PR bodies; allowed footer is the model Co-Authored-By line or PR footer"
+
+
+def expand(path):
+    return os.path.expanduser(os.path.expandvars(path))
+
+
+def file_texts(cmd, cwd):
+    """Contents of the message/body files the command names (-F, --file, --body-file)."""
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ""  # "#" would drop the rest of e.g. fix#12
+    try:
+        toks = list(lex)
+    except ValueError:
+        toks = cmd.split()
+    base, here, texts = cwd, cwd, []  # -C applies to its own git call only
+    for i, tok in enumerate(toks):
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        if tok in ("git", "gh"):
+            here = base
+        elif tok == "cd":
+            base = here = os.path.join(base, expand(nxt))
+        elif tok == "-C":
+            here = os.path.join(here, expand(nxt))
+        m = re.fullmatch(r"(?:--(?:body-)?file(?:=(.*))?|-[a-zA-Z]*?F(.*))", tok)
+        if not m:
+            continue
+        path = os.path.join(here, expand(m[1] or m[2] or nxt))
+        try:
+            if os.path.isfile(path):
+                with open(path, errors="replace") as f:
+                    texts.append(f.read(2**20))
+        except (OSError, ValueError):
+            pass
+    return texts
 
 
 def main():
@@ -16,6 +52,7 @@ def main():
         cmd = command(args)
         if GIT_OR_PR.search(cmd):
             texts.append(cmd)
+            texts += file_texts(cmd, str(p.get("cwd") or "."))
     for key in ("message", "body", "commit_message", "pr_body"):
         v = args.get(key)
         if isinstance(v, str):

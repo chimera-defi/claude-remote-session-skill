@@ -87,6 +87,18 @@ for i in 1 2 3 4 5 6; do mk 20$i 50 10 python3 /user.slice/a x python3 -m pytest
 o=$(out); chk "6 pytest ok" 'pytest=6 (max 6)' 1
 mk 207 50 10 pytest /user.slice/a x /usr/bin/pytest
 o=$(out); chk "7 pytest flagged" 'pytest=7 (max 6)' 1
+# A wrapper and its pytest child are one run; a parallel runner's children are each a run.
+rm -rf "$T"/p/20[1-7]
+for i in 1 2 3 4; do
+  mk 40$i 50 10 timeout /user.slice/a x timeout 600 pytest -q
+  mk 41$i 40$i 10 python3 /user.slice/a x python3 /usr/bin/pytest -q
+done
+o=$(out); chk "wrapper and child count once" 'pytest=4 (max 6)' 1
+rm -rf "$T"/p/4[01][1-4]
+mk 420 50 10 xargs /user.slice/a x xargs -P8 pytest
+for i in 1 2 3 4 5 6 7 8; do mk 43$i 420 10 pytest /user.slice/a x /usr/bin/pytest; done
+o=$(out); chk "parallel runner children each count" 'pytest=8 (max 6)' 1
+rm -rf "$T"/p/420 "$T"/p/43[1-8]
 
 # Change the fixture at the sampling boundary without racing a real sleep.
 mk 108 1 120000 python3 /user.slice/a x python3 -m http.server 14
