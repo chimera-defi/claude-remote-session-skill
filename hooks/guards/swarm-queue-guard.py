@@ -45,7 +45,18 @@ def writes_queue(cmd):
         return True
     for m in COPY.finditer(REDIRECTION.sub(" ", cmd)):  # a trailing 2>&1 is not the destination
         toks = m.group(1).split()
-        if toks and QUEUE.search(toks[-1]):
+        if not toks:
+            continue
+        dests = [toks[-1]]  # the last operand, plus any -t/--target-directory directory
+        for i, t in enumerate(toks[:-1]):
+            nxt = toks[i + 1]
+            if t in ("-t", "--target-directory"):
+                dests.append(nxt)
+            elif t.startswith("--target-directory="):
+                dests.append(t.split("=", 1)[1])
+            elif t.startswith("-t"):
+                dests.append(t[2:].lstrip("="))
+        if any(QUEUE.search(d) for d in dests):
             return True
     return False
 

@@ -37,6 +37,7 @@ run commit-clean allow commit-trailer-guard.py "$(jcmd "git commit -m 'Co-Author
 run commit-session block commit-trailer-guard.py "$(jcmd "git commit -m 'Claude-Session: abc'")"
 run commit-link block commit-trailer-guard.py "$(jcmd "git commit -m 'see https://claude.ai/code/session_abc'")"
 run pr-footer allow commit-trailer-guard.py "$(jcmd "gh pr create --body 'Co-Authored-By: model'")"
+run merge-m block commit-trailer-guard.py "$(jcmd "git merge --no-ff -m 'Claude-Session: abc'")"
 
 # message and body files written by an earlier call are read too
 printf 'fix\n\nClaude-Session: abc\n' >"$T/body.md"; printf 'fix\n' >"$T/clean.md"; mkdir -p "$T/sub"; cp "$T/body.md" "$T/sub/b.md"
@@ -102,6 +103,8 @@ run swarm-queue-read allow swarm-queue-guard.py "$(jcmd 'cat /tmp/x/.sessions/la
 run swarm-queue-redir block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md swarm/queue/ 2>&1')"
 run swarm-queue-redir2 block swarm-queue-guard.py "$(jcmd 'mv /tmp/brief.md swarm/queue/x.md >/dev/null')"
 run swarm-queue-read-redir allow swarm-queue-guard.py "$(jcmd 'cp swarm/queue/x.md /tmp/y 2>&1')"
+run other-queue-file allow swarm-queue-guard.py "$(jcmd 'date > logs/queue.log; sed -i s/a/b/ src/queue.py')"
+run swarm-queue-tdir block swarm-queue-guard.py "$(jcmd 'cp -t swarm/queue /tmp/b.md')"
 
 # brief-format-lint
 printf 'cwd: /tmp/work\nlane: any\nTask: do a small thing.\nLine budget: 20 lines.\nTest: bash tests/test-x.sh\n' >"$T/good.md"
