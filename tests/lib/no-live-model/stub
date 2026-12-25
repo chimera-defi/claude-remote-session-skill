@@ -1,0 +1,3 @@
+#!/bin/sh
+printf 'live model call in a test: %s\n' "${0##*/}"
+exit 99

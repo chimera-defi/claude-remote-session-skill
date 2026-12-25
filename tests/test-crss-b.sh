@@ -4,7 +4,8 @@ set -uo pipefail
 # shellcheck disable=SC1091
 # shellcheck source=tests/lib/crss-test-setup.sh
 . "$(dirname "$0")/lib/crss-test-setup.sh"
-test_unrelated_servers() (
+# shellcheck disable=SC2154  # unrelated is assigned by the sourced setup
+_test_unrelated_servers() (
     # Even inside the registry, an unmarked directory is outside cleanup's scope.
     registry=$T
     export TMUX_TMPDIR=$registry/run.foreign
@@ -18,7 +19,7 @@ test_unrelated_servers() (
         tmux -L "$name" kill-server || return 1
     done
 )
-check "cleanup: unrelated servers with dead PID names survive" test_unrelated_servers
+check "cleanup: unrelated servers with dead PID names survive" _test_unrelated_servers
 
 fixture_run() (
     start_run
