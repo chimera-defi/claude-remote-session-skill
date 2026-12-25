@@ -206,7 +206,7 @@ def ask_cells():
             records = snapshot()
             if records is None:
                 raise ValueError("asks-open did not refresh ASKS_OPEN.json")
-        return [(r["line"], r["cells"]) for r in records if re.fullmatch(r"\d+[\w-]*", r["cells"][0])]
+        return [(r["line"], r["cells"], r.get("open_status", False)) for r in records if re.fullmatch(r"\d+[\w-]*", r["cells"][0])]
     except (OSError, ValueError, RecursionError) as e:
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
@@ -214,17 +214,18 @@ def ask_cells():
 def asks():
     """Rows of ASKS.md: (line_no, id, date, words, owner, owed, state_text, last_update_ts)."""
     rows = []
-    for i, c in ask_cells():
-        if len(c) < 6:
-            continue
+    for i, c, status in ask_cells():
+        c = c + [""] * (6 - len(c))  # short rows still count
         dates = re.findall(r"\b(1[0-2]|0?[1-9])-(0[1-9]|[12]\d|3[01])\b", " ".join(c))
         ts = [t for t in (mmdd_to_ts(a, b) for a, b in dates) if t]
         rows.append(dict(line=i, id=c[0], date=c[1], words=c[2], owner=c[3], owed=c[4],
-                         state=" | ".join(c[5:]), last=max(ts) if ts else None))
+                         state=" | ".join(c[5:]), last=max(ts) if ts else None, status=status))
     return rows
 
 def is_open(r):
-    return r["state"].upper().startswith("OPEN")
+    if r["status"] is False:  # no open_status key (standalone snapshot); None means closed
+        return r["state"].upper().startswith("OPEN")
+    return bool(r["status"])
 
 def owner_cluster(owner, names):
     for tok in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)+", owner.lower()):
