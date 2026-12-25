@@ -76,6 +76,28 @@ def base_worktree(repo, base):
     return None
 
 
+CACHE_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+
+
+def remove_worktree(repo, wt):
+    """Remove WT only when nothing in it is untracked, ignored or modified, test caches aside.
+
+    `git worktree remove` deletes ignored files without counting them as dirt, so a
+    successful test must never be cleaned up with --force: its artifacts may be the result.
+    """
+    dirty = git(wt, "status", "--porcelain", "-uno", check=False)
+    others = git(wt, "ls-files", "-z", "-o", check=False)  # untracked and ignored alike
+    if dirty.returncode or others.returncode:
+        print(f"coland: worktree kept at {wt} (could not list its files: {(dirty.stderr + others.stderr).strip()[-160:]})", file=sys.stderr)
+        return
+    if dirty.stdout or any(p and not CACHE_DIRS.intersection(p.split("/")[:-1]) for p in others.stdout.split("\0")):
+        print(f"coland: worktree kept at {wt} (untracked, ignored or modified files preserved)", file=sys.stderr)
+        return
+    r = git(repo, "worktree", "remove", str(wt), check=False)
+    if r.returncode:
+        print(f"coland: worktree kept at {wt} (remove failed: {(r.stdout + r.stderr).strip()[-160:]})", file=sys.stderr)
+
+
 def mark_landed(branches, repo, base):
     p = SWARM / "landed.txt"
     cur = SWARM / "current"  # the deployed release; older layouts keep land_ready.py in SWARM itself
@@ -214,7 +236,7 @@ def main(argv=None):
         return 1
     finally:
         if ok:
-            run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)])
+            remove_worktree(repo, wt)
             run(["git", "-C", str(repo), "worktree", "prune"])
 
 
