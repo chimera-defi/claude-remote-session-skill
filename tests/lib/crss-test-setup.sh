@@ -45,7 +45,7 @@ start_run
 # shellcheck disable=SC2034  # F is read by the sourcing test
 F=0
 export HOME=$T/home CRSS_STATE=$T/state CRSS_TMUX="tmux -L $SOCK" CRSS_CLAUDE=$T/claude CRSS_CONFIG=$T/none
-export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_SPAWN_GAP=0 CRSS_NO_SYSTEMD=1 FAKE_LOG=$T/log TERM=xterm
+export CRSS_BACKOFF=1 CRSS_PAUSE=1 CRSS_SPAWN_GAP=0 CRSS_SID_POLL=1 CRSS_NO_SYSTEMD=1 FAKE_LOG=$T/log TERM=xterm
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 unset CRSS_MODEL CLAUDE_SESSION_MODEL TMUX CLAUDE_CODE_SESSION_ID CRSS_BY CLAUDE_CODE_EXPERIMENTAL_CODE_MODE; export CRSS_CGROUP=/dev/null; mkdir -p "$HOME/.claude" "$T/work" "$T/proj"; echo '{}' >"$HOME/.claude.json"
 ln -s "$T/proj" "$HOME/.claude/projects" # a symlink, as on a host that keeps transcripts elsewhere

@@ -146,6 +146,32 @@ out=$(PATH="$T/datebin:$PATH" "$C" reap "$T/plain-8" 2>/dev/null)
 check "reap path: kept rather than replace an archive of the same second" bash -c '[ -f "$1/art/x" ] && [ "$(cat "$2")" = first ]' _ "$T/plain-8" "$arc-20260101T000000Z.tgz"
 "$C" reap "$T/plain-8" >/dev/null
 check "reap path: removed once nothing holds it" [ ! -d "$T/plain-8" ]
+mkdir -p "$T/subsrc"
+git -c init.defaultBranch=main init -q "$T/subsrc"
+git -C "$T/subsrc" commit -q --allow-empty -m base
+git -C "$T/subsrc" tag base
+mkdir -p "$T/super"
+git -c init.defaultBranch=main init -q "$T/super"
+git -C "$T/super" -c protocol.file.allow=always submodule add -q "$T/subsrc" sm
+git -C "$T/super" commit -q -m "add submodule"
+git -C "$T/super" worktree add -q -b s1 "$T/s1" main
+git -C "$T/s1" -c protocol.file.allow=always submodule update --init --recursive >/dev/null 2>&1
+"$C" reap "$T/s1" >/dev/null
+check "reap path: clean submodule worktree removed" [ ! -d "$T/s1" ]
+git -C "$T/super" config -f .gitmodules submodule.sm.ignore untracked
+git -C "$T/super" add .gitmodules && git -C "$T/super" commit -q -m "ignore untracked in submodule"
+git -C "$T/super" worktree add -q -b s2 "$T/s2" main
+git -C "$T/s2" -c protocol.file.allow=always submodule update --init --recursive >/dev/null 2>&1
+echo untracked >"$T/s2/sm/untracked"
+out=$("$C" reap "$T/s2")
+check "reap path: submodule with an untracked file kept" bash -c '[ -d "$1" ] && [[ $2 == *"submodule sm has work of its own"* ]]' _ "$T/s2" "$out"
+check "reap path: submodule with an untracked file writes no archive" bash -c '! compgen -G "$1"/backups/reaped-worktree-ignored/s2-*.tgz >/dev/null' _ "$HOME"
+git -C "$T/super" worktree add -q -b s3 "$T/s3" main
+git -C "$T/s3" -c protocol.file.allow=always submodule update --init --recursive >/dev/null 2>&1
+git -C "$T/s3/sm" for-each-ref --format='%(refname)' refs/remotes refs/tags | while IFS= read -r r; do git -C "$T/s3/sm" update-ref -d "$r"; done
+out=$("$C" reap "$T/s3")
+check "reap path: submodule with an unpushed commit kept" bash -c '[ -d "$1" ] && [[ $2 == *"submodule sm has work of its own"* ]]' _ "$T/s3" "$out"
+check "reap path: submodule with an unpushed commit writes no archive" bash -c '! compgen -G "$1"/backups/reaped-worktree-ignored/s3-*.tgz >/dev/null' _ "$HOME"
 
 # 9. send compacts a big session that has been idle past the cache TTL first, and leaves fresh or small ones alone
 export CRSS_PRECOMPACT_WAIT=10

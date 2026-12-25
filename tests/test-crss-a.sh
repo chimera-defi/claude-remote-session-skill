@@ -132,6 +132,31 @@ check "send /clear: the env file follows the new id" bash -c "[ '$(sidf n1)' != 
 S1=$(sidf n1); tmux -L "$SOCK" send-keys -t =ah_n1: /clear Enter; wait_for 5 '! grep -lq "$S1" "$HOME"/.claude/sessions/*.json'
 out=$("$C" send n1 "/rename After clear"); check "send /rename: confirmed after a /clear crss did not see" [ "$out" = delivered ]
 check "send /rename after /clear: ls shows the new title" [ "$(tj n1)" = "After clear" ]
+# 5a. /clear then /exit or kill -9 before the next up timer: the env id follows the live record
+relaunched() { [ "$(wc -l <"$FAKE_LOG.args")" -gt "$1" ] && grep -qF "\"--resume\", \"$2\"" <<<"$(tail -1 "$FAKE_LOG.args")"; }
+"$C" spawn cb1 "$T/work" >/dev/null; idle cb1
+old=$(sidf cb1)
+tmux -L "$SOCK" send-keys -t =ah_cb1: old Enter
+wait_for 5 "grep -qxF '\"old\"' '$FAKE_LOG'"
+tmux -L "$SOCK" send-keys -t =ah_cb1: /clear Enter
+check "sid poll: env id follows an in-TUI /clear before the next up" wait_for 10 "[ \"\$(sidf cb1)\" != '$old' ]"
+new=$(sidf cb1); [ "$new" != "$old" ] || new=none
+tmux -L "$SOCK" send-keys -t =ah_cb1: newwork Enter
+wait_for 5 "[ -f '$HOME/.claude/projects/p/$new.jsonl' ]"
+lines=$(wc -l <"$FAKE_LOG.args")
+tmux -L "$SOCK" send-keys -t =ah_cb1: /exit Enter
+check "sid poll: /exit relaunches with --resume on the new id" wait_for 20 "relaunched $lines $new"
+idle cb1
+pid=$(for f in "$HOME"/.claude/sessions/*.json; do p=$(jq -r --arg s "$new" 'select(.sessionId==$s)|.pid' "$f" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"; done | head -1)
+old2=$(sidf cb1)
+tmux -L "$SOCK" send-keys -t =ah_cb1: /clear Enter
+check "sid poll: env id follows /clear after relaunch" wait_for 10 "[ \"\$(sidf cb1)\" != '$old2' ]"
+new2=$(sidf cb1); [ "$new2" != "$old2" ] || new2=none
+tmux -L "$SOCK" send-keys -t =ah_cb1: newwork2 Enter
+wait_for 5 "[ -f '$HOME/.claude/projects/p/$new2.jsonl' ]"
+lines=$(wc -l <"$FAKE_LOG.args")
+kill -9 "$pid"
+check "sid poll: kill -9 relaunches with --resume on the new id" wait_for 20 "relaunched $lines $new2"
 out=$("$C" wait nosuch n1 --timeout 20 2>&1); check "wait: unknown session refused with 2, not reported down" [ "$?/$out" = "2/crss: no such session: nosuch" ]
 out=$("$C" ls nosuch 2>&1); check "ls NAME: an unknown name is named, exit 2" [ "$?/$out" = "2/crss: no such session: nosuch" ]
 out=$("$C" ls n1 nosuch 2>/dev/null); check "ls NAME...: known rows still print beside an unknown name" [ "$?/${out%% *}" = "2/n1" ]
