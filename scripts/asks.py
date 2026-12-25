@@ -320,10 +320,11 @@ def import_asks(con, path):
     return n_rows
 
 
-def record_source(con, path, digest, text):
-    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_path:{path.name}", str(path.absolute())))  # a symlink stays visible
-    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_sha256:{path.name}", digest))
-    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_text:{path.name}", text))
+def record_source(con, path, digest, text, name=None):
+    name = name or path.name
+    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_path:{name}", str(path.absolute())))  # a symlink stays visible
+    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_sha256:{name}", digest))
+    con.execute("INSERT INTO meta VALUES (?,?)", (f"source_text:{name}", text))
 
 
 def import_todo(con, path):
@@ -370,7 +371,7 @@ def import_repeats(con, path):
                     else "table" if line.startswith("|") else "freeform")
             con.execute("INSERT INTO legacy (source,line,kind,text,eol) VALUES (?,?,?,?,?)",
                         (REPEATS, n, kind, line, eol))
-    record_source(con, path, digest, text)
+    record_source(con, path, digest, text, REPEATS)
     return n_rows
 
 
