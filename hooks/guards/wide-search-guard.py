@@ -154,8 +154,9 @@ def plain(cmd):
 
 
 def every_commit(words):
-    """Whether these git rev-list words name every commit, with no limit on how many."""
-    return "--all" in words and not any(re.match(r"-\d|-n|--max-count", w) for w in words)
+    """Whether these git rev-list words name whole ref sets, with no count limit and no excluded side."""
+    return (any(re.match(r"--(all|branches|tags|remotes)(=|$)", w) for w in words)
+            and not any(re.match(r"-\d|-n|--max-count|--not$|\^", w) for w in words))
 
 
 def git_grep(name, args):
