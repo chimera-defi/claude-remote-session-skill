@@ -1125,4 +1125,36 @@ chk "other-name repeats migrate exits 0" 0 "cmp operator-repeats.md: OK"
 eq "other-name repeats rows" "$(q "$RN/w/asks.sqlite" 'select count(*) from repeats')" 1
 cmp -s "$RN/led/other.md" "$RN/w/out/operator-repeats.md" || { echo "FAIL other-name repeats render differs"; fail=1; }
 
+# A direct md editor writing between the checks and the write is never clobbered.
+editor_race() { # what the editor does to ASKS.md between checks and write: refuse, keep its bytes
+  OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" "$1" 2>&1 <<'PY'
+import importlib.util, os, sys
+script, db, what = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("asks_e17", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+real = asks.write_pending
+def sneak(d, token, files):
+    p = os.path.join(os.path.dirname(db), "ASKS.md")
+    if what == "write":
+        with open(p, "r+", encoding="utf-8") as fh:
+            text = fh.read().replace("plain open", "EDITOR WON")
+            fh.seek(0); fh.write(text); fh.truncate()
+    else:
+        os.unlink(p)
+    real(d, token, files)
+asks.write_pending = sneak
+asks.main(["note", "1", "hello", "--db", db])
+PY
+  ); RC=$?
+}
+fresh e17; dw=$(sha256sum <"$D/db"); editor_race write
+chk "editor write between checks and write is refused" 1 "changed while it was being written"
+grep -qF "EDITOR WON" "$D/ASKS.md" || { echo "FAIL editor's change lost"; fail=1; }
+grep -q "hello" "$D/ASKS.md" && { echo "FAIL refused edit was written"; fail=1; }
+eq "refused edit leaves DB" "$(sha256sum <"$D/db")" "$dw"
+[ ! -e "$D/db-render-pending.json" ] || { echo "FAIL journal left after the refusal"; fail=1; }
+fresh e17; editor_race delete
+chk "editor delete between checks and write is refused" 1 "changed while it was being written"
+[ ! -e "$D/ASKS.md" ] || { echo "FAIL deleted file resurrected"; fail=1; }
+
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi
