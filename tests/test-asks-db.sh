@@ -898,4 +898,50 @@ fresh s3; before=$(state); ln -s "$D/db" "$D/linkdb"
 run render --db "$D/linkdb" --out "$D"; chk "render refuses a symlinked DB" 1 "is a symlink"
 same "render with a symlinked DB"
 
+# 10. operator-repeats.md: every column kept, byte-exact render, missing file tolerated.
+RR=$T/rr; rm -rf "$RR"; mkdir -p "$RR/led" "$RR/out"
+cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$RR/led/"
+cat >"$RR/led/operator-repeats.md" <<'X'
+# repeats fixture
+Notes said twice: fan out, then keep working.
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | Fan out to subagents. | 2 | perp | card | code | 01-02->01-03 | - | RECURRED | P 01-04; K 01-05 |
+| 2 | Escaped \| pipe rule. | 1 | all | card | prose | 01-02 | - | FIXED-CODE | none (checked 01-05) |
+| 3 | Short row. | 1 | perp | card | code | 01-02 | - | RECURRED-REGRESSION |
+Also said twice: stop on every position.
+X
+run migrate --ledger "$RR/led" --work "$RR/w"; chk "repeats migrate exits 0" 0 "cmp operator-repeats.md: OK"
+eq "repeats rows imported" "$(q "$RR/w/asks.sqlite" 'select count(*) from repeats')" 3
+eq "repeats id kept" "$(q "$RR/w/asks.sqlite" "select id from repeats where rule='Fan out to subagents.'")" 1
+eq "repeats status column" "$(q "$RR/w/asks.sqlite" "select status from repeats where id='3'")" RECURRED-REGRESSION
+eq "repeats after-fix kept" "$(q "$RR/w/asks.sqlite" "select after_fix from repeats where id='1'")" "P 01-04; K 01-05"
+eq "repeats escaped pipe kept" "$(q "$RR/w/asks.sqlite" "select rule from repeats where id='2'")" "Escaped | pipe rule."
+eq "repeats short row cells" "$(q "$RR/w/asks.sqlite" "select ncols from repeats where id='3'")" 9
+cmp -s "$RR/led/operator-repeats.md" "$RR/w/out/operator-repeats.md" || { echo "FAIL repeats render differs"; fail=1; }
+eq "repeats non-table lines kept" "$(q "$RR/w/asks.sqlite" "select count(*) from legacy where source='operator-repeats.md' and kind='freeform'")" 2
+run counts --db "$RR/w/asks.sqlite"; chk "repeats counts" 0 "repeats: 3"
+# A DB edit of a repeats row renders back from cells.
+python3 - "$RR/w/asks.sqlite" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+line, cells = con.execute("select line, cells from repeats where id='1'").fetchone()
+cells = json.loads(cells); cells[1] = "edited rule"
+con.execute("update repeats set cells=? where line=?", (json.dumps(cells), line))
+con.commit()
+PY
+run render --db "$RR/w/asks.sqlite" --out "$RR/out2"
+grep -qF '| 1 | edited rule |' "$RR/out2/operator-repeats.md" || { echo "FAIL repeats edit not rendered"; fail=1; }
+grep -qF 'Escaped \| pipe rule.' "$RR/out2/operator-repeats.md" || { echo "FAIL untouched repeats row rewritten"; fail=1; }
+# A changed repeats source is refused, like the other two files.
+run build --ledger "$RR/led" --db "$RR/db"; [ "$RC" = 0 ] || { echo "FAIL repeats build"; fail=1; }
+echo appended >>"$RR/led/operator-repeats.md"
+before=$(sum "$RR/led/operator-repeats.md")
+run render --db "$RR/db" --out "$RR/out3"; refused "render over a changed repeats" "$RR/led/operator-repeats.md"
+chk "changed repeats message" 1 "source operator-repeats.md changed since build"
+# A missing repeats file leaves the other two untouched.
+rm "$RR/led/operator-repeats.md"
+run migrate --ledger "$RR/led" --work "$RR/w2"; chk "migrate without repeats" 0 "cmp OPERATOR_TODO.md: OK"
+[ ! -e "$RR/w2/out/operator-repeats.md" ] || { echo "FAIL render wrote repeats without a source"; fail=1; }
+
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi

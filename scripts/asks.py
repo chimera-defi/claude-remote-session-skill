@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """asks.py: stage a+b of the ASKS database (launcher-ledger/asks.sqlite).
 
-Builds a SQLite copy of ASKS.md and OPERATOR_TODO.md without writing the live
-ledger, then renders both files back and compares them byte-for-byte.
+Builds a SQLite copy of ASKS.md, OPERATOR_TODO.md and operator-repeats.md without
+writing the live ledger, then renders the files back and compares them byte-for-byte.
 
-  build   --ledger DIR --db FILE [--force]  import the two files into SQLite
-                                         (--force drops unrendered DB edits)
-  render  --db FILE --out DIR            write ASKS.md and OPERATOR_TODO.md
-                                         (refused once a source or target changed)
+  build   --ledger DIR --db FILE [--force]  import the three files into SQLite
+                                          (--force drops unrendered DB edits)
+  render  --db FILE --out DIR            write ASKS.md, OPERATOR_TODO.md and
+                                          operator-repeats.md
+                                          (refused once a source or target changed)
   migrate [--ledger DIR] [--work DIR] [--parity]
                                          copy, build, render, cmp, asks-open parity
   open    --db FILE [--limit N]          rows with status open (legacy-import excluded)
@@ -62,7 +63,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ("ASKS.md", "OPERATOR_TODO.md")
+FILES = ("ASKS.md", "OPERATOR_TODO.md", "operator-repeats.md")
+REPEATS = "operator-repeats.md"
 SCHEMA_VERSION = "3"
 TOOL = "asks.py"
 EOL = re.compile(r"(\r\n|\r|\n)")  # the breaks asks-open's universal newlines see
@@ -100,6 +102,15 @@ CREATE TABLE todo (
   line INTEGER PRIMARY KEY, section TEXT, checked INTEGER NOT NULL,
   body TEXT NOT NULL, ask_id TEXT, grp TEXT, raw TEXT NOT NULL, eol TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE repeats (
+  id TEXT NOT NULL, line INTEGER NOT NULL,
+  rule TEXT, said TEXT, agents TEXT, fix_location TEXT, kind TEXT,
+  fix_date TEXT, "check" TEXT, status TEXT, after_fix TEXT,
+  ncols INTEGER NOT NULL, cells TEXT NOT NULL, raw TEXT NOT NULL,
+  eol TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (id, line)
+);
+CREATE INDEX repeats_line ON repeats(line);
 """
 
 
@@ -323,6 +334,35 @@ def import_todo(con, path):
     return n_todo
 
 
+def import_repeats(con, path):
+    """operator-repeats.md: every pipe row keeps all 10 columns, every other line in order."""
+    text, digest = read_source(path)
+    n_rows = 0
+    for n, (line, eol) in enumerate(split_lines(text), 1):
+        if ROW_ID.match(line):
+            cells = LED.split_row(line)
+            cells10 = [*cells, *[""] * max(0, 10 - len(cells))]
+            con.execute(
+                'INSERT INTO repeats (id,line,rule,said,agents,fix_location,kind,fix_date,"check",status,after_fix,'
+                " ncols,cells,raw,eol) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (cells[0], n, *[c or None for c in cells10[1:10]], len(cells),
+                 json.dumps(cells, ensure_ascii=False), line, eol))
+            n_rows += 1
+        else:
+            kind = ("heading" if line.startswith("#") else "blank" if not line.strip()
+                    else "table" if line.startswith("|") else "freeform")
+            con.execute("INSERT INTO legacy (source,line,kind,text,eol) VALUES (?,?,?,?,?)",
+                        (REPEATS, n, kind, line, eol))
+    record_source(con, path, digest, text)
+    return n_rows
+
+
+def repeats_source(src):
+    """The repeats file of this ledger, or None when it is missing."""
+    path = src / REPEATS
+    return path if path.is_file() else None
+
+
 def same_file(a, b):
     return a.resolve() == b.resolve() or (a.exists() and b.exists() and os.path.samefile(a, b))
 
@@ -389,6 +429,10 @@ def cmd_build(args):
             n_todo = 0
             if (src / "OPERATOR_TODO.md").is_file():
                 n_todo = import_todo(con, src / "OPERATOR_TODO.md")
+            n_repeats = 0
+            rp = repeats_source(src)
+            if rp is not None:
+                n_repeats = import_repeats(con, rp)
             con.execute("INSERT INTO meta VALUES ('tool',?)", (TOOL,))
             con.execute("INSERT INTO meta VALUES ('schema_version',?)", (SCHEMA_VERSION,))
             con.commit()
@@ -398,7 +442,7 @@ def cmd_build(args):
         os.replace(tmp, db)
     finally:
         Path(tmp).unlink(missing_ok=True)
-    print(f"db {db}: asks {n_asks} {counts} legacy {n_legacy} todo {n_todo}")
+    print(f"db {db}: asks {n_asks} {counts} legacy {n_legacy} todo {n_todo} repeats {n_repeats}")
     return 0
 
 
@@ -444,14 +488,33 @@ def todo_line(r):
     return f"- [{'x' if r['checked'] else ' '}] {r['body']}"
 
 
+def repeats_line(r):
+    """One operator-repeats.md row; untouched rows render back byte-for-byte."""
+    where = f"render: {REPEATS} line {r['line']}"
+    cells, orig = json.loads(r["cells"]), LED.split_row(r["raw"])
+    if cells == orig:
+        return r["raw"]
+    if any(multiline(c) for c in cells if c not in orig):
+        raise SystemExit(f"{where}: newline in a cell")
+    line = format_row(cells)
+    if LED.split_row(line) != cells:
+        raise SystemExit(f"{where}: edited cells would not read back the same")
+    return line
+
+
 def file_text(con, name):
     items = {}
     if name == "ASKS.md":
         for r in con.execute("SELECT * FROM asks"):
             items[r["line"]] = (row_line(r), r["eol"])
-    else:
+    elif name == "OPERATOR_TODO.md":
         for r in con.execute("SELECT * FROM todo"):
             items[r["line"]] = (todo_line(r), r["eol"])
+    elif name == REPEATS:
+        for r in con.execute("SELECT * FROM repeats"):
+            items[r["line"]] = (repeats_line(r), r["eol"])
+    else:
+        raise SystemExit(f"render: {name}: no rows table for this file")
     for r in con.execute("SELECT line,text,eol FROM legacy WHERE source=?", (name,)):
         items[r["line"]] = (r["text"], r["eol"])
     last = max(items, default=0)
@@ -522,6 +585,8 @@ def render_locks(db, out):
     except sqlite3.Error as e:
         raise SystemExit(f"asks.py: database {db} is locked or read-only: {e}; nothing written")
     ledgers = {Path(meta["source_path:ASKS.md"]), (out / "ASKS.md").resolve()}
+    if f"source_sha256:{REPEATS}" in meta:
+        ledgers |= {Path(meta[f"source_path:{REPEATS}"]), (out / REPEATS).resolve()}
     locked = []  # one per inode: a second flock on the same file would deadlock
     for p in sorted(ledgers):
         if p.exists() and not any(os.path.samefile(p, q) for q in locked):
@@ -1226,6 +1291,8 @@ def cmd_counts(args):
         for kind, n in con.execute("SELECT kind, count(*) FROM legacy GROUP BY kind ORDER BY kind"):
             print(f"legacy {kind}: {n}")
         print(f"todo: {con.execute('SELECT count(*) FROM todo').fetchone()[0]}")
+        if con.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='repeats'").fetchone()[0]:
+            print(f"repeats: {con.execute('SELECT count(*) FROM repeats').fetchone()[0]}")
     finally:
         con.close()
     return 0
@@ -1234,12 +1301,12 @@ def cmd_counts(args):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    b = sub.add_parser("build", help="import ASKS.md and OPERATOR_TODO.md into SQLite")
+    b = sub.add_parser("build", help="import ASKS.md, OPERATOR_TODO.md and operator-repeats.md into SQLite")
     b.add_argument("--ledger", required=True)
     b.add_argument("--db", required=True)
     b.add_argument("--force", action="store_true", help="discard unrendered edits in the old DB")
     b.set_defaults(fn=cmd_build)
-    r = sub.add_parser("render", help="write ASKS.md and OPERATOR_TODO.md from SQLite")
+    r = sub.add_parser("render", help="write ASKS.md, OPERATOR_TODO.md and operator-repeats.md from SQLite")
     r.add_argument("--db", required=True)
     r.add_argument("--out", required=True)
     r.set_defaults(fn=cmd_render)
