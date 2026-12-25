@@ -103,6 +103,7 @@ run swarm-queue-read allow swarm-queue-guard.py "$(jcmd 'cat /tmp/x/.sessions/la
 run swarm-queue-redir block swarm-queue-guard.py "$(jcmd 'cp /tmp/brief.md swarm/queue/ 2>&1')"
 run swarm-queue-redir2 block swarm-queue-guard.py "$(jcmd 'mv /tmp/brief.md swarm/queue/x.md >/dev/null')"
 run swarm-queue-read-redir allow swarm-queue-guard.py "$(jcmd 'cp swarm/queue/x.md /tmp/y 2>&1')"
+run other-queue-file allow swarm-queue-guard.py "$(jcmd 'date > logs/queue.log; sed -i s/a/b/ src/queue.py')"
 run swarm-queue-tdir block swarm-queue-guard.py "$(jcmd 'cp -t swarm/queue /tmp/b.md')"
 
 # brief-format-lint

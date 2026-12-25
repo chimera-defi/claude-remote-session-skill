@@ -74,7 +74,7 @@ def main():
     cmd = command(args)
     if runs_opencode(cmd):
         deny(MSG)
-    if writes_queue(cmd):
+    if QUEUE.search(cmd) and writes_queue(cmd):
         deny(MSG)
 
 
