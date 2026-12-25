@@ -114,6 +114,8 @@ CRSS_SWARM=$SWARM CLAUDE_CODE_SESSION_ID=$uuid "$C" spawn sw3 "$T/work" --via-sw
 out=$(CRSS_SWARM=$SWARM "$C" reap sw9 --why 'operator: done')
 check "reap: a swarm job drops through swarm reap" bash -c '[[ $1 = "reaped sw9" ]] && grep -qx "reap sw9 --why operator: done" "$2"' _ "$out" "$FAKE_LOG.swarm"
 check "spawn --via-swarm: a conversation id is registered as its session name" bash -c 'grep -qx "notify add sw3 --to orch9" "$1" && grep -qx "source: orch9" "$2"' _ "$FAKE_LOG.swarm" "$FAKE_LOG.brief"
+out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw4 "$T/work" --via-swarm -- inline task after --)
+check "spawn --via-swarm: task after -- becomes the brief body" bash -c '[[ $1 == queued* ]] && grep -qx "inline task after --" "$2" && ! grep -q "^source: $" "$2"' _ "$out" "$FAKE_LOG.brief"
 rm -f "$CRSS_STATE/orch9.env"
 mkdir -p "$T/bin-sw"; printf '#!/bin/sh\necho "$*" >>"$FAKE_LOG.swbus"\n' >"$T/bin-sw/bus"; chmod +x "$T/bin-sw/bus"; rm -f "$FAKE_LOG.swbus"
 PATH="$T/bin-sw:$PATH" CRSS_SWARM=$SWARM "$C" wait sw9 --notify my-box >/dev/null

@@ -57,7 +57,7 @@ sessions; the session is listed under the title in `crss ls` ([names](SKILL.md#c
 |---|---|
 | `CLAUDE.md` (`AGENTS.md` is a symlink to it) | agents working on this repo: what done means, anti-patterns, deploy table |
 | `SKILL.md` | spawning and operating sessions |
-| `scripts/` | `crss.sh`; `crss-ledger.py` for ledger queries; `costate`; `coland`; `crss-compat.sh` for the old command names; `install.sh`; `install-deps.sh`; `cf2.py`, `owner-live`, `pre_wake_filter.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
+| `scripts/` | `crss.sh`; `crss-ledger.py` for ledger queries; `costate`; `coland`; `crss-compat.sh` for the old command names; `asks.py` (deployed as `asks`); `install.sh`; `install-deps.sh`; `cf2.py`, `owner-live`, `pre_wake_filter.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
 | `systemd/` | units and timers for `crss-up`, `workspace-audit`, `workspace-audit-procs`, `pr-watch` |
 | `hooks/` | the Chrome-tabs `Stop` hook, the PreToolUse guards (`guards/`), and the Telegram approval plugin prototype |
 | `.claude/commands/` | the `/create-session` slash command |
