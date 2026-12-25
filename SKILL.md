@@ -77,7 +77,7 @@ as `ended`, `cut` (stopped mid-turn) or `live` (a running claude still has it, o
 message is under 2 minutes old), and `crss adopt SID NAME` resumes one in tmux so `crss send` reaches
 it when the app that started it is away. `adopt` refuses a `live` one (and one written to in the last 2 minutes): two claudes on one transcript garble it, so stop the named
 pid first, and don't reopen an adopted conversation in the app. The rules are `others()` and
-`cmd_adopt` in `scripts/crss.sh`, pinned by section 8 of `tests/test-crss.sh`.
+`cmd_adopt` in `scripts/crss.sh`, pinned by section 8 of `tests/test-crss-b.sh`.
 
 - **spawn:** NAME is lowercase letters, digits and dashes, starting with a letter or digit. `--via-swarm` queues a swarm brief for DIR through `swarm add /dev/stdin --id NAME` instead of starting a session: `--brief FILE` (or the task after `--`), optional `--lane L` (default `any`), `source:` set from the caller, wake registered with `swarm notify add NAME --to CALLER`; returns at once unless `--wait` passes through `swarm wait NAME --json`. `--worktree` makes
   `~/.claude/worktrees/NAME` on branch `session/NAME` from `origin/main` (from `HEAD` when the repo

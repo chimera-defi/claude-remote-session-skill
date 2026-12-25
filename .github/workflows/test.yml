@@ -23,4 +23,4 @@ jobs:
             flock "$OUT" bash -c "echo \"=== $1 rc=$rc ${SECONDS}s ===\"; cat \"$log\""
             exit $((rc > 0))' _ {}  # xargs would stop everything on 255
       - name: shellcheck
-        run: shellcheck -S warning scripts/*.sh tests/*.sh
+        run: shellcheck -S warning scripts/*.sh tests/*.sh tests/lib/*.sh
