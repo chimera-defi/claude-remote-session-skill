@@ -170,6 +170,9 @@ def main(argv=None):
 
     ok = False
     try:
+        if a.pr:  # test on top of the remote base, keeping unpushed local base commits
+            git(wt, "fetch", "-q", "origin", a.base)
+            git(wt, "-c", "user.name=coland", "-c", "user.email=coland@localhost", "merge", "--no-edit", "FETCH_HEAD")
         for lane in a.lanes:
             m = git(wt, "-c", "user.name=coland", "-c", "user.email=coland@localhost",
                     "merge", "--no-ff", "--no-edit", lane, check=False)
