@@ -715,7 +715,7 @@ PY
 
 # runs inside the pane
 cmd_loop() {
-  local n=$1 t0 a rc first live v PACE=()
+  local n=$1 t0 a rc first live v PACE=() LOOP_PID=$$ poll=''
   set -m # claude gets its own foreground process group, so the pane reports "claude", not "bash"
   if command -v nice >/dev/null 2>&1; then PACE+=(nice -n 10); fi
   if command -v ionice >/dev/null 2>&1 && ionice -c3 true 2>/dev/null; then PACE+=(ionice -c3); fi
@@ -730,6 +730,8 @@ cmd_loop() {
       echo "crss: $n: session $SID is live as pid $live outside this pane; not starting a second copy"
       sleep "${CRSS_PAUSE:-5}"; continue
     fi
+    ( cd / && while sleep "${CRSS_SID_POLL:-30}" && kill -0 "$LOOP_PID" 2>/dev/null; do sync_sid "$n" || true; done ) </dev/null >/dev/null 2>&1 &
+    poll=$!
     if [ ${#CMD[@]} -gt 0 ]; then
       rc=0; "${PACE[@]}" "${CMD[@]}" || rc=$?
     else
@@ -761,6 +763,8 @@ cmd_loop() {
       # shellcheck disable=SC2086
       "${PACE[@]}" env "${ENVS[@]}" $CRSS_CLAUDE "${a[@]}" || rc=$?
     fi
+    kill "$poll" 2>/dev/null || true
+    wait "$poll" 2>/dev/null || true
     # back off only on a failing start (crash loop); /exit and restart come back in seconds
     if [ "$rc" -ne 0 ] && [ $((SECONDS - t0)) -lt 30 ]; then sleep "${CRSS_BACKOFF:-300}"; else sleep "${CRSS_PAUSE:-5}"; fi
   done
