@@ -1000,6 +1000,7 @@ def publish(con, out, replaced, allow_append=False):
         if targets[n] == source.resolve() and not merged and targets[n].exists() \
                 and file_sha(targets[n]) not in ok:
             raise SystemExit(f"render: {targets[n]} differs from what was built; nothing written")
+    seen = {n: file_sha(targets[n]) for n in names}  # what the checks above approved
     out.mkdir(parents=True, exist_ok=True)
     db = db_path_from_con(con)
     token = uuid.uuid4().hex
@@ -1030,6 +1031,16 @@ def publish(con, out, replaced, allow_append=False):
             for n, target, old in olds])
     written = []
     for n, target, old in olds:
+        if file_sha(target) != seen[n]:  # a direct editor wrote between the checks and the write
+            for t, o in reversed(written):
+                try:
+                    if o is None:
+                        t.unlink(missing_ok=True)
+                    else:
+                        _write_in_place(t, o)
+                except BaseException:
+                    pass
+            raise SystemExit(f"render: {target} changed while it was being written; the edit was undone")
         try:
             write_in_place(target, data[n])
         except BaseException as exc:
