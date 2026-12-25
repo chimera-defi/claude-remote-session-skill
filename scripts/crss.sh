@@ -1229,7 +1229,7 @@ archive_and_remove() { # WT NAME [PATH_FORM]
 # the one way a session and its worktree go away (crss reap, crss gc); caller has run load.
 # Returns 1 with a "kept" line, the env file still there and marked, when the worktree stays
 reap_session() { # NAME
-  local n=$1 p s
+  local n=$1 p s base=''
   # stop the session before looking at its worktree: a running claude could still write files that the
   # removal deletes. The env file stays, marked so the timer does not restart it, until the worktree is
   # gone: a kept worktree must stay reapable
@@ -1246,7 +1246,17 @@ reap_session() { # NAME
     s=$(git -C "$WT" status --porcelain) || { echo "kept $WT: git status failed"; return 1; }
     if [ -n "$s" ]; then echo "kept $WT: uncommitted or untracked files"; return 1; fi
     s=$(git -C "$WT" log HEAD --not --remotes --oneline) || { echo "kept $WT: git log failed"; return 1; }
-    if [ -n "$s" ]; then echo "kept $WT: commits not on any remote"; return 1; fi
+    if [ -n "$s" ] && [ -n "$(git -C "$WT" remote 2>/dev/null)" ]; then
+      echo "kept $WT: commits not on any remote"; return 1
+    fi
+    if [ -n "$s" ]; then # no remote: HEAD already in local main/master counts as landed
+      if git -C "$WT" show-ref --verify --quiet refs/heads/main; then base=main
+      elif git -C "$WT" show-ref --verify --quiet refs/heads/master; then base=master
+      fi
+      if [ -z "$base" ] || ! git -C "$WT" merge-base --is-ancestor HEAD "$base" 2>/dev/null; then
+        echo "kept $WT: commits not on any remote"; return 1
+      fi
+    fi
     archive_and_remove "$WT" "$n" || return 1
   fi
   rm -f -- "$(envf "$n")" "$CRSS_STATE/$n.brief"
@@ -1347,12 +1357,21 @@ age_text() { # SECONDS
   else echo "$((s / 86400))d"; fi
 }
 worktree_state() { # WT
-  local w=${1:-}
+  local w=${1:-} s base=''
   [ -n "$w" ] || { echo 'no worktree'; return 0; }
   [ -d "$w" ] || { echo 'missing'; return 0; }
   git -C "$w" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo 'not git'; return 0; }
   [ -z "$(git -C "$w" status --porcelain 2>/dev/null)" ] || { echo 'dirty'; return 0; }
-  [ -z "$(git -C "$w" log HEAD --not --remotes --oneline 2>/dev/null)" ] || { echo 'unpushed'; return 0; }
+  s=$(git -C "$w" log HEAD --not --remotes --oneline 2>/dev/null)
+  if [ -n "$s" ]; then
+    if [ -n "$(git -C "$w" remote 2>/dev/null)" ]; then echo 'unpushed'; return 0; fi
+    if git -C "$w" show-ref --verify --quiet refs/heads/main; then base=main
+    elif git -C "$w" show-ref --verify --quiet refs/heads/master; then base=master
+    fi
+    if [ -z "$base" ] || ! git -C "$w" merge-base --is-ancestor HEAD "$base" 2>/dev/null; then
+      echo 'unpushed'; return 0
+    fi
+  fi
   echo 'clean'
 }
 

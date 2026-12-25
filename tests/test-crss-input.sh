@@ -194,6 +194,27 @@ printf 'DIR=%q\nWT=%q\nSID=%s\nARGS=()\nENVS=()\n' "$R/repo" "$R/wt3" "$SID3" >"
 printf '#!/bin/sh\necho "$1" >>"%s"\ncase $1 in kill-session) echo late >"%s/late" ;; has-session) exit 1 ;; esac\n' "$R/tmlog" "$R/wt3" >"$T/tm4"; chmod +x "$T/tm4"
 HOME=$RH CRSS_STATE=$RS CRSS_CONFIG=$T/none CRSS_TMUX=$T/tm4 CRSS_NO_SYSTEMD=1 "$C" reap r3 --force >/dev/null 2>&1
 check "reap: kills the session before checking its worktree, keeping what it wrote last" bash -c 'grep -qx kill-session "$1" && [ -f "$2/late" ] && [ -f "$3" ]' _ "$R/tmlog" "$R/wt3" "$RS/r3.env"
+# No remote (the swarm repo): a clean worktree whose HEAD is already in local main is landed; an
+# unmerged one is still kept, and a repo with a remote still keeps an unpushed worktree.
+git -c init.defaultBranch=main init -q "$R/nr"
+git -C "$R/nr" commit -q --allow-empty -m init
+git -C "$R/nr" worktree add -q "$R/nrt" -b session/nr1 main
+git -C "$R/nrt" commit -q --allow-empty -m merged
+git -C "$R/nr" merge -q --ff-only session/nr1
+printf 'DIR=%q\nWT=%q\nSID=%s\nARGS=()\nENVS=()\n' "$R/nr" "$R/nrt" "$SID3" >"$RS/nr1.env"
+out=$(reap3 nr1 2>&1); rc=$?
+check "reap: no-remote worktree merged into local main is removed" bash -c '[ "$1" = 0 ] && [ ! -d "$2" ] && [ ! -e "$3" ] && [[ $4 == *"removed "* ]]' _ "$rc" "$R/nrt" "$RS/nr1.env" "$out"
+git -C "$R/nr" worktree add -q "$R/nrt2" -b session/nr2 main
+git -C "$R/nrt2" commit -q --allow-empty -m unmerged
+printf 'DIR=%q\nWT=%q\nSID=%s\nARGS=()\nENVS=()\n' "$R/nr" "$R/nrt2" "$SID3" >"$RS/nr2.env"
+out=$(reap3 nr2 2>&1); rc=$?
+check "reap: no-remote unmerged worktree is kept" bash -c '[ "$1" = 0 ] && [ -d "$2" ] && [ -e "$3" ] && [[ $4 == *"commits not on any remote"* ]]' _ "$rc" "$R/nrt2" "$RS/nr2.env" "$out"
+git -C "$R/repo" worktree add -q "$R/wt5" -b session/r5 main
+git -C "$R/wt5" commit -q --allow-empty -m r5-unpushed
+printf 'DIR=%q\nWT=%q\nSID=%s\nARGS=()\nENVS=()\n' "$R/repo" "$R/wt5" "$SID3" >"$RS/r5.env"
+out=$(reap3 r5 2>&1); rc=$?
+check "reap: remote repo unpushed worktree is kept" bash -c '[ "$1" = 0 ] && [ -d "$2" ] && [ -e "$3" ] && [[ $4 == *"commits not on any remote"* ]]' _ "$rc" "$R/wt5" "$RS/r5.env" "$out"
+
 up4() { : >"$R/tmlog"; HOME=$RH CRSS_STATE=$RS CRSS_CONFIG=$T/none CRSS_TMUX=$T/tm4 CRSS_NO_SYSTEMD=1 "$C" "$@" >/dev/null 2>&1; }
 up4 up
 check "up: the timer path leaves a reaped session down" bash -c '! grep -qx new-session "$1"' _ "$R/tmlog"
