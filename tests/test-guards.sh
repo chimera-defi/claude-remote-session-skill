@@ -51,6 +51,7 @@ run file-edit block commit-trailer-guard.py "$(jcwd 'gh pr edit 3 -F body.md')"
 run file-cd block commit-trailer-guard.py "$(jcwd 'cd sub && git commit -F b.md')"
 run file-C block commit-trailer-guard.py "$(jcwd 'git -C sub commit -F b.md')"
 run file-C-twice block commit-trailer-guard.py "$(jcwd 'git -C sub add x && git -C sub commit -F b.md')"
+HOME="$T" run file-var block commit-trailer-guard.py "$(jcwd 'git commit -F $HOME/body.md')"
 run file-clean allow commit-trailer-guard.py "$(jcwd 'git commit -F clean.md')"
 run file-missing allow commit-trailer-guard.py "$(jcwd 'git commit -F nothing.md')"
 run file-stdin allow commit-trailer-guard.py "$(jcwd 'git commit -F -')"
@@ -82,10 +83,12 @@ run quote-grep allow swarm-queue-guard.py "$(jcmd 'grep -rn \"opencode run\" REA
 run quote-rg allow swarm-queue-guard.py "$(jcmd "rg 'x|opencode run' docs")"
 run quote-grep-c allow swarm-queue-guard.py "$(jcmd 'grep -c \"opencode run\" f')"
 run quote-commit allow swarm-queue-guard.py "$(jcmd "git commit -m 'docs: never call opencode run directly'")"
+run quote-after-shell allow swarm-queue-guard.py "$(jcmd 'bash t.sh; grep \"opencode run\" f')"
 i=0
 for c in 'opencode run x' 'timeout 600 opencode run x' 'env X=1 opencode run x' '/usr/bin/opencode run x' 'true && opencode run x' 'cat b | opencode run' 'nohup opencode run x' \
   "bash -c 'opencode run x'" "/bin/bash -lc 'opencode run x'" "bash -euc 'opencode run x'" "eval 'opencode run x'" 'echo $(opencode run x)' 'echo \"$(opencode run x)\"' \
-  'xargs opencode run' 'tmux new-session -d \"opencode run x\"' 'ssh host \"opencode run x\"' 'echo a#b && opencode run x'; do
+  'xargs opencode run' 'tmux new-session -d \"opencode run x\"' 'ssh host \"opencode run x\"' 'echo a#b && opencode run x' \
+  "bash -cl 'opencode run x'" "bash -c -- 'opencode run x'" "bash <<< 'opencode run x'" "env -S 'opencode run x'"; do
   i=$((i + 1)); run "exec-$i" block swarm-queue-guard.py "$(jcmd "$c")"
 done
 run swarm-add allow swarm-queue-guard.py "$(jcmd 'swarm add /tmp/brief.md')"

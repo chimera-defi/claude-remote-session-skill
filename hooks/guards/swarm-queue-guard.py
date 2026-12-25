@@ -24,17 +24,19 @@ def runs_opencode(cmd, depth=0):
         toks = list(lex)
     except ValueError:
         return bool(OPENCODE_RUN.search(cmd))
-    shell = remote = False
+    runner = False  # inside a call that executes its string arguments
     for i, tok in enumerate(toks):
         base, prev = os.path.basename(tok), toks[i - 1] if i else ""
         if base == "opencode" and toks[i + 1:i + 2] == ["run"]:
             return True
         # a quoted string that something will execute is parsed again
-        nested = "$(" in tok or prev == "eval" or (shell and re.fullmatch(r"-[a-zA-Z]*c", prev)) or (remote and " " in tok)
+        nested = "$(" in tok or prev in ("eval", "-S") or (runner and " " in tok)
         if nested and depth < 3 and tok != cmd and runs_opencode(tok, depth + 1):
             return True
-        shell = shell or base in ("bash", "sh", "zsh", "dash", "su")
-        remote = remote or base in ("ssh", "tmux", "watch")
+        if not set(tok) - set(";|&()"):
+            runner = False
+        elif base in ("bash", "sh", "zsh", "dash", "su", "ssh", "tmux", "watch"):
+            runner = True
     return False
 
 

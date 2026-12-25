@@ -362,6 +362,8 @@ bus() { CRSS_AUDIT_BUS_DIR="$T/bus2" CRSS_AUDIT_WORKSPACE="$T/ws4" CRSS_AUDIT_OU
 bus; rc=$?
 [ "$rc" = 0 ] || { echo "FAIL long post run rc=$rc"; fail=1; }
 grep -q "^own Lane leftovers (40).*(cut, [0-9]* chars; full list: $T/out4.md)$" "$T/bus2/posts" || { echo "FAIL long post not accepted by the bus"; fail=1; }
+long="$T/$(printf 'd%.0s' $(seq 1 230))"; mkdir -p "$long"
+CRSS_AUDIT_BUS_DIR="$T/bus2" CRSS_AUDIT_WORKSPACE="$T/ws4" CRSS_AUDIT_OUT="$long/out.md" python3 "$S" >/dev/null 2>&1 || { echo "FAIL long report path pushes the post over the limit"; fail=1; }
 for args in "" --procs; do
   # shellcheck disable=SC2086
   STUB=reject bus $args; rc=$?

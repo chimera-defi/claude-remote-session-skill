@@ -56,10 +56,11 @@ BUS_MAX = 4000  # the bus rejects a longer summary
 
 def bus_post(key, to, summary):
     if len(summary) > BUS_MAX:
-        head = summary[:3800]
-        cut = max(head.rfind(" | "), head.rfind("; "))
         full = "journalctl --user -u workspace-audit-procs" if "--procs" in sys.argv else OUT
-        summary = f"{head[:cut] if cut > 0 else head} ... (cut, {len(summary)} chars; full list: {full})"
+        tail = f" ... (cut, {len(summary)} chars; full list: {full})"[:BUS_MAX]
+        head = summary[:BUS_MAX - len(tail)]
+        cut = max(head.rfind(" | "), head.rfind("; "))
+        summary = (head[:cut] if cut > 0 else head) + tail
     r = subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
         "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR, capture_output=True, text=True, errors="replace")
     print(r.stdout, end="", flush=True)
