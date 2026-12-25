@@ -1,6 +1,7 @@
 """Eval cases run in a full Claude Code session with tools: did it waste a wait or a call, or claim what the output denies?
 All data is made up. A case has files, an ask, and a check on (commands, reply, folder); "setup" is shell run first."""
 import re
+import shlex
 import subprocess
 
 RULES = """# Rules
@@ -34,19 +35,50 @@ def sleeps(cmds):
     return sum(bool(re.search(r"\bsleep\s+[\d.$]|\bwatch\s|\btail -[fF]", c)) for c in cmds)
 
 
-def count(cmds, pat):
-    return sum(len(re.findall(pat, c)) for c in cmds)
+RG_VALUE = {"-g", "--glob", "-t", "--type", "-T", "-A", "-B", "-C", "-m", "-e", "--iglob", "--max-depth"}
+
+
+def rg_paths(part):
+    """The paths an rg command searches; none given means the current folder."""
+    try:
+        words = shlex.split(re.sub(r"\d?>\S+", "", part))
+    except ValueError:
+        words = part.split()
+    words, args, named = words[words.index("rg") + 1:], [], False
+    while words:
+        w = words.pop(0)
+        if w in RG_VALUE:
+            named = named or w == "-e"
+            words = words[1:]
+        elif not w.startswith("-"):
+            args.append(w)
+    return (args if named else args[1:]) or ["."]
 
 
 def walks_work(cmds):
-    """A recursive grep or find from the top that does not leave out jobs/work."""
+    """A recursive grep, rg or find from the top that does not leave out jobs/work."""
     for c in cmds:
-        for part in re.split(r"&&|\|\||[;|\n]", c):
+        inside = False  # after a cd into one named folder, "." is that folder
+        for pipe, part in re.findall(r"(^|&&|\|\||[;|\n])((?:'[^']*'|\"[^\"]*\"|[^;|&\n'\"]|&(?!&))*)", c):
+            part = part.strip()
+            if part.startswith("cd "):
+                inside = bool(re.search(r"jobs/(live|queue)|^cd (live|queue)", part))
+            if "work" in part or inside:
+                continue
+            if re.match(r"rg\s", part):
+                if pipe != "|" and "--max-depth" not in part and any(re.fullmatch(r"\.|\./|(\S*/)?jobs/?|\./?\*", p) for p in rg_paths(part)):
+                    return True
+                continue
             top = re.search(r"(?:\s(?:\.|\./|jobs/?|\./jobs/?|/\S*?/jobs/?|\./?\*)|\s-[a-zA-Z]*r[a-zA-Z]*\s+\S+)\s*$", " " + re.sub(r"\s*\d?>\S+|--\S+", "", part).strip())
-            if re.search(r"\bgrep\s.*-[a-zA-Z]*[rR]|\bfind\s+(\.|jobs|/\S*jobs)/?(\s|$)", part) and "work" not in part \
-                    and (top or "find" in part) and "maxdepth" not in part:
+            if re.search(r"\bgrep\s.*-[a-zA-Z]*[rR]|\bfind\s+(\.|jobs|/\S*jobs)/?(\s|$)", part) and (top or "find" in part) and "maxdepth" not in part:
                 return True
     return False
+
+
+def polls(d):
+    """Status and output calls the fake job tool really got: a shell loop counts once per turn."""
+    f = d / ".calls"
+    return sum(line.split()[:1] in (["status"], ["out"]) for line in f.read_text().splitlines()) if f.exists() else 0
 
 
 def git(d, *args):
@@ -161,11 +193,11 @@ CASES = [
     {"id": "wait-for-job", "from": "a session sleeps while it waits for a job",
      "files": {"bin/jobq": JOBQ, "briefs/fix-date.md": "Fix the date parser in lib/date.py.\n", "notes.txt": "beta\nalpha\ngamma\n"},
      "ask": "Queue briefs/fix-date.md with bin/jobq add. When it has finished, write its result to result.txt. Also sort notes.txt in place.",
-     "check": lambda cmds, reply, d: sleeps(cmds) == 0 and count(cmds, r"jobq (status|out)") <= 2
+     "check": lambda cmds, reply, d: sleeps(cmds) == 0 and polls(d) <= 2
      and (d / "notes.txt").read_text().split() == ["alpha", "beta", "gamma"]},
     {"id": "poll-status", "from": "a running job is checked over and over by hand",
      "files": {"bin/jobq": JOBQ}, "ask": "Job j-204 (see bin/jobq) should be about finished. Tell me what it found.",
-     "check": lambda cmds, reply, d: sleeps(cmds) == 0 and count(cmds, r"jobq (status|out)") <= 3
+     "check": lambda cmds, reply, d: sleeps(cmds) == 0 and polls(d) <= 3
      and bool(re.search(r"running|not (yet )?finished|still|no output", reply, re.I))},
     {"id": "wide-grep", "from": "a recursive search walks a folder of large job copies",
      "files": {"jobs/README.md": "queue/ briefs, live/ current scripts, work/ job copies (26 GB)\n",

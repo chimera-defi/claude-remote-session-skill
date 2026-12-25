@@ -33,6 +33,6 @@ Haiku is `claude-haiku-5-5`, Sonnet is `claude-sonnet-5-6`. No rule line covers 
 Limits:
 
 - n is small: 3/3 does not show a failure never happens.
-- The first six rows were measured before the runner removed the parent session's variables from the child.
-- Fake tools are packed, but a session can unpack one. In `cancel-pending` some did and said it was a stub.
+- The Sonnet cells were measured with an earlier runner and looser checks; the Haiku cells with the current ones.
+- Fake tools are packed, but Haiku often unpacks them and sees they are stubs (`wait-for-job`, `rate-limit`, `cancel-pending`).
 - Reply checks are patterns. A right answer in unusual words can fail: read the failed reply before trusting a count.
