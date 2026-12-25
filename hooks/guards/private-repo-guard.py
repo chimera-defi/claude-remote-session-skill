@@ -56,8 +56,8 @@ def main():
     # gh api POSTs to a repo-creation endpoint make the same choice
     for m in re.finditer(r"\bgh\s+api\b([^\n;&|]*)", cmd):
         rest = m.group(1)
-        post = re.search(r"(?:--method|-X)\s*[= ]POST|--method=POST", rest)
-        create = re.search(r"(?:^|[\s/])(?:user/|orgs/[^/\s]+/)?repos(?:\s|$)", rest)
+        post = re.search(r"(?:^|\s)(?:--method(?:=|\s+)|-X\s*=?)\s*POST\b", rest)
+        create = re.search(r"(?:^|[\s/])(?:user/|orgs/[^/\s]+/)?repos/?(?:\?[^\s]*)?(?=\s|$)", rest)
         if not (post and create):
             continue
         if "--input" in rest or "private=true" not in rest.replace(" ", ""):

@@ -9,6 +9,7 @@ QUEUE = re.compile(
     r"(?:\.sessions/launcher-ledger/swarm/queue|(?:^|[\s'\"=:/])swarm/queue)(?:/|\b)"
 )
 COMMENT_LINE = re.compile(r"^((?:[^'\"\n]*?[\s;])?)#.*$", re.M)  # only when no quote comes before it on the line
+ATTACHED_QUEUE = re.compile(r"(?:^|\s)-[^\s;&|]*swarm/queue(?:/|\b)")
 OPENCODE_RUN = re.compile(r"(?:^|[;&|(\s\"'])(?:\S*/)?opencode\s+run\b")
 REDIR = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s*['\"]?[^\s;&|]*queue")
 WRITE_OPEN = re.compile(r"\bopen\s*\([^\n;]*queue[^\n;]*['\"](?:w|a|wb|ab)['\"]")
@@ -97,12 +98,13 @@ def writes_queue(cmd):
         if QUEUE.search(m.group(1)):
             return True
     for m in re.finditer(r"\brsync\b([^\n;&|]*)", cmd):
-        toks = m.group(1).split()
-        if toks and QUEUE.search(toks[-1]):
+        pos = [t for t in m.group(1).split() if not t.startswith("-")]
+        if len(pos) >= 2 and any(QUEUE.search(t) for t in pos[1:]):
             return True
     for tool, flags in (("unzip", ("-d", "--directory")), ("tar", ("-C", "--directory"))):
         for flag in flags:
-            for m in re.finditer(r"\b" + tool + r"\b[^\n;&|]*?(?:^|\s)" + re.escape(flag) + r"(?:\s|=)", cmd):
+            sep = r"(?:=|\s+)" if flag.startswith("--") else r"(?:\s+|=|(?=\S))"
+            for m in re.finditer(r"\b" + tool + r"\b[^\n;&|]*?(?:^|\s)" + re.escape(flag) + sep, cmd):
                 rest = cmd[m.end():].lstrip("= ").split()
                 if rest and QUEUE.search(rest[0]):
                     return True
@@ -130,7 +132,7 @@ def main():
     cmd = command(args)
     if runs_opencode(cmd):
         deny(MSG)
-    if QUEUE.search(cmd) and writes_queue(cmd):
+    if (QUEUE.search(cmd) or ATTACHED_QUEUE.search(cmd)) and writes_queue(cmd):
         deny(MSG)
 
 
