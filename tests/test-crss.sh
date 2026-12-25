@@ -553,7 +553,7 @@ S1=$(sidf n1); tmux -L "$SOCK" send-keys -t =ah_n1: /clear Enter; wait_for 5 '! 
 out=$("$C" send n1 "/rename After clear"); check "send /rename: confirmed after a /clear crss did not see" [ "$out" = delivered ]
 check "send /rename after /clear: ls shows the new title" [ "$(tj n1)" = "After clear" ]
 # 5a. /clear then /exit or kill -9 before the next up timer: the env id follows the live record
-relaunched() { [ "$(wc -l <"$FAKE_LOG.args")" -gt "$1" ] && tail -1 "$FAKE_LOG.args" | grep -qF "\"--resume\", \"$2\""; }
+relaunched() { [ "$(wc -l <"$FAKE_LOG.args")" -gt "$1" ] && grep -qF "\"--resume\", \"$2\"" <<<"$(tail -1 "$FAKE_LOG.args")"; }
 "$C" spawn cb1 "$T/work" >/dev/null; idle cb1
 old=$(sidf cb1)
 tmux -L "$SOCK" send-keys -t =ah_cb1: old Enter
