@@ -69,6 +69,7 @@ SCHEMA_VERSION = "3"
 TOOL = "asks.py"
 EOL = re.compile(r"(\r\n|\r|\n)")  # the breaks asks-open's universal newlines see
 COLUMNS = ("id", "date", "words", "owner", "owed_by", "state", "evidence", "next_check")  # cells 0..7
+REPEATS_COLUMNS = ("id", "rule", "said", "agents", "fix_location", "kind", "fix_date", "check", "status", "after_fix")
 ROW_ID = re.compile(r"^\|\s*\d+[\w-]*\s*\|")
 BOX = re.compile(r"^- \[([ xX])\] (.*)$")
 ASK_REF = re.compile(r"\bASKS ([0-9]+[\w-]*)")
@@ -492,12 +493,20 @@ def repeats_line(r):
     """One operator-repeats.md row; untouched rows render back byte-for-byte."""
     where = f"render: {REPEATS} line {r['line']}"
     cells, orig = json.loads(r["cells"]), LED.split_row(r["raw"])
+    for i, col in enumerate(REPEATS_COLUMNS):
+        have = r[col] or ""
+        was = orig[i] if i < len(orig) else ""
+        cell = cells[i] if i < len(cells) else ""
+        if have != was and cell == was:
+            raise SystemExit(f"{where}: column {col} was edited but cells was not; put the same value in cells")
+        if have != was and cell != was and cell != have:
+            raise SystemExit(f"{where}: column {col} and cells disagree; put the same value in both")
     if cells == orig:
         return r["raw"]
     if any(multiline(c) for c in cells if c not in orig):
         raise SystemExit(f"{where}: newline in a cell")
     line = format_row(cells)
-    if LED.split_row(line) != cells:
+    if not ROW_ID.match(line) or LED.split_row(line) != cells:
         raise SystemExit(f"{where}: edited cells would not read back the same")
     return line
 
