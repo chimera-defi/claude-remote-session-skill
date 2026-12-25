@@ -101,7 +101,7 @@ exists (escalation channel, guardrails). Shapes:
 [kickoff-templates](../handoff/references/kickoff-templates.md).
 
 - **Finish line.** "PR merged with `shell-tests` green and the script redeployed", not "look into
-  the compaction bug".
+  the compaction bug". `gh pr checks N --watch` waits for checks in one call.
 - **Stop rule and channel.** When the launcher is a crss session: `crss send <launcher> --file F`,
   numbered options with a recommendation. Otherwise name the host's channel from `$CRSS_HOME/local.md`,
   since `crss send` can't reach it. A question sitting in a pane raises no notification; builders send
