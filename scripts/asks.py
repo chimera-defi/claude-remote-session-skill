@@ -411,6 +411,46 @@ def repeats_source_of(db):
     return Path(row[0]).resolve() if row else None
 
 
+def repeats_edited(con, meta):
+    """True when the DB holds a repeats edit against what was last built or rendered."""
+    if f"source_sha256:{REPEATS}" not in meta:
+        return False
+    try:
+        now = hashlib.sha256(file_text(con, REPEATS).encode("utf-8")).hexdigest()
+    except (Exception, SystemExit):  # an edit render refuses is still an edit
+        return True
+    return now != meta.get(f"rendered_sha256:{REPEATS}", meta[f"source_sha256:{REPEATS}"])
+
+
+def pending_touches(db, target):
+    """Whether a killed render's journal names target (the repeats source)."""
+    if target is None or not pending_path(db).exists():
+        return False
+    try:
+        payload = json.loads(pending_path(db).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return any(Path(item.get("path", "")).resolve() == target for item in payload.get("files", []))
+
+
+def repeats_lock_needed(db, out):
+    """Whether this run may check, restore or write the repeats source."""
+    target = repeats_source_of(db)
+    if target is None:
+        return False
+    if pending_touches(db, target):
+        return True
+    try:
+        with contextlib.closing(connect(db, readonly=True)) as con:
+            meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
+            if "source_path:ASKS.md" not in meta:
+                return False
+            to_ledger = out.resolve() == Path(meta["source_path:ASKS.md"]).parent.resolve()
+            return to_ledger and repeats_edited(con, meta)
+    except sqlite3.Error:
+        return False
+
+
 def same_file(a, b):
     return a.resolve() == b.resolve() or (a.exists() and b.exists() and os.path.samefile(a, b))
 
@@ -668,10 +708,13 @@ def render_locks(db, out):
     try:
         with contextlib.closing(connect(db, readonly=True)) as con:
             meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
+            reps_edited = repeats_edited(con, meta)
     except sqlite3.Error as e:
         raise SystemExit(f"asks.py: database {db} is locked or read-only: {e}; nothing written")
+    to_ledger = (("source_path:ASKS.md" in meta
+                  and out.resolve() == Path(meta["source_path:ASKS.md"]).parent.resolve()))
     ledgers = {Path(meta["source_path:ASKS.md"]), (out / "ASKS.md").resolve()}
-    if f"source_sha256:{REPEATS}" in meta:
+    if f"source_sha256:{REPEATS}" in meta and not (to_ledger and not reps_edited):
         ledgers |= {Path(meta[f"source_path:{REPEATS}"]), (out / REPEATS).resolve()}
     locked = []  # one per inode: a second flock on the same file would deadlock
     for p in sorted(ledgers):
@@ -891,19 +934,16 @@ def recover_pending(db):
                                      for t, _ in unknown)
                          + ". Copy that file back, run this again, then add any newer rows at the end; or keep the "
                          "files as they are with build --force; nothing written")
-    rsi_target = repeats_source_of(db)
-    touches_repeats = rsi_target is not None and any(target.resolve() == rsi_target for target, _, _ in restore)
-    with rsi_lock() if touches_repeats else contextlib.nullcontext():
-        for target, old, current in restore:
-            undone = path.with_name(f"{Path(db).resolve().name}-undone-{str(payload.get('token'))[:8]}.{target.name}")
-            if current:
-                if not undone.exists():  # a second recovery must not replace the first copy
-                    write_whole(undone, current)
-                print(f"asks.py: undid an unfinished render of {target}; what it held is in {undone}", file=sys.stderr)
-            if old is None:
-                target.unlink(missing_ok=True)
-            else:
-                _write_in_place(target, old)
+    for target, old, current in restore:
+        undone = path.with_name(f"{Path(db).resolve().name}-undone-{str(payload.get('token'))[:8]}.{target.name}")
+        if current:
+            if not undone.exists():  # a second recovery must not replace the first copy
+                write_whole(undone, current)
+            print(f"asks.py: undid an unfinished render of {target}; what it held is in {undone}", file=sys.stderr)
+        if old is None:
+            target.unlink(missing_ok=True)
+        else:
+            _write_in_place(target, old)
     clear_journal(db)
     clear_pending(db)
 
@@ -922,6 +962,8 @@ def publish(con, out, replaced, allow_append=False):
     names = [n for n in FILES if f"source_sha256:{n}" in meta]
     ledger_folder = Path(meta["source_path:ASKS.md"]).parent.resolve() if "source_path:ASKS.md" in meta else None
     to_ledger = ledger_folder is not None and out.resolve() == ledger_folder
+    if REPEATS in names and to_ledger and not repeats_edited(con, meta):
+        names.remove(REPEATS)  # unchanged repeats: no check, journal entry, write or lock
     raw = {n: (Path(meta[f"source_path:{n}"]) if to_ledger and f"source_path:{n}" in meta else out / n)
            for n in names}
     for n in names:
@@ -978,26 +1020,24 @@ def publish(con, out, replaced, allow_append=False):
              "new": base64.b64encode(data[n]).decode("ascii")}
             for n, target, old in olds])
     written = []
-    repeats_to_source = REPEATS in names and targets[REPEATS] == Path(meta[f"source_path:{REPEATS}"]).resolve()
-    with rsi_lock() if repeats_to_source else contextlib.nullcontext():
-        for n, target, old in olds:
-            try:
-                write_in_place(target, data[n])
-            except BaseException as exc:
-                restored = True
-                for t, o in reversed([*written, (target, old)]):
-                    try:
-                        if o is None:
-                            t.unlink(missing_ok=True)
-                        else:
-                            _write_in_place(t, o)
-                    except BaseException:
-                        restored = False
-                with contextlib.suppress(Exception):
-                    setattr(exc, "asks_write_restored", restored)
-                raise
-            written.append((target, old))
-            replaced.append((target, old))
+    for n, target, old in olds:
+        try:
+            write_in_place(target, data[n])
+        except BaseException as exc:
+            restored = True
+            for t, o in reversed([*written, (target, old)]):
+                try:
+                    if o is None:
+                        t.unlink(missing_ok=True)
+                    else:
+                        _write_in_place(t, o)
+                except BaseException:
+                    restored = False
+            with contextlib.suppress(Exception):
+                setattr(exc, "asks_write_restored", restored)
+            raise
+        written.append((target, old))
+        replaced.append((target, old))
     return names
 
 
@@ -1017,35 +1057,36 @@ def cmd_render(args):
     require_db(args.db, "render")
     out = Path(args.out)
     with render_locks(args.db, out):
-        recover_pending(args.db)
-        con = connect(args.db)
-        con.isolation_level = None
-        try:
-            con.execute("BEGIN IMMEDIATE")
-            # Force SQLite's read-only check before any source or target file is touched.
-            con.execute("UPDATE meta SET value=value WHERE key='schema_version'")
-            names = publish(con, out, [], allow_append=True)
-            con.execute("COMMIT")
-        except sqlite3.Error as e:
-            with contextlib.suppress(sqlite3.Error):
-                con.execute("ROLLBACK")
+        with rsi_lock() if repeats_lock_needed(args.db, out) else contextlib.nullcontext():
+            recover_pending(args.db)
+            con = connect(args.db)
+            con.isolation_level = None
             try:
-                recover_pending(args.db)
-            except Exception:
-                pass
-            raise SystemExit(f"render: database {args.db} is locked or read-only: {e}; nothing written")
-        except BaseException as exc:
-            rolled_back = True
-            try:
-                con.execute("ROLLBACK")
-            except sqlite3.Error:
-                rolled_back = False
-            if rolled_back and getattr(exc, "asks_write_restored", True):
-                clear_pending(args.db)
-            raise
-        finally:
-            con.close()
-        clear_pending(args.db)
+                con.execute("BEGIN IMMEDIATE")
+                # Force SQLite's read-only check before any source or target file is touched.
+                con.execute("UPDATE meta SET value=value WHERE key='schema_version'")
+                names = publish(con, out, [], allow_append=True)
+                con.execute("COMMIT")
+            except sqlite3.Error as e:
+                with contextlib.suppress(sqlite3.Error):
+                    con.execute("ROLLBACK")
+                try:
+                    recover_pending(args.db)
+                except Exception:
+                    pass
+                raise SystemExit(f"render: database {args.db} is locked or read-only: {e}; nothing written")
+            except BaseException as exc:
+                rolled_back = True
+                try:
+                    con.execute("ROLLBACK")
+                except sqlite3.Error:
+                    rolled_back = False
+                if rolled_back and getattr(exc, "asks_write_restored", True):
+                    clear_pending(args.db)
+                raise
+            finally:
+                con.close()
+            clear_pending(args.db)
     print(f"render {out}: {' '.join(names)}")
     return 0
 
@@ -1068,23 +1109,21 @@ def edit_and_render(db, cmd, change):
         raise SystemExit(f"{cmd}: ASKS.md and OPERATOR_TODO.md are in different folders; nothing written")
     out = ask.parent if ask is not None else sources[0].parent
     with render_locks(db, out):
-        recover_pending(db)
-        with contextlib.closing(connect(db)) as con:
-            con.isolation_level = None
-            replaced = []
-            con.execute("BEGIN IMMEDIATE")
-            try:
-                result = change(con)
-                if result is SKIP:
-                    con.execute("ROLLBACK")
-                    return SKIP
-                publish(con, out, replaced)
-                con.execute("COMMIT")
-            except BaseException as exc:
-                restored = True
-                repeats_src = next((p for p in sources if p.name == REPEATS), None)
-                with rsi_lock() if (repeats_src is not None
-                                   and any(t.resolve() == repeats_src.resolve() for t, _ in replaced)) else contextlib.nullcontext():
+        with rsi_lock() if repeats_lock_needed(db, out) else contextlib.nullcontext():
+            recover_pending(db)
+            with contextlib.closing(connect(db)) as con:
+                con.isolation_level = None
+                replaced = []
+                con.execute("BEGIN IMMEDIATE")
+                try:
+                    result = change(con)
+                    if result is SKIP:
+                        con.execute("ROLLBACK")
+                        return SKIP
+                    publish(con, out, replaced)
+                    con.execute("COMMIT")
+                except BaseException as exc:
+                    restored = True
                     for target, old in reversed(replaced):  # still locked: put the files back
                         try:
                             if old is None:
@@ -1094,15 +1133,15 @@ def edit_and_render(db, cmd, change):
                         except BaseException:
                             restored = False
                             break
-                rolled_back = True
-                try:
-                    con.execute("ROLLBACK")
-                except sqlite3.Error:
-                    rolled_back = False
-                if restored and rolled_back and getattr(exc, "asks_write_restored", True):
-                    clear_pending(db)
-                raise
-        clear_pending(db)
+                    rolled_back = True
+                    try:
+                        con.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        rolled_back = False
+                    if restored and rolled_back and getattr(exc, "asks_write_restored", True):
+                        clear_pending(db)
+                    raise
+            clear_pending(db)
     return result
 
 

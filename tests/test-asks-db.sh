@@ -969,9 +969,10 @@ X
 run build --ledger "$RF/led" --db "$RF/db" --repeats "$RF/rep/operator-repeats.md"
 chk "build announces repeats path" 0 "repeats: $RF/rep/operator-repeats.md"
 eq "repeats elsewhere imported" "$(q "$RF/db" 'select count(*) from repeats')" 1
-ino=$(stat -c %i "$RF/rep/operator-repeats.md"); before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md")
+ino=$(stat -c %i "$RF/rep/operator-repeats.md"); repbefore=$(sum "$RF/rep/operator-repeats.md"); before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md")
 run note 1 "elsewhere note" --db "$RF/db"; chk "note with repeats elsewhere" 0 "noted 1"
-eq "repeats rewritten in place" "$(stat -c %i "$RF/rep/operator-repeats.md")" "$ino"
+eq "unchanged repeats left alone" "$(sum "$RF/rep/operator-repeats.md")" "$repbefore"
+eq "repeats inode kept" "$(stat -c %i "$RF/rep/operator-repeats.md")" "$ino"
 [ ! -e "$RF/led/operator-repeats.md" ] || { echo "FAIL repeats copied beside ASKS.md"; fail=1; }
 grep -qF "elsewhere note" "$RF/led/ASKS.md" || { echo "FAIL note lost"; fail=1; }
 python3 - "$RF/db" <<'PY'
@@ -1009,15 +1010,105 @@ run note 1 "symlink source" --db "$RF/db"; refused "note with a symlinked repeat
 chk "symlinked source message" 1 "symlink"
 rm "$RF/rep/operator-repeats.md"; mv "$RF/real.md" "$RF/rep/operator-repeats.md"
 
-# 13. The repeats lock other writers hold: busy means refused and nothing written.
+# 13. The repeats lock other writers hold: unchanged repeats need no lock, an edit does.
 export RSI_LEDGER_LOCK=$T/rsi.lock RSI_LEDGER_LOCK_TIMEOUT=2
+repbefore=$(sum "$RF/rep/operator-repeats.md")
 : >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
-before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md")
-run render --db "$RF/db" --out "$RF/led"; refused "render under a held repeats lock" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md"
+run render --db "$RF/db" --out "$RF/led"; chk "render under a held lock, repeats unchanged" 0 "render"
+run note 1 "unlocked note" --db "$RF/db"; chk "note under a held lock, repeats unchanged" 0 "noted 1"
+eq "unchanged repeats untouched under a held lock" "$(sum "$RF/rep/operator-repeats.md")" "$repbefore"
+exec 9<&-
+grep -qF "unlocked note" "$RF/led/ASKS.md" || { echo "FAIL unlocked note not written"; fail=1; }
+python3 - "$RF/db" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+line, cells = con.execute("select line, cells from repeats where id='1'").fetchone()
+cells = json.loads(cells); cells[1] = "pending elsewhere"
+con.execute("update repeats set cells=? where line=?", (json.dumps(cells), line)); con.commit()
+PY
+before=$(sum "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md"); dbsum=$(sha256sum <"$RF/db")
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+run note 1 "locked edit" --db "$RF/db"; refused "note under a held repeats lock" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md"
 chk "held lock message" 1 "repeats lock"
-run note 1 "locked note" --db "$RF/db"; refused "note under a held repeats lock" "$RF/rep/operator-repeats.md" "$RF/led/ASKS.md" "$RF/led/OPERATOR_TODO.md"
+eq "refused edit leaves DB" "$(sha256sum <"$RF/db")" "$dbsum"
+[ ! -e "$RF/db-render-pending.json" ] || { echo "FAIL refused edit left a journal"; fail=1; }
 exec 9<&-
 run render --db "$RF/db" --out "$RF/led"; chk "render after the lock frees" 0 "render"
-grep -qF "locked note" "$RF/led/ASKS.md" && { echo "FAIL locked note was written"; fail=1; }
+grep -qF "pending elsewhere" "$RF/rep/operator-repeats.md" || { echo "FAIL repeats edit not rendered"; fail=1; }
+grep -qF "locked edit" "$RF/led/ASKS.md" && { echo "FAIL locked note was written"; fail=1; }
+
+# 14. Another writer's repeats row survives; an unchanged repeats file is not checked or written.
+editrep() { # db value
+python3 - "$1" "$2" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+line, cells = con.execute("select line, cells from repeats where id='1'").fetchone()
+cells = json.loads(cells); cells[1] = sys.argv[2]
+con.execute("update repeats set cells=? where line=?", (json.dumps(cells), line)); con.commit()
+PY
+}
+mkrep() { # dir
+  local d=$1; rm -rf "$d"; mkdir -p "$d/led" "$d/rep"
+  cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$d/led/"
+  cat >"$d/rep/operator-repeats.md" <<'X'
+# repeats lock fixture
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | Fan out. | 2 | perp | card | code | 01-02 | - | RECURRED | P 01-04 |
+X
+  ASKS_OPEN_BIN=$STUB python3 "$A" build --ledger "$d/led" --db "$d/db" --repeats "$d/rep/operator-repeats.md" >/dev/null 2>&1 \
+    || { echo "FAIL build $d"; fail=1; }
+}
+export RSI_LEDGER_LOCK_TIMEOUT=10
+
+# A DB repeats edit needs the lock: the row appended while note waits is not lost.
+LR=$T/lr1; mkrep "$LR"; editrep "$LR/db" "pending lock edit"
+beforeasks=$(sum "$LR/led/ASKS.md")
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+ASKS_OPEN_BIN=$STUB timeout 60 python3 "$A" note 1 "locked out" --db "$LR/db" >"$LR/log" 2>&1 9<&- & pid=$!
+sleep 2
+echo "| 2 | other writer row. | 1 | all | card | code | 01-02 | - | FIXED | none |" >>"$LR/rep/operator-repeats.md"
+exec 9<&-
+wait "$pid"; RC=$?; OUT=$(cat "$LR/log")
+[ "$RC" != 0 ] || { echo "FAIL note over an edited repeats accepted the awaited write"; fail=1; }
+grep -qF "source operator-repeats.md changed since build" "$LR/log" || { echo "FAIL lost-row refusal: $OUT"; fail=1; }
+grep -qF "other writer row" "$LR/rep/operator-repeats.md" || { echo "FAIL other writer row lost"; fail=1; }
+eq "refused edit leaves ASKS.md" "$(sum "$LR/led/ASKS.md")" "$beforeasks"
+eq "refused edit leaves DB" "$(q "$LR/db" "select count(*) from asks where words like '%locked out%'")" 0
+[ ! -e "$LR/db-render-pending.json" ] || { echo "FAIL lost-row refusal left a journal"; fail=1; }
+
+# A plain note needs no repeats lock: it lands and the other writer's row stays.
+LR=$T/lr2; mkrep "$LR"
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+ASKS_OPEN_BIN=$STUB timeout 60 python3 "$A" note 1 "plain note" --db "$LR/db" >"$LR/log" 2>&1 9<&- & pid=$!
+sleep 2
+echo "| 2 | other writer row. | 1 | all | card | code | 01-02 | - | FIXED | none |" >>"$LR/rep/operator-repeats.md"
+exec 9<&-
+wait "$pid"; RC=$?; OUT=$(cat "$LR/log")
+chk "plain note under a held lock" 0 "noted 1"
+grep -qF "plain note" "$LR/led/ASKS.md" || { echo "FAIL plain note not written"; fail=1; }
+grep -qF "other writer row" "$LR/rep/operator-repeats.md" || { echo "FAIL plain note lost other writer row"; fail=1; }
+
+# Repeats edited after build: note, close and add all succeed and leave it byte-identical.
+LR=$T/lr3; mkrep "$LR"
+echo "| 2 | edited after build. | 1 | all | card | code | 01-02 | - | FIXED | none |" >>"$LR/rep/operator-repeats.md"
+repbefore=$(sum "$LR/rep/operator-repeats.md")
+run note 1 "after repeats edit" --db "$LR/db"; chk "note after repeats edit" 0 "noted 1"
+run close 1 --receipt bus:9 --db "$LR/db"; chk "close after repeats edit" 0 "closed 1"
+run add "after repeats edit" --db "$LR/db"; chk "add after repeats edit" 0 "940"
+eq "repeats byte-identical after note close add" "$(sum "$LR/rep/operator-repeats.md")" "$repbefore"
+
+# A held lock with a repeats edit pending refuses, rolls back the DB and leaves no journal.
+LR=$T/lr4; mkrep "$LR"; editrep "$LR/db" "pending blocked edit"
+before=$(sum "$LR/led/ASKS.md"); dbsum=$(sha256sum <"$LR/db")
+RSI_LEDGER_LOCK_TIMEOUT=2
+: >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
+run note 1 "blocked edit" --db "$LR/db"
+exec 9<&-
+[ "$RC" != 0 ] || { echo "FAIL pending repeats edit accepted under a held lock"; fail=1; }
+grep -qF "repeats lock" <<<"$OUT" || { echo "FAIL pending lock message: $OUT"; fail=1; }
+eq "held lock leaves DB" "$(sha256sum <"$LR/db")" "$dbsum"
+eq "held lock leaves ASKS.md" "$(sum "$LR/led/ASKS.md")" "$before"
+[ ! -e "$LR/db-render-pending.json" ] || { echo "FAIL held lock left a journal"; fail=1; }
 
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi
