@@ -28,7 +28,7 @@ blocks even though the tab is closed.
 
 Failed Chrome tool calls in the transcript are treated the same as successful
 ones: a failed create/navigate can leave the hook blocking, and a failed close
-can make the hook believe tabs are still open.
+can make the hook believe the tabs are closed and miss the block.
 
 ## dc067ef316fc5269e1f2f9c8e4dca4ed520b8bbd
 

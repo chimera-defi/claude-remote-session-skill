@@ -52,7 +52,8 @@ def searched(part, piped):
             words = words[1:]
         n = next((i for i, w in enumerate(words) if w[:1] in ("-", "(", "!")), len(words))
         return words[:n] or ["."]
-    if tool not in ("rg", "grep") or tool == "grep" and not any(re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*|--(dereference-)?recursive", w) for w in words):
+    if tool not in ("rg", "grep", "egrep", "fgrep", "rgrep") or tool not in ("rg", "rgrep") and not any(
+            re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*|--(dereference-)?recursive", w) for w in words):
         return []
     args, named = [], False
     while words:
