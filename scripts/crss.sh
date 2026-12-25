@@ -730,7 +730,8 @@ cmd_loop() {
       echo "crss: $n: session $SID is live as pid $live outside this pane; not starting a second copy"
       sleep "${CRSS_PAUSE:-5}"; continue
     fi
-    ( cd / && while sleep "${CRSS_SID_POLL:-30}" && kill -0 "$LOOP_PID" 2>/dev/null; do sync_sid "$n" || true; done ) </dev/null >/dev/null 2>&1 &
+    # follow an in-TUI /clear, so an exit soon after resumes the new conversation; cd /: reap keeps a folder in use as a cwd
+    ( cd / && while sleep "${CRSS_SID_POLL:-60}" && kill -0 "$LOOP_PID" 2>/dev/null; do sync_sid "$n" || true; done ) </dev/null >/dev/null 2>&1 &
     poll=$!
     if [ ${#CMD[@]} -gt 0 ]; then
       rc=0; "${PACE[@]}" "${CMD[@]}" || rc=$?
@@ -1262,6 +1263,7 @@ archive_and_remove() { # WT NAME [PATH_FORM]
   rm -f -- "$ig"
   gd=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir) || { echo "kept $wt: could not find its repository"; return 1; }
   if [ "$hadsubs" = 1 ]; then
+    s=$(git -C "$wt" status --porcelain --ignore-submodules=none) && [ -z "$s" ] || { echo "kept $wt: changed while it was archived"; return 1; } # --force skips git's own check
     git -C "$gd" worktree remove --force -- "$wt" || { echo "kept $wt: could not remove worktree"; return 1; }
   else
     git -C "$gd" worktree remove -- "$wt" || { echo "kept $wt: could not remove worktree"; return 1; }
