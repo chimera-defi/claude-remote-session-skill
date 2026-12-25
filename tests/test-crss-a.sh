@@ -6,9 +6,6 @@ set -uo pipefail
 . "$(dirname "$0")/lib/crss-test-setup.sh"
 # 5. naming: Claude titles by default, plain on request, --title only on the first launch; peek, wait, filters
 export CRSS_POLL=1
-sidf() { sed -n 's/^SID=//p' "$CRSS_STATE/$1.env"; }
-argv() { grep -F "$(sidf "$1")" "$FAKE_LOG.args" | tail -1; }
-argq() { jq -e "$2" <<<"$(argv "$1")" >/dev/null; } # NAME JQ-FILTER over the last argv claude got
 tj() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.title'; }
 "$C" spawn n1 "$T/work" >/dev/null; idle n1
 check "names auto: bare --remote-control then --session-id, no -n" argq n1 'index("--remote-control") as $i | .[$i+1]=="--session-id" and index("-n")==null'

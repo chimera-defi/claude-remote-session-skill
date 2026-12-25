@@ -19,7 +19,7 @@ mid-turn, `ended` finished its turn, `live` still has a running claude or its la
 under 2 minutes old (a running one's pid and status are in the brackets; an app-started one can sit
 `live` and `idle` with nobody able to message it while the app's machine is away). `crss adopt
 SID NAME` makes an `ended` or `cut` one a crss session; for a `live` one, stop the named pid first. `--tmp` adds headless (`sdk-cli`) runs and temp folders. Rules and
-tests: `others()` and `cmd_adopt` in `scripts/crss.sh`, section 8 of `tests/test-crss.sh`.
+tests: `others()` and `cmd_adopt` in `scripts/crss.sh`, section 8 of `tests/test-crss-b.sh`.
 
 ## Compact or recycle
 
@@ -38,7 +38,7 @@ tests: `others()` and `cmd_adopt` in `scripts/crss.sh`, section 8 of `tests/test
   is over an hour old and its last answer used 120k+ tokens, then sends (refuses with exit 2 if the compact
   does not finish). Off: `CRSS_NO_PRECOMPACT=1` (both), `CRSS_NO_PRECOMPACT_SWEEP=1` (sweep only), or list
   names in `CRSS_PRECOMPACT_SKIP`; knobs `CRSS_PRECOMPACT_IDLE`, `_TOKENS`, `_WAIT`, `_SWEEP_FROM`, `_SWEEP_TO`.
-  Rules and tests: `precompact()` and `cmd_compact_idle()` in `scripts/crss.sh`, section 9 of `tests/test-crss.sh`.
+  Rules and tests: `precompact()` and `cmd_compact_idle()` in `scripts/crss.sh`, section 9 of `tests/test-crss-c.sh`.
 - **Recycle:** commit what should survive (`git -C DIR add -A && git -C DIR commit -m "WIP: before recycle"`),
   `crss reap NAME`, `crss spawn NAME-2 DIR --brief next-brief.md`. Put the prior branch and
   in-progress work in the brief. A `--worktree` name stays taken while its `session/NAME` branch exists.
@@ -86,7 +86,7 @@ live (peek cannot send keys, so tmux stays here); move to the wanted option (`En
 Submit, then `Enter` ("1. Submit answers"). Peek again after each key.
 
 The workspace-trust dialog is also `waiting`, and its default is "No, exit" (CLI 2.1.285). crss
-pre-accepts trust before each launch (`trust` in `scripts/crss.sh`, pinned by `tests/test-crss.sh`)
+pre-accepts trust before each launch (`trust` in `scripts/crss.sh`, pinned by `tests/test-crss-c.sh`)
 and prints `could not pre-trust` if it can't.
 
 ## A new session never appears on the phone
