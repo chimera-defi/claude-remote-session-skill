@@ -1,7 +1,7 @@
 """python3 -B run.py --test                                 check the checks (no model calls)
 python3 -B run.py [--model M] [--reps 3] [--rules] [--only ID]  one session at a time; rows in results/
 --rules puts the fleet rules in the project's CLAUDE.md; without it the same session runs with none."""
-import argparse, json, os, pathlib, signal, subprocess, sys, tempfile, time, zipapp
+import argparse, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time, zipapp
 from cases import CASES, RULES, sleeps, walks_work
 
 here = pathlib.Path(__file__).parent
@@ -51,6 +51,7 @@ def session(case, model, rules):
             late = True
             os.killpg(p.pid, signal.SIGTERM)
             out, err = p.communicate()
+        shutil.rmtree(f"/tmp/claude-{os.getuid()}/{re.sub(r'[^a-zA-Z0-9]', '-', str(d))}", ignore_errors=True)  # the session's own task folder
         events = [json.loads(line) for line in out.splitlines() if line.startswith("{") and line.endswith("}")]
         end = next((e for e in events if e.get("type") == "result"), {"result": f"(stopped after {LIMIT} s)"} if late else None)
         if not end or (end.get("is_error") and not late):
