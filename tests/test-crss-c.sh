@@ -172,6 +172,14 @@ git -C "$T/s3/sm" for-each-ref --format='%(refname)' refs/remotes refs/tags | wh
 out=$("$C" reap "$T/s3")
 check "reap path: submodule with an unpushed commit kept" bash -c '[ -d "$1" ] && [[ $2 == *"submodule sm has work of its own"* ]]' _ "$T/s3" "$out"
 check "reap path: submodule with an unpushed commit writes no archive" bash -c '! compgen -G "$1"/backups/reaped-worktree-ignored/s3-*.tgz >/dev/null' _ "$HOME"
+# a submodule path recorded without a .gitmodules entry: git cannot list it, its folder is empty
+git -C "$T/super" rm -q --cached .gitmodules && git -C "$T/super" commit -q -m "drop .gitmodules"
+git -C "$T/super" worktree add -q -b s4 "$T/s4" main; echo mine >"$T/s4/sm/file"
+out=$("$C" reap "$T/s4")
+check "reap path: unlisted submodule folder with a file kept" bash -c '[ -f "$1/sm/file" ] && [[ $2 == *"sm is not empty"* ]]' _ "$T/s4" "$out"
+rm -f "$T/s4/sm/file"
+"$C" reap "$T/s4" >/dev/null
+check "reap path: unlisted empty submodule folder removed" [ ! -d "$T/s4" ]
 
 # 9. send compacts a big session that has been idle past the cache TTL first, and leaves fresh or small ones alone
 export CRSS_PRECOMPACT_WAIT=10
