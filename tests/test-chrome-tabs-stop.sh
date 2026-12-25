@@ -41,6 +41,7 @@ err() { printf '{"type":"user","message":{"content":[{"type":"tool_result","tool
 { call a navigate; err a "boom"; } >"$T/t.jsonl"; chk failed-navigate quiet false
 { call a tabs_create_mcp; call b tabs_close_mcp; err b "Missing required parameter tabId (integer)"; } >"$T/t.jsonl"; chk failed-close block false
 { call a tabs_create_mcp; call b tabs_close_mcp; err b "Tab 1 is not in Claude's tab group for this session."; } >"$T/t.jsonl"; chk gone-close quiet false
+{ call a tabs_create_mcp; call b tabs_close_mcp; err b "Tab 1 is not in Claude's tab group for this session. The input schema is: {\\\"type\\\":\\\"object\\\"}"; } >"$T/t.jsonl"; chk gone-close-quoted quiet false
 { call a tabs_create_mcp; call b tabs_close_mcp; err b "This session's tab group no longer exists. Its tabs were closed."; } >"$T/t.jsonl"; chk gone-group quiet false
 { call a tabs_create_mcp; call b navigate; err b "boom"; } >"$T/t.jsonl"; chk open-failed-navigate block false
 { call a tabs_create_mcp; err a "The connection was lost. The action may have happened."; } >"$T/t.jsonl"; chk unknown-create block false

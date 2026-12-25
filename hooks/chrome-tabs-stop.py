@@ -63,7 +63,10 @@ def errors(path):
                 continue
             for b in content if isinstance(content, list) else []:
                 if isinstance(b, dict) and b.get("is_error") is True and isinstance(b.get("tool_use_id"), str):
-                    out[b["tool_use_id"]] = str(b.get("content"))
+                    c = b.get("content")
+                    if isinstance(c, list):
+                        c = " ".join(str(x.get("text", "")) for x in c if isinstance(x, dict))
+                    out[b["tool_use_id"]] = str(c)
     return out
 
 def no_effect(block, failed):
