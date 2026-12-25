@@ -120,4 +120,46 @@ run brief-notest block brief-format-lint.py "$(jcmd "swarm add $T/notest.md")"
 run brief-rel block brief-format-lint.py "$(jcmd "swarm add $T/rel.md")"
 run brief-long block brief-format-lint.py "$(jcmd "swarm add $T/long.md")"
 
+# wide-search-guard: $T/led/swarm/work is heavy; searches run from $T/led unless the command says otherwise
+mkdir -p "$T/crss" "$T/led"; printf '# job copies\n%s/led/swarm/work\ngrep %s/led/logs\n' "$T" "$T" >"$T/crss/heavy-dirs.txt"
+wide() { # name want command
+  local json; json=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","cwd":sys.argv[1],"tool_input":{"command":sys.argv[2]}}))' "$T/led" "$3")
+  CRSS_HOME="$T/crss" run "wide-$1" "$2" wide-search-guard.py "$json"
+}
+wide grep-dot block 'grep -rn PATTERN .'
+wide grep-default block 'grep -rn PATTERN 2>/dev/null | head'
+wide grep-parent block "grep -rlE 'a|b' $T"
+wide grep-heavy block 'timeout 60 grep -r x swarm/work/'
+wide grep-glob block 'grep -rn x swarm/*'
+wide grep-value block 'grep -A 3 -re x --include "*.py" swarm'
+wide grep-cd block 'cd swarm && grep -r x .'
+wide grep-lines block $'cd swarm\ngrep -r x .'
+wide grep-subst block 'echo "$(grep -rl x .)"'
+wide grep-shell block "bash -c 'grep -r x .'"
+wide grep-exclude allow 'grep -rn x . --exclude-dir=work --exclude-dir=logs'
+wide grep-half block 'grep -rn x . --exclude-dir=work'
+wide grep-exclude2 allow 'grep -rn --exclude-dir work --exclude-dir=log* x .'
+wide grep-job allow 'grep -rn x swarm/work/job1'
+wide grep-other allow 'grep -rn x swarm/queue notes'
+wide grep-cd-out allow 'cd /tmp/elsewhere && grep -r x .'
+wide grep-subshell block '(cd /tmp/elsewhere && ls); grep -r x .'
+wide grep-files allow 'grep -n x *.md'
+wide grep-pipe allow 'ls | grep run'
+wide grep-quoted allow "git commit -m 'never run grep -rn x .'"
+wide grep-heredoc allow $'cat > note.md <<\'EOF\'\ngrep -rn x .\nEOF\nls'
+wide grep-unknown allow 'grep -rn x "$DIR"'
+wide rg allow 'rg -n x .'
+wide find-root block 'find / -name foo.py'
+wide find-dot block 'find . -name foo.py | head'
+wide find-deep block 'find . -maxdepth 9 -name foo.py'
+wide grep-only-grep block 'grep -r x logs'
+wide grep-only-find allow 'find logs -name foo.py'
+wide find-depth allow 'find . -maxdepth 2 -name foo.py'
+wide find-prune allow "find . -path '*/work' -prune -o -name foo.py -print"
+wide find-prune2 allow 'find . \( -name work -o -name out \) -prune -o -type f -print'
+wide find-job allow 'find swarm/work/job1 -name foo.py'
+wide history block 'git grep -n x $(git rev-list --all)'
+wide git-grep allow 'git grep -n x'
+CRSS_HOME="$T/none" run wide-no-config allow wide-search-guard.py "$(jcwd 'grep -rn x /')"
+
 if [ "$fail" -eq 0 ]; then echo "test-guards: PASS"; else echo "test-guards: FAIL"; exit 1; fi
