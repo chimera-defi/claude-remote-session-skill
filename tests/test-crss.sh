@@ -137,7 +137,7 @@ chmod +x "$T/claude"
 
 # shellcheck disable=SC1090,SC1091
 . "$(dirname "$0")/lib/check.sh"
-wait_for() { local _; for _ in $(seq "$1"); do eval "$2" && return 0; sleep 1; done; return 1; }
+wait_for() { local _; for _ in $(seq $(($1 * 5))); do eval "$2" && return 0; sleep 0.2; done; return 1; } # up to $1 seconds
 st() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.status'; }
 sid() { "$C" ls --json | jq -r --arg n "$1" '.[]|select(.name==$n)|.sid'; }
 idle() { wait_for 20 '[ "$(st '"$1"')" = idle ]'; }

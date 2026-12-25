@@ -16,10 +16,11 @@ jobs:
           xargs -a deps/apt.txt sudo apt-get install -y
       - name: Run test suite
         run: |
-          set -e
-          for t in tests/test-*.sh; do
-            echo "=== $t ==="
-            bash "$t"
-          done
+          # Four files at a time; each prints its output in one piece, failures included.
+          export OUT=$(mktemp -d)
+          printf '%s\n' tests/test-*.sh | xargs -P 4 -I{} bash -c '
+            log=$OUT/${1##*/}; rc=0; bash "$1" >"$log" 2>&1 || rc=$?
+            flock "$OUT" bash -c "echo \"=== $1 rc=$rc ${SECONDS}s ===\"; cat \"$log\""
+            exit "$rc"' _ {}
       - name: shellcheck
         run: shellcheck -S warning scripts/*.sh tests/*.sh
