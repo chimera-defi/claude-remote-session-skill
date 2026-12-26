@@ -64,8 +64,8 @@ out=$("$C" ls by1 by2); check "by: plain ls rows are unchanged (no caller column
 CRSS_BY=-n "$C" spawn by8 "$T/work" >/dev/null; check "by: a value that looks like an echo flag is shown as is" [ "$(byj by8)" = -n ]
 tmux -L "$SOCK" new-session -d -s ah_pk -x 80 -y 20 "echo peekmark-xyz; sleep 600"
 check "peek: header and pane text" wait_for 10 '[[ "$("$C" peek pk 5)" == "pk "*peekmark-xyz* ]]'
-tmux -L "$SOCK" new-session -d -s ah_pkg -x 80 -y 20 "printf '\033[2mdim output\033[0m\n\033[39m❯ \033[2msuggested reply\033[0m\n\033[39m❯ typed\033[0m\n'; sleep 600"
-check "peek: a suggested reply is left out, typed and other dim text stay" wait_for 10 'o=$("$C" peek pkg 5); [[ $o == *"dim output"*"❯ typed"* && $o != *suggested* && $o != *$'"'\\033'"'* ]]'
+tmux -L "$SOCK" new-session -d -s ah_pkg -x 80 -y 20 "printf '\033[2mdim output\033[0m\n\033[39m❯ \033[2msuggested reply\033[0m\n\033[39m❯ typed\033[0m\n\033[39m❯ \033[7ms\033[0;2muggested \033[0m\n\033[2m  wrapped\033[0m\nafter\n'; sleep 600"
+check "peek: a suggested reply is left out, typed and other dim text stay" wait_for 10 'o=$("$C" peek pkg 5); [[ $o == *"dim output"*"❯ typed"*after* && $o != *uggested* && $o != *wrapped* && $o != *$'"'\\033'"'* ]]'
 "$C" peek nosuch 2>/dev/null; check "peek: unknown session refused with 2" [ $? = 2 ]
 out=$("$C" wait n1); check "wait: idle session returns 0" [ $? = 0 ]
 check "wait: prints NAME STATUS" [ "$out" = "n1 idle" ]

@@ -951,8 +951,8 @@ cmd_peek() { # exit 2 when there is no such session
   known "$n" || return 2
   if has_tmux "$n"; then st=$(status_of "$n"); st=${st:-?}; fi
   t=$(title_of "$n"); echo "$n $(flat "$st") $(flat "${t:--}")"
-  # -e keeps the colours: on an input line (❯) dim text is Claude's suggested reply, not something typed, and is left out
-  if [ "$st" != down ]; then tm capture-pane -p -e -S - -t "=ah_$n:" | sed -E $'/^(\x1b\\[[0-9;]*m)*❯/s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\]8;[^\x1b]*\x1b\\\\//g; s/\x1b\\[[0-9;]*m//g' | { grep -v '^[[:space:]]*$' || true; } | tail -n "$k"; fi
+  # -e keeps the colours: dim text after the input prompt (❯) is Claude's suggested reply, not something typed; it may wrap
+  if [ "$st" != down ]; then tm capture-pane -p -e -S - -t "=ah_$n:" | sed -z -E $'s/\x1b\\[7m([^\x1b\\n])\x1b\\[(0;|27;)?2m/\x1b[2m\\1/g; s/((^|\\n)(\x1b\\[[0-9;]*m)*❯[^\x1b\\n]*(\x1b\\[[0-9;]*m)*)\x1b\\[(0;)?2m[^\x1b]*(\x1b\\[0?m\\n\x1b\\[2m[^\x1b]*)*/\\1/g; s/\x1b\\]8;[^\x1b]*\x1b\\\\//g; s/\x1b\\[[0-9;]*m//g' | { grep -v '^[[:space:]]*$' || true; } | tail -n "$k"; fi
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
 cmd_wait() {
