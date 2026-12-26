@@ -54,7 +54,11 @@ CRSS_SUGGEST=0 push; check "--push: suggestions off: nothing" [ "$rc/$got" = 0/ 
 CRSS_SUGGEST_PUSH='' push; check "--push: no command set: nothing" [ "$rc/$got" = 0/ ]
 prompt typed "$now"; say p3 '"end_turn"' text text "Done, not pushed."
 push; check "--push: open, another prompt since: replies for this turn too" [ "$got" = "$want" ]
-cp "$T/fake/claude" "$T/claude.sav"; printf '#!/bin/sh\nprintf '"'"'{"result":"NONE","usage":{}}'"'"'\n' >"$T/fake/claude"; say p4 '"end_turn"' text text "All done."
+say p3b '"end_turn"' text text 'Which one?\n1. Push it\n2. Wait\n\ncleaned up: none'
+push; check "--push: an answer with its own numbered replies still counts" [ "$got" = "$want" ]
+cp "$T/fake/claude" "$T/claude.sav"; sed -i "2i echo newer >'$CRSS_STATE/s1.suggested'" "$T/fake/claude"; say p3c '"end_turn"' text text "Done, not pushed."
+push; check "--push: a later turn ended meanwhile: nothing" [ "$rc/$got" = 0/ ]
+ printf '#!/bin/sh\nprintf '"'"'{"result":"NONE","usage":{}}'"'"'\n' >"$T/fake/claude"; say p4 '"end_turn"' text text "All done."
 push; check "--push: nothing to answer: the command runs with no replies" [ "$rc/$got" = "0/--x|s1|" ]
 mv "$T/claude.sav" "$T/fake/claude"
 prompt queued "$now" "$app"; push; check "--push: a new turn began: nothing" [ "$rc/$got" = 0/ ]
@@ -62,7 +66,7 @@ prompt queued 2020-01-01T00:00:00.000Z "$app"; say p5 '"end_turn"' text text "Do
 push; check "--push: his prompt is old: nothing" [ "$got" = "" ]
 "$C" pin s1 >/dev/null; push; check "--push: pinned but not open: nothing" [ "$got" = "" ]
 prompt queued "$now" "$app"
-printf '#!/bin/sh\nexit 1\n' >"$T/fake/push"; say p6 '"end_turn"' text text "Done, not pushed."
-push; check "--push: a failing command still exits 0" [ "$rc/$out" = 0/ ]
+printf '#!/bin/sh\necho ran >>%s; echo noise; exit 1\n' "$T/pushed" >"$T/fake/push"; say p6 '"end_turn"' text text "Done, not pushed."
+push; check "--push: a failing command: run, exits 0, prints nothing" [ "$rc/$out/$got" = 0//ran ]
 [ "$F" = 0 ] && echo "ALL PASS"
 exit "$F"

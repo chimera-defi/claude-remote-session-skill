@@ -713,7 +713,7 @@ cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
 # suggest --push: a Stop hook (async) that sends reply choices for a session the operator is
 # talking to from the Claude app, which draws no suggestion. Prints nothing and exits 0 whatever happens.
 suggest_push() {
-  local in n sid f msg h r=() stamp
+  local in n sid f msg h r=() stamp last
   [ -n "${CRSS_SUGGEST_PUSH:-}" ] && [ -n "${TMUX_PANE:-}" ] && in=$(cat) && f=$(jf "$in" transcript_path) && [ -f "$f" ] || return 0
   sleep "${CRSS_SUGGEST_WAIT:-10}" # another Stop hook may send the turn on, or a reply may already be there
   n=$(tm display-message -p -t "$TMUX_PANE" '#S'); n=${n#ah_}
@@ -721,10 +721,11 @@ suggest_push() {
   valid_name "$n" && [ -n "$sid" ] && [ "$sid" = "$(field "$n" sessionId)" ] || return 0
   records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}" || return 0
   msg=$(records last "$f") && [ -n "$msg" ] || return 0
-  stamp=$CRSS_STATE/$n.suggested; h=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
-  [ "$h" != "$(cat "$stamp" 2>/dev/null)" ] || return 0 # a turn that stopped twice
-  echo "$h" >"$stamp"
+  stamp=$CRSS_STATE/$n.suggested; last=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
+  [ "$last" != "$(cat "$stamp" 2>/dev/null)" ] || return 0 # a turn that stopped twice
+  echo "$last" >"$stamp"
   h=$(helper suggest-next); mapfile -t r < <(python3 "$h" --lane "$CRSS_SUGGEST" <<<"$msg")
+  [ "$last" = "$(cat "$stamp")" ] || return 0 # a later turn ended while the model wrote
   read -ra h <<<"$CRSS_SUGGEST_PUSH"
   "${h[@]}" "$n" "${r[@]}" # no replies: the command clears what it showed for the last turn
 }
