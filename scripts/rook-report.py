@@ -211,13 +211,32 @@ def ask_cells():
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
 
+# A padded MM-DD, or YYYY-MM-DD, not part of a longer number, id or path.
+DATE_CELL_RE = re.compile(r"(?<![\w/.-])(?:(\d{4})-)?(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\w/]|-\d)")
+# "items 10-12" and "PR 11-20" are ranges, not dates.
+RANGE_WORD_RE = re.compile(r"(?:\b(?:prs?|items?|steps?|rows?|lines?|pages?|asks?|parts?|tests?|phases?)|#)\s*$", re.I)
+
+
 def asks():
     """Rows of ASKS.md: (line_no, id, date, words, owner, owed, state_text, last_update_ts)."""
     rows = []
     for i, c, status in ask_cells():
         c = c + [""] * (6 - len(c))  # short rows still count
-        dates = re.findall(r"\b(1[0-2]|0?[1-9])-(0[1-9]|[12]\d|3[01])\b", " ".join(c))
-        ts = [t for t in (mmdd_to_ts(a, b) for a, b in dates) if t]
+        ts = []
+        for cell in c:
+            for m in DATE_CELL_RE.finditer(cell):
+                if not m.group(1) and RANGE_WORD_RE.search(cell[max(0, m.start() - 12):m.start()]):
+                    continue
+                y, mo, d = m.group(1), m.group(2), m.group(3)
+                try:
+                    if y:
+                        t = datetime(int(y), int(mo), int(d), tzinfo=timezone.utc).timestamp()
+                    else:
+                        t = mmdd_to_ts(mo, d)
+                except ValueError:
+                    continue
+                if t is not None and t <= NOW + 86400:  # a due date ahead is not an update
+                    ts.append(t)
         rows.append(dict(line=i, id=c[0], date=c[1], words=c[2], owner=c[3], owed=c[4],
                          state=" | ".join(c[5:]), last=max(ts) if ts else None, status=status))
     return rows

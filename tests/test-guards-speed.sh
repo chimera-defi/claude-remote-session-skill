@@ -8,7 +8,11 @@ fail=0
 within() { # name guard json
   local name=$1 script=$2 json=$3 rc
   rc=$(printf '%s' "$json" | timeout 2 python3 "$G/$script" >/dev/null 2>&1; echo $?)
-  if [ "$rc" = 124 ]; then echo "FAIL $name: over 2 s"; fail=1; fi
+  case $rc in
+    0|2) ;;  # allowed or refused
+    124) echo "FAIL $name: over 2 s"; fail=1 ;;
+    *) echo "FAIL $name: exit $rc"; fail=1 ;;
+  esac
 }
 jcmd() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1"; }
 
