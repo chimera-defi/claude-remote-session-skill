@@ -16,6 +16,9 @@ out=$(CRSS_STATE="$T/state" CRSS_CONFIG="$T/none" CRSS_TMUX="$T/tmux" timeout 20
 case "$out" in *"no such session: swarm-status (did you mean: swarm-status-1224b?)"*) ;; *) echo "FAIL prefix: $out"; fail=1 ;; esac
 out=$(CRSS_STATE="$T/state" CRSS_CONFIG="$T/none" CRSS_TMUX="$T/tmux" timeout 20 bash "$ROOT/scripts/crss.sh" send nosuch hi </dev/null 2>&1)
 [ "$out" = "crss: no such session: nosuch" ] || { echo "FAIL miss: $out"; fail=1; }
+# a dated name whose session was replaced points at the same name with another date
+out=$(CRSS_STATE="$T/state" CRSS_CONFIG="$T/none" CRSS_TMUX="$T/tmux" timeout 20 bash "$ROOT/scripts/crss.sh" send swarm-status-1101 hi </dev/null 2>&1)
+case "$out" in *"no such session: swarm-status-1101 (did you mean: swarm-status-1224b?)"*) ;; *) echo "FAIL date: $out"; fail=1 ;; esac
 # an ah_* tmux session without an env file is a hint for a prefix, not for its own exact name
 out=$(CRSS_STATE="$T/state" CRSS_CONFIG="$T/none" CRSS_TMUX="$T/tmux" timeout 20 bash "$ROOT/scripts/crss.sh" up foo </dev/null 2>&1)
 [ "$out" = "crss: no such session: foo" ] || { echo "FAIL self: $out"; fail=1; }
