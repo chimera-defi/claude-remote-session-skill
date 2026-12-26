@@ -10,6 +10,7 @@
   ended FILE               exit 0 when the turn is over: the last real message is an assistant one with stop_reason end_turn
   last FILE                text of the answer that ended the turn; exit 1 while the turn is not over
   usage FILE               TIME TOKENS TTL (tabs): last real message, context of the last answer, its cache life
+  pane                     a captured pane (tmux -p -e, on stdin) as plain text, without the reply Claude suggests in its input box
   trust DIR                accept the folder-trust dialog for DIR in ~/.claude.json
 """
 import calendar, json, os, re, signal, subprocess, sys, tempfile, time
@@ -304,8 +305,41 @@ def cmd_trust(folder):
     return 1
 
 
+# --- pane ---
+
+CODE = re.compile(r"\x1b\[([0-9;:?]*)([A-Za-z])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|([^\x1b]+|\x1b)")
+
+
+def undim(line, dim):
+    """(the line without colour codes, the same without its dim text, whether dim is still on at its end)."""
+    whole = kept = ""
+    for codes, end, chars in CODE.findall(line):
+        whole += chars
+        kept += "" if dim else chars
+        if end == "m":
+            for c in re.sub(r"[345]8[;:](5[;:]\d+|2([;:]\d*){3,4})", "38", codes).split(";"):
+                dim = c == "2" or dim and c not in ("", "0", "22")
+    return whole, kept, dim
+
+
+def cmd_pane():
+    """The suggested reply is dim text in the input box: the last line that starts with ❯, down to the box's rule when it wraps."""
+    raw = sys.stdin.buffer.read().decode(errors="replace")
+    raw = re.sub(r"\x1b\[7m([^\x1b\n])\x1b\[(0;|27;)?2m", "\x1b[2m\\1", raw)  # the cursor sits on its first letter
+    lines, dim = [], False
+    for line in raw.split("\n"):
+        whole, kept, dim = undim(line, dim)
+        lines.append((whole, kept))
+    out = [whole for whole, _ in lines]
+    at = next((i for i in reversed(range(len(out))) if out[i].startswith("❯")), None)
+    if at is not None and lines[at][1].startswith("❯"):  # a prompt that is dim itself: a dimmed line, not a suggestion
+        end = next((i for i in range(at + 1, len(out)) if out[i].startswith("─")), at + 1)
+        out[at:end] = [kept for _, kept in lines[at:end]]
+    print("\n".join(out), end="")
+
+
 COMMANDS = {"index": cmd_index, "live": cmd_live, "live-sid": cmd_live_sid, "others": cmd_others, "title": cmd_title,
-            "ended": cmd_ended, "last": cmd_last, "usage": cmd_usage, "trust": cmd_trust}
+            "ended": cmd_ended, "last": cmd_last, "usage": cmd_usage, "pane": cmd_pane, "trust": cmd_trust}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
