@@ -8,7 +8,7 @@ from _hook import deny, payload, shell_cmd
 MSG = "pattern-kill blocked: record the PID at start and kill only that PID (no pkill -f, killall, or pgrep | xargs kill)"
 LEX = re.compile(r"""(?P<sp>[ \t\r]+)|(?P<arith>\$?\(\((?:[^()\n;]|\([^()\n;]*\))*\)\))|(?P<op>\d*[<>]&[\d-]*|&>>?|<<<|<<-?|\d*>>|\|\||&&|\|&|;;|\d*[<>]|[;&|\n()])"""
                  r"""|'(?P<sq>[^']*)'?|"(?P<dq>(?:\\.|\$\((?:[^()]|\([^()]*\))*\)|[^"\\])*)"?|`(?P<bq>[^`]*)`?|\\(?P<esc>.)"""
-                 r"""|(?P<w>(?:\$\{[^}\n]*\}|\{\}|[^\s'"`\\;&|(){}<>\d]|\d+(?![\d<>]))+|\d+)|(?P<brace>[{}])|.""", re.S)
+                 r"""|(?P<w>(?:\$\{[^}\n]{0,200}\}|\{\}|[^\s'"`\\;&|(){}<>\d]|\d+(?![\d<>]))+|\d+)|(?P<brace>[{}])|.""", re.S)
 ENDS = {";", ";;", "&", "&&", "||", "\n"}
 PIPES = {"|", "|&"}
 KEYWORDS = {"!", "if", "then", "else", "elif", "do", "while", "until", "{", "}"}
@@ -130,7 +130,7 @@ def script_of(name, args):
     if name == "eval":
         return " ".join(args)
     if name == "trap":
-        return " ".join(args[:1])
+        return " ".join([a for a in args if a != "--"][:1])
     if name == "ssh":
         i = 0
         while i < len(args) and args[i][:1] == "-":
@@ -139,8 +139,29 @@ def script_of(name, args):
     return ""
 
 
+def commands(script):
+    """The words of each simple command in a script."""
+    out = [[]]
+    for kind, t, _ in lex(script):
+        if kind == "op" and (t in ENDS or t in PIPES):
+            out.append([])
+        else:
+            out[-1].append(t)
+    return out
+
+
+def receiver(words):
+    """The command an unquoted substitution after these words lands in: kill for sh -c "kill "$(...)"" too."""
+    i, _ = command_at(words)
+    script = "" if i is None else script_of(words[i].rsplit("/", 1)[-1], words[i + 1:])
+    if not script or not script.endswith(words[-1]):  # sh -c "kill $PID" $(...): only an argument of the script
+        return name_of(words)
+    return name_of(commands(script)[-1])
+
+
 def loop_kill(toks):
     """True when pgrep feeds a `while read` or `for` loop that runs kill. One pass, so a long command stays fast."""
+    loops, kills, after = 0, False, False  # open loops; kill in one; just after its done, where < <(pgrep x) feeds it
     seen = piped = False  # pgrep in this pipeline; a pipe after it
     names = False  # in the word list of a for loop
     depth, start = 0, True  # loops open since that pipe; is this word in command position
@@ -148,6 +169,17 @@ def loop_kill(toks):
         if t == "\n" and start:  # a pipeline goes on after a trailing |
             continue
         word = t.rsplit("/", 1)[-1]
+        pgrep = start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*pgrep\b", s) for s in inner)
+        if after and pgrep:
+            return True
+        if start and t in LOOPS:
+            loops += 1
+        elif start and t == "done":
+            loops, after, kills = max(loops - 1, 0), kills, kills and loops > 1
+        elif t in ENDS or t in PIPES:
+            after = False
+        elif loops and start and word == "kill" and not probe([w for w, _ in toks[i + 1:i + 3]]):
+            kills = True
         if depth:
             if start and t in LOOPS:
                 depth += 1
@@ -156,7 +188,7 @@ def loop_kill(toks):
                 piped = False
             elif start and word == "kill" and not probe([w for w, _ in toks[i + 1:i + 3]]):
                 return True
-        elif names and (start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*pgrep\b", s) for s in inner)):
+        elif names and pgrep:
             depth, names = 1, False
         elif start and t == "for":
             names = True
@@ -168,7 +200,8 @@ def loop_kill(toks):
             seen = True
         elif piped and start and t == "while" and "read" in [w for w, _ in toks[i + 1:i + 3]]:
             depth = 1
-        start = t in OPENS or start and t[:1] == "-"  # sudo -n kill
+        # still the same command after sudo -n, x=1, timeout 5
+        start = t in OPENS or start and bool(word in WRAPPERS or t[:1] == "-" or ASSIGN.match(t) or NUMBER.match(t))
     return False
 
 
@@ -180,6 +213,7 @@ def pattern_kill(cmd, level=0, under=""):
     if loop_kill([(t, inner) for _, t, inner in toks]):
         return True
     stack, words, piped, target = [], [], False, False  # target: this word is a redirection's file
+    bodies = []  # heredocs of this pipeline: cat <<EOF | bash
 
     def runs():
         i, xargs = command_at(words)
@@ -188,11 +222,15 @@ def pattern_kill(cmd, level=0, under=""):
         name, args = words[i].rsplit("/", 1)[-1], words[i + 1:]
         if name in ("pkill", "killall") and not no_pattern(args):
             return True
-        if name == "pgrep" and "kill" in (under, *(name_of(w) for w, _ in stack[-1:])):
+        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _ in stack[-1:])):
             return True
         if name == "kill" and xargs and piped and not probe(args):
             return True
+        if bodies and (name in SHELLS or name == "ssh") and any(pattern_kill(b, level + 1) for b in bodies):
+            return True
         script = script_of(name, args)
+        if xargs and piped and name in SHELLS and any(name_of(c) == "kill" for c in commands(script)):
+            return True
         return bool(script) and pattern_kill(script, level + 1)
 
     for kind, t, inner in toks + [("op", "\n", [])]:
@@ -200,6 +238,7 @@ def pattern_kill(cmd, level=0, under=""):
             if isinstance(inner, tuple):
                 body, plain = inner
                 name = name_of(words)
+                bodies.append(body)
                 inner = [body] if name in SHELLS or name == "ssh" else [] if plain else substitutions(body)
             if any(pattern_kill(s, level + 1, name_of(words)) for s in inner):
                 return True
@@ -225,6 +264,7 @@ def pattern_kill(cmd, level=0, under=""):
             if runs():
                 return True
             piped = t in PIPES and (piped or name_of(words) == "pgrep")
+            bodies = bodies if t in PIPES else []
             words = []
         else:
             target = t if "&" not in t or t[0] == "&" else False

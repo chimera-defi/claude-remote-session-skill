@@ -26,7 +26,7 @@ long=$(for _ in $(seq 2000); do printf 'swarm add /tmp/x/briefs/b.md '; done)
 within brief-format brief-format-lint.py "$(jcmd "$long")"
 
 within pattern-kill-digits pattern-kill-guard.py "$(jcmd "echo pkill $(printf '1%.0s' {1..60000})")"
-for bit in '((' '((x(y)' '$(' '\"$(a(b)' "\`" '((a)' 'for p in $(' 'cat <<E ' "'"; do
+for bit in '((' '((x(y)' '$(' '\"$(a(b)' "\`" '((a)' 'for p in $(' 'cat <<E ' "'" '${' 'cat <<E | bash '; do
   within "pattern-kill $bit" pattern-kill-guard.py "$(jcmd "echo pkill $(for _ in {1..4000}; do printf '%s ' "$bit"; done)")"
 done
 

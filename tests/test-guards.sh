@@ -84,6 +84,18 @@ for p in $(pgrep -f x); do kill $p; done
 for p in `pgrep x`\ndo\nsudo -n kill $p\ndone
 pgrep x | while read p; do sudo -n kill $p; done
 sudo --user root pkill x
+x=1 pgrep x | while read p; do kill $p; done
+setsid pgrep x | while read p; do kill $p; done
+timeout 5 pgrep x | while read p; do nice -n 5 kill $p; done
+sh -c \"kill \"$(pgrep x)\"\"
+eval \"kill \"$(pgrep x)\"\"
+eval \"cd /x; kill \"$(pgrep x)\"\"
+while read p; do kill \"$p\"; done < <(pgrep -f x)
+while read p; do kill $p; done <<< \"$(pgrep x)\"
+cat <<EOF | bash\npkill -f x\nEOF
+cat <<'EOF' | ssh host sudo bash\npkill -f x\nEOF
+pgrep x | xargs -I{} sh -c 'kill {}'
+trap -- 'pkill -f x' EXIT
 E
 while IFS= read -r c; do run "kill-named: $c" allow pattern-kill-guard.py "$(jcmd "$c")"; done <<'E'
 rg pkill hooks/
@@ -108,6 +120,15 @@ tools=(pkill pgrep\nkillall); echo a
 echo \"pgrep\" | while read l; do kill $l; done
 cat <<EOF\n\tEOF\npkill x\nEOF
 for p in $(pgrep -f x); do echo $p; done; kill $PID
+x=1 pgrep x | while read p; do echo $p; done; kill $PID
+sh -c \"kill $PID\" $(pgrep x)
+sh -c \"echo \"$(pgrep x)\"\"
+eval \"kill $PID; echo \"$(pgrep x)\"\"
+while read p; do echo $p; done < <(pgrep x); kill $PID
+while read p; do kill $p; done <pids; pgrep x
+cat <<EOF | tee brief.md\npkill -f x\nEOF
+cat <<EOF >brief.md\npkill -f x\nEOF\nbash run.sh
+pgrep x | xargs sh -c 'echo $1; kill -0 $1' _
 E
 
 # commit-trailer-guard
