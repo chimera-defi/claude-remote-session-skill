@@ -713,7 +713,7 @@ cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
 # suggest --push: a Stop hook (async) that sends reply choices for a pinned session or one the operator is
 # talking to from the Claude app, which draws no suggestion. Prints nothing and exits 0 whatever happens.
 suggest_push() {
-  local in n sid f how msg h r stamp now
+  local in n sid f how msg h r stamp now old
   [ -n "${CRSS_SUGGEST_PUSH:-}" ] && [ -n "${TMUX_PANE:-}" ] && in=$(cat) && f=$(jf "$in" transcript_path) && [ -f "$f" ] || return 0
   sleep "${CRSS_SUGGEST_WAIT:-10}" # another Stop hook may send the turn on, or a reply may already be there
   n=$(tm display-message -p -t "$TMUX_PANE" '#S'); n=${n#ah_}
@@ -725,9 +725,9 @@ suggest_push() {
   stamp=$CRSS_STATE/$n.suggested; now=$(date +%s); h=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
   [ "$h" != "$(cat "$stamp" 2>/dev/null)" ] || return 0 # a turn that stopped twice
   [ "$how" = turn ] || [ $((now - $(stat -c %Y "$stamp" 2>/dev/null || echo 0))) -ge $((${CRSS_SUGGEST_GAP_MIN:-10} * 60)) ] || return 0
-  echo "$h" >"$stamp"
+  old=$(cat "$stamp" 2>/dev/null); echo "$h" >"$stamp"
   h=$(helper suggest-next); mapfile -t r < <(python3 "$h" --lane "$CRSS_SUGGEST" <<<"$msg")
-  [ ${#r[@]} -ge 2 ] || return 0
+  [ ${#r[@]} -ge 2 ] || { if [ -n "$old" ]; then echo "$old" >"$stamp"; else rm -f "$stamp"; fi; return 0; }
   read -ra h <<<"$CRSS_SUGGEST_PUSH"
   "${h[@]}" "$n" "${r[@]}"
 }
