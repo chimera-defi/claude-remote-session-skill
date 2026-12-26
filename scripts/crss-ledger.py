@@ -174,16 +174,13 @@ def show_all(args, records):
     hits = []
     for r in records:
         cells = ask_cells(r)
-        if cells is None or (args.id and not id_match(cells[0], args.id)) or not owner_match(cells[3], args.owner):
+        if cells is None or not id_match(cells[0], args.id) or not owner_match(cells[3], args.owner):
             continue
         hits.append((bool(r.get("open_status")), cells))
     if not hits:
-        if args.id:
-            owner = f" matching owner {cut(args.owner, 40)}" if args.owner else ""
-            print(f"crss asks: no ask with id {cut(args.id, 40)}{owner} in ASKS_OPEN.json (open or closed)", file=sys.stderr)
-            return 1
-        print("(no ask matches)")
-        return 0
+        owner = f" matching owner {cut(args.owner, 40)}" if args.owner else ""
+        print(f"crss asks: no ask with id {cut(args.id, 40)}{owner} in ASKS_OPEN.json (open or closed)", file=sys.stderr)
+        return 1
     for i, (is_open, c) in enumerate(hits):
         if i:
             print()
@@ -214,6 +211,9 @@ def cmd_asks(args):
     if older_than(first.get("source_sha256"), LEDGER / "ASKS.md"):
         print("crss asks: ASKS_OPEN.json is older than ASKS.md; rows may be missing or closed (run asks-open)", file=sys.stderr)
     if args.all:
+        if not args.id:   # every row of the ledger would flood a session
+            print("crss asks: --all needs --id", file=sys.stderr)
+            return 2
         return show_all(args, records)
     rows = []
     for r in records:

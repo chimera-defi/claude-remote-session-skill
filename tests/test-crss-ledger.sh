@@ -154,6 +154,8 @@ no "asks --all long ask not full" "$long"
 LAUNCHER_LEDGER=$T/all run asks --id 600 --all --owner rook
 chk "asks --all honours owner" 0 "ask: dup closed ask"
 no "asks --all owner hides other" "first open ask"
+LAUNCHER_LEDGER=$T/all run asks --all
+chk "asks --all without --id is refused" 2 "--all needs --id"
 mv "$T/led/ASKS_OPEN.json" "$T/led/ASKS_OPEN.good"
 run asks --open
 chk "asks missing snapshot exits 1" 1 "run asks-open"
