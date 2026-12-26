@@ -37,6 +37,23 @@ ok "$rc" 2 "send to a dialog exits 2"
 has "$out" "waiting on a dialog" "send to a dialog explains why"
 grep -qE 'paste-buffer|load-buffer|send-keys' "$FAKE_TM_LOG" && { echo "FAIL send to a dialog touched the pane"; fail=1; }
 
+make_env; rm -f "$HOME/.claude/sessions/$PANE.json"; : >"$FAKE_TM_LOG"
+out=$("$C" send s hi 2>&1); rc=$?
+ok "$rc" 2 "send with no live claude exits 2"
+has "$out" "has no live claude yet" "send with no live claude explains why"
+grep -qE 'paste-buffer|load-buffer|send-keys' "$FAKE_TM_LOG" && { echo "FAIL send with no live claude touched the pane"; fail=1; }
+
+make_env; rec waiting; : >"$FAKE_TM_LOG"
+out=$(timeout 5 "$C" wait s --timeout 30 2>&1); rc=$?
+ok "$rc" 2 "wait on a dialog settles with exit 2"
+ok "$out" "s waiting" "wait on a dialog reports waiting"
+
+make_env; rec waiting; : >"$FAKE_TM_LOG"
+out=$(timeout 5 "$C" restart s 2>&1); rc=$?
+ok "$rc" 0 "restart skips a dialog session"
+ok "$out" "s: skipped, waiting on a dialog" "restart says why it skipped a dialog"
+grep -qE 'paste-buffer|load-buffer|send-keys|kill-session' "$FAKE_TM_LOG" && { echo "FAIL restart on a dialog touched the pane"; fail=1; }
+
 make_env; rec busy; : >"$FAKE_TM_LOG"
 out=$(FAKE_TM_FAIL_PASTE=1 "$C" send s hi 2>&1); rc=$?
 ok "$rc" 2 "send paste failure exits 2"
@@ -57,7 +74,7 @@ ok "$rc" 2 "precompact draft refusal exits 2"
 has "$out" "input box is not empty" "precompact refuses a typed draft before pasting"
 grep -qE 'paste-buffer|load-buffer|send-keys' "$FAKE_TM_LOG" && { echo "FAIL precompact touched a draft"; fail=1; }
 rm -rf "$HOME/.claude/projects/p"
-make_env; rec busy; : >"$FAKE_TM_LOG"
+make_env; rec busy; : >"$FAKE_TM_LOG"; echo brief >"$CRSS_STATE/s.brief"
 out=$("$C" reap s 2>&1); rc=$?
 ok "$rc" 1 "reap busy exits 1"
 has "$out" "s is busy (use --force)" "reap busy explains why"
@@ -67,6 +84,7 @@ out=$("$C" reap s --force 2>&1); rc=$?
 ok "$rc" 0 "reap busy --force exits 0"
 has "$out" "s: reaped" "reap --force reports the reap"
 [ ! -e "$CRSS_STATE/s.env" ] || { echo "FAIL reap --force kept the env file"; fail=1; }
+[ ! -e "$CRSS_STATE/s.brief" ] || { echo "FAIL reap --force kept the brief file"; fail=1; }
 grep -q '^kill-session$' "$FAKE_TM_LOG" || { echo "FAIL reap --force did not kill the session"; fail=1; }
 
 [ "$fail" = 0 ] && { echo "test-coverage-gaps: PASS"; exit 0; }
