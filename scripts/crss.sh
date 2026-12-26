@@ -55,8 +55,20 @@ git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.s
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,199}$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
-need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1"; }
-known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
+nosess_hint() { # " (did you mean: NAME?)" when real session names start with the typed name; else nothing
+  valid_name "$1" || return 0
+  local f b n out=""
+  for f in "$CRSS_STATE/$1"*.env; do [ -f "$f" ] && [ ! -L "$f" ] || continue; b=${f##*/}; out+=" ${b%.env}"; done
+  while IFS= read -r n; do # ah_* sessions without an env file are sessions too
+    n=${n#ah_}; valid_name "$n" || continue
+    case " $out " in *" $n "*) continue ;; esac
+    if [ -L "$(envf "$n")" ]; then continue; fi # a symlinked state file is no session
+    out+=" $n"
+  done < <(tm list-sessions -F '#S' 2>/dev/null | grep "^ah_$1")
+  if [ -n "$out" ]; then printf ' (did you mean:%s?)' "$out"; fi
+}
+need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1$(nosess_hint "$1")"; }
+known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1$(nosess_hint "$1")" >&2; return 2; }; } # also ah_* sessions without an env file
 # One env file is edited by more than one crss at a time: the pane's sid poller rewrites SID= every
 # minute while reap marks REAPED= and up clears it. A bare sed -i renames over whoever renamed last,
 # so that edit is lost and the state file keeps the stale line. Every edit and removal runs under the
@@ -937,7 +949,7 @@ cmd_ls() {
       [ "$d" = - ] || e+=", pid ${d/:/ }"; printf '%-16s %-5s %-10s %.8s %s %s [%s]\n' - "$b" "$c" "$a" "$f" "${g:--}" "$e"
     done <<<"$orows"
   fi
-  for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a" >&2; rc=2; }; done # a typo is not an empty fleet
+  for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a$(nosess_hint "$a")" >&2; rc=2; }; done # a typo is not an empty fleet
   return "$rc"
 }
 cmd_peek() { # exit 2 when there is no such session
