@@ -74,6 +74,7 @@ link() {  # name -> crss-compat
   return 0
 }
 one "$ROOT/scripts/crss.sh" "$BIN/crss" 755
+one "$ROOT/scripts/bus-audit.py" "$BIN/bus-audit" 755
 one "$ROOT/scripts/crss-ledger.py" "$BIN/crss-ledger" 755
 one "$ROOT/scripts/costate" "$BIN/costate" 755
 one "$ROOT/scripts/coland" "$BIN/coland" 755

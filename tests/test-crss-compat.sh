@@ -2,6 +2,7 @@
 # Unit tests for scripts/crss-compat.sh, the old command names, against a stub crss:
 # no tmux, no sessions, no model. The stub logs its argv and answers `ls --json`.
 set -uo pipefail
+export CRSS_NO_BUS_MIRROR=1 # never post test sends to a real bus
 # shellcheck disable=SC1090,SC1091
 . "$(dirname "$0")/lib/no-live-model.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

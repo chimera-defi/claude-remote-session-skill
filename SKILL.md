@@ -31,7 +31,7 @@ crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min id
 crss reap NAME [--force] [--why TEXT]
 crss gc [--reap --days N]        # list down sessions with transcript age and worktree state; --reap removes only those idle over N days (dirty or unpushed worktrees kept)
 crss review BRANCH               # queue a swarm review brief for a branch checked out in a worktree and ahead of its base
-crss fable --uses [--since D] [--file F]  # fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
+crss fable --uses [--since D] [--file F]  # fable-usage.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]      # print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   # open rows from launcher-ledger/TASKS.tsv or TASKS.md (~3 KB, not the whole file)
 crss asks --open [--owner X] [--id N|6xx] [--limit N]   # open asks from ASKS_OPEN.json

@@ -26,7 +26,7 @@ crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNV
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME|PATH [--force] [--why TEXT]   kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); a NAME that is no crss session drops the swarm job when it is a swarm job id (--why, default operator: crss reap); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
 crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; the crss-up unit retries sessions crss reap marked but kept)
-crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
+crss fable --uses [--since D] [--file F]   fable-usage.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
 crss asks --open [--owner X] [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
@@ -45,14 +45,30 @@ CRSS_NAMES=auto|plain (spawn; default auto): Claude titles the session itself, o
 H
 }
 die() { echo "crss: $*" >&2; exit 1; }
+fifo_open() { # FILE: a named pipe that would block its reader open forever without a writer; already-open fds pass
+  case $1 in /dev/stdin | /dev/fd/* | /proc/self/fd/*) return 1 ;; esac
+  [ -p "$1" ]
+}
 tm() { $CRSS_TMUX "$@"; }
 # showUntrackedFiles: with "no" in any config, status and worktree remove see new files as clean and delete them
 git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false -c status.showUntrackedFiles=normal "$@"; } # never run repo config hooks/helpers while scanning
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,199}$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
-need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1"; }
-known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
+nosess_hint() { # " (did you mean: NAME?)" when real session names start with the typed name; else nothing
+  valid_name "$1" || return 0
+  local f b n out=""
+  for f in "$CRSS_STATE/$1"*.env; do [ -f "$f" ] && [ ! -L "$f" ] || continue; b=${f##*/}; out+=" ${b%.env}"; done
+  while IFS= read -r n; do # ah_* sessions without an env file are sessions too
+    n=${n#ah_}; valid_name "$n" || continue
+    case " $out " in *" $n "*) continue ;; esac
+    if [ -L "$(envf "$n")" ]; then continue; fi # a symlinked state file is no session
+    out+=" $n"
+  done < <(tm list-sessions -F '#S' 2>/dev/null | grep "^ah_$1")
+  if [ -n "$out" ]; then printf ' (did you mean:%s?)' "$out"; fi
+}
+need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1$(nosess_hint "$1")"; }
+known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1$(nosess_hint "$1")" >&2; return 2; }; } # also ah_* sessions without an env file
 # One env file is edited by more than one crss at a time: the pane's sid poller rewrites SID= every
 # minute while reap marks REAPED= and up clears it. A bare sed -i renames over whoever renamed last,
 # so that edit is lost and the state file keeps the stale line. Every edit and removal runs under the
@@ -526,13 +542,14 @@ cmd_spawn() {
   while [ $# -gt 0 ]; do
     case $1 in --model | --effort | --title | --brief | --lane) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
     case $1 in --model | --effort | --brief | --lane) [[ $2 != -* ]] || die "$1 needs a value" ;; esac
+    case $1 in --model | --effort | --title | --lane) [ -n "$2" ] || die "$1 needs a value" ;; esac
     case $1 in
       --model) model=$2; shift 2 ;;
       --effort) effort=$2; shift 2 ;;
       --title) title=$2; shift 2 ;;
       --worktree) wt=1; shift ;;
       --code-mode) cm=1; shift ;;
-      --brief) brief=$2; { [ -r "$brief" ] && [ ! -d "$brief" ]; } || die "cannot read $brief"; shift 2 ;;
+      --brief) brief=$2; { [ -r "$brief" ] && [ ! -d "$brief" ] && ! fifo_open "$brief"; } || die "cannot read $brief"; shift 2 ;;
       --via-swarm) via=1; shift ;;
       --wait) vwait=1; shift ;;
       --lane) lane=$2; shift 2 ;;
@@ -932,7 +949,7 @@ cmd_ls() {
       [ "$d" = - ] || e+=", pid ${d/:/ }"; printf '%-16s %-5s %-10s %.8s %s %s [%s]\n' - "$b" "$c" "$a" "$f" "${g:--}" "$e"
     done <<<"$orows"
   fi
-  for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a" >&2; rc=2; }; done # a typo is not an empty fleet
+  for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a$(nosess_hint "$a")" >&2; rc=2; }; done # a typo is not an empty fleet
   return "$rc"
 }
 cmd_peek() { # exit 2 when there is no such session
@@ -1093,34 +1110,24 @@ mailbox_registered() { # NAME: a mailbox of this name is in the mailbox watcher'
   jq -e --arg n "$1" 'any(.mailboxes[]?; type == "object" and .mailbox == $n)' "$f" >/dev/null 2>&1
 }
 
-# keep a bus row of a send to a registered mailbox. It is posted once the outcome is known: with ack when the
-# message was delivered or queued, so mailbox-watch does not deliver it again; open when it was refused, as the
-# copy the recipient still has to read. Never changes the result of the send
-bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [ack]
-  local m t k=note s out mid
-  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] && [[ ${3##*/} != mailbox-watch-* ]] || return 0
-  m=$(<"$2"); [[ ! $m =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] || return 0 # a slash command is for the TUI
-  mailbox_registered "$1" && command -v bus >/dev/null 2>&1 && ! watcher_send || return 0
-  m=${m%"${m##*[![:space:]]}"}; [[ $m != *\? ]] || k=question
-  t=$m; [ -z "${3:-}" ] || t="$(readlink -f -- "$3" 2>/dev/null || printf %s "$3"): $m" # the file may be gone when the row is read
-  [ ${#t} -le 4000 ] || t="${t:0:3900} ... [truncated]"
+# Only registered mailboxes can receive an open row for later delivery.
+bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
+  local s out route=audit helper=${SELF%/*}/bus-audit
+  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] && [[ ${3##*/} != mailbox-watch-* ]] && command -v bus >/dev/null 2>&1 || return 0
+  [[ ! $(<"$2") =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] && ! watcher_send || return 0
+  mailbox_registered "$1" && route=registered
   s=${BUS_SENDER:-${CRSS_NAME:-$(caller)}}
   if [[ $s =~ $UUID ]]; then # a conversation id: the recipient replies to a session name
     out=$(grep -lxF -- "SID=$s" "$CRSS_STATE"/*.env 2>/dev/null | head -n1 || true); out=${out##*/}; s=${out:-$s}; s=${s%.env}
   fi
-  s=${s//[^A-Za-z0-9._-]/-}
-  # a hung bus must not hold the send back
-  out=$(BUS_SENDER=${s:-crss} timeout 10 bus post "$1" "$t" "$k" 2>/dev/null) || { echo "crss: no bus row for this send" >&2; return 0; }
-  echo "bus #$(jq -r '.sequence // "?"' <<<"$out" 2>/dev/null || echo '?')" >&2
-  [ "${4:-}" != ack ] || { mid=$(jq -re .message_id <<<"$out" 2>/dev/null) &&
-    timeout 10 bus ack "$(jq -r --arg d "$1" '.recipient // $d' <<<"$out")" "$mid" "crss send delivered" >/dev/null 2>&1; } ||
-    echo "crss: bus row not acked; mailbox-watch may wake $1 again" >&2
+  [ -x "$helper" ] || helper=$helper.py
+  BUS_SENDER=${s:-crss} python3 "$helper" "$route" "$1" "${4:-refused}" "$3" <"$2" >/dev/null || return 0
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline orig=("$@")
+  local n=${1:-} argc=$# f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline orig=("$@")
   if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
-  known "$n" || return 2
+  [ $# -gt 0 ] || { known "$n"; return 2; }
   shift
   while [ $# -gt 0 ]; do
     case $1 in
@@ -1135,12 +1142,13 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   done
   [ -n "$f" ] || [ $# -gt 0 ] || { echo "crss: usage: crss send NAME (TEXT... | --file F)" >&2; return 2; }
   [ -z "$f" ] || [ $# -eq 0 ] || { echo "crss: send: --file takes no TEXT" >&2; return 2; }
-  # a lone help flag is a caller looking for usage, not a message: typing it would wake the session for nothing
-  case "$*" in --help | -h) echo "crss: usage: crss send NAME (TEXT... | --file F); nothing sent" >&2; return 2 ;; esac
-  [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "crss: cannot read $f" >&2; return 2; }
+  # `send NAME --help` is a caller looking for usage, not a message: typing it would wake the session for nothing
+  case "$argc:$*" in 2:--help | 2:-h) echo "crss: usage: crss send NAME (TEXT... | --file F); nothing sent" >&2; return 2 ;; esac
+  [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ] && ! fifo_open "$f"; } || { echo "crss: cannot read $f" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
   if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
+  known "$n" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
   tm has-session -t "=ah_$n" 2>/dev/null || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is down (crss up $n)" >&2; return 2; }
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
   # no record means claude is starting or backing off: the text would sit in the terminal for the next launch
@@ -1164,8 +1172,8 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
     return 2
   fi
-  acked() { bus_mirror "$n" "$tmp" "$f" ack; } # only once delivery is seen: an acked row is never re-delivered
-  case $before in busy | shell) acked; echo "queued (session $before)"; return 0 ;; esac
+  acked() { bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; } # only once delivery is seen: an acked row is never re-delivered
+  case $before in busy | shell) acked queued; echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }
   follow "$sid0"
@@ -1184,7 +1192,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
     sleep 0.25
   done
-  bus_mirror "$n" "$tmp" "$f" # left open: the recipient still has to read it
+  bus_mirror "$n" "$tmp" "$f" unverified
   echo "UNVERIFIED: status stayed $(flat "$before")"; return 1
 }
 
@@ -1594,7 +1602,7 @@ PY
 cmd_lint_brief() {
   local f=${1:-} cl rc=0
   [ $# -eq 1 ] || die "lint-brief: usage: crss lint-brief FILE"
-  [ -r "$f" ] && [ ! -d "$f" ] || die "lint-brief: cannot read $f"
+  [ -r "$f" ] && [ ! -d "$f" ] && ! fifo_open "$f" || die "lint-brief: cannot read $f"
   command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "lint-brief: swarm CLI not found (set CRSS_SWARM)"
   swarm_cli lint-brief "$f" || rc=$?
   if [ -n "${CRSS_CARD_LINT:-}" ]; then cl=$CRSS_CARD_LINT
@@ -1629,7 +1637,10 @@ cmd_fable() {
     esac
   done
   [ $uses -eq 1 ] || die "fable: usage: crss fable --uses [--since D] [--file F]"
-  [ -n "$file" ] || file=$(dirname "$cfg")/fable-ledger.md
+  if [ -z "$file" ]; then # default fable-usage.md, else the only fable-*.md beside the config
+    file=$(dirname "$cfg")/fable-usage.md
+    if [ ! -f "$file" ]; then local -a alt=("$(dirname "$cfg")"/fable-*.md); [ "${#alt[@]}" -ne 1 ] || [ ! -f "${alt[0]}" ] || file=${alt[0]}; fi
+  fi
   [ -f "$file" ] || die "fable: no ledger at $file"
   CRSS_NOW="${CRSS_NOW:-}" python3 - "$file" "$since" <<'PY'
 import os, re, signal, sys

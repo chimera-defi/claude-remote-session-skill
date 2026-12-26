@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse guard: deny IBKR order submit/stage/cancel/What-If and EXECUTION_APPROVED_HUMAN."""
+"""PreToolUse guard: deny brokerage order submit/stage/cancel/What-If and EXECUTION_APPROVED_HUMAN."""
 import json
 import re
 from _hook import command, deny, payload, tool
@@ -14,7 +14,7 @@ APPROVAL = re.compile(r"EXECUTION_APPROVED_HUMAN", re.I)
 ORDER_HTTP = re.compile(
     r"(?i)(?:-X\s*|--request(?:\s+|=))(?:POST|PUT|DELETE|PATCH)\b[^\n;]*(?:order|what[_-]?if)"
 )
-MSG = "IBKR order submission, staging, cancel, What-If and EXECUTION_APPROVED_HUMAN stay operator-only"
+MSG = "Brokerage order submission, staging, cancel, What-If and EXECUTION_APPROVED_HUMAN stay operator-only"
 
 
 def main():

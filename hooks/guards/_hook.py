@@ -25,6 +25,14 @@ def command(args):
     return c if isinstance(c, str) else ""
 
 
+def shell_cmd(p):
+    """Bash payload -> its command string; None when the tool is not a shell, and the guard returns."""
+    name, args = tool(p)
+    if name and name not in ("Bash", "bash", "Shell"):
+        return None
+    return command(args)
+
+
 def deny(reason):
     sys.stderr.write(reason.strip().splitlines()[0] + "\n")
     raise SystemExit(2)
