@@ -33,7 +33,7 @@ mv "$T/s1.env" "$CRSS_STATE/s1.env"
 
 tmux -L "$SOCK" new-session -d -s ah_cdx -x 80 -y 20 "echo codex-says-done; sleep 600"
 check "no transcript: the pane text is used" wait_for 10 'sug cdx; grep -q codex-says-done "$T/asked" && [ "$rc" = 0 ]'
-# --push, the Stop hook: only for a pinned session or one with a recent prompt from the app
+# --push, the Stop hook: only for a session with a recent prompt from the app
 printf '#!/bin/sh\nfor a; do printf "%%s|" "$a"; done >>%s\n' "$T/pushed" >"$T/fake/push"; chmod +x "$T/fake/push"
 export CRSS_SUGGEST_PUSH="$T/fake/push --x" CRSS_SUGGEST_WAIT=0
 pane=$(tmux -L "$SOCK" display-message -p -t =ah_s1: '#{pane_id}'); sid=${f##*/}; sid=${sid%.jsonl}
@@ -53,16 +53,20 @@ push other-id; check "--push: a one-shot claude inside the session: nothing" [ "
 CRSS_SUGGEST=0 push; check "--push: suggestions off: nothing" [ "$rc/$got" = 0/ ]
 CRSS_SUGGEST_PUSH='' push; check "--push: no command set: nothing" [ "$rc/$got" = 0/ ]
 prompt typed "$now"; say p3 '"end_turn"' text text "Done, not pushed."
-CRSS_SUGGEST_GAP_MIN=08 push; check "--push: open, another prompt since: held by the gap" [ "$rc/$got" = 0/ ]
-CRSS_SUGGEST_GAP_MIN=0 push; check "--push: and sent after it" [ "$got" = "$want" ]
-say p4 '"end_turn"' text text 'Which one?\n1. Push it\n2. Wait\n\ncleaned up: none'
-CRSS_SUGGEST_GAP_MIN=0 push; check "--push: the answer has its own choices: nothing" [ "$got" = "" ]
+push; check "--push: open, another prompt since: replies for this turn too" [ "$got" = "$want" ]
+say p3b '"end_turn"' text text 'Which one?\n1. Push it\n2. Wait\n\ncleaned up: none'
+push; check "--push: an answer with its own numbered replies still counts" [ "$got" = "$want" ]
+cp "$T/fake/claude" "$T/claude.sav"; sed -i "2i echo newer >'$CRSS_STATE/s1.suggested'" "$T/fake/claude"; say p3c '"end_turn"' text text "Done, not pushed."
+push; check "--push: a later turn ended meanwhile: nothing" [ "$rc/$got" = 0/ ]
+ printf '#!/bin/sh\nprintf '"'"'{"result":"NONE","usage":{}}'"'"'\n' >"$T/fake/claude"; say p4 '"end_turn"' text text "All done."
+push; check "--push: nothing to answer: the command runs with no replies" [ "$rc/$got" = "0/--x|s1|" ]
+mv "$T/claude.sav" "$T/fake/claude"
 prompt queued "$now" "$app"; push; check "--push: a new turn began: nothing" [ "$rc/$got" = 0/ ]
 prompt queued 2020-01-01T00:00:00.000Z "$app"; say p5 '"end_turn"' text text "Done, not pushed."
-CRSS_SUGGEST_GAP_MIN=0 push; check "--push: his prompt is old: nothing" [ "$got" = "" ]
-mkdir "$T/pins"; CRSS_PINNED=$T/pins CRSS_SUGGEST_GAP_MIN=0 push; check "--push: a pin file that cannot be read pins nothing here" [ "$got" = "" ]
-"$C" pin s1 >/dev/null; CRSS_SUGGEST_GAP_MIN=0 push; check "--push: pinned: sent" [ "$got" = "$want" ]
-printf '#!/bin/sh\nexit 1\n' >"$T/fake/push"; say p6 '"end_turn"' text text "Done, not pushed."
-CRSS_SUGGEST_GAP_MIN=0 push; check "--push: a failing command still exits 0" [ "$rc/$out" = 0/ ]
+push; check "--push: his prompt is old: nothing" [ "$got" = "" ]
+"$C" pin s1 >/dev/null; push; check "--push: pinned but not open: nothing" [ "$got" = "" ]
+prompt queued "$now" "$app"
+printf '#!/bin/sh\necho ran >>%s; echo noise; exit 1\n' "$T/pushed" >"$T/fake/push"; say p6 '"end_turn"' text text "Done, not pushed."
+push; check "--push: a failing command: run, exits 0, prints nothing" [ "$rc/$out/$got" = 0//ran ]
 [ "$F" = 0 ] && echo "ALL PASS"
 exit "$F"
