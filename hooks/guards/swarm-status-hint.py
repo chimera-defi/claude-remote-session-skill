@@ -8,7 +8,7 @@ import os
 import re
 import sys
 
-from _hook import command, payload, tool
+from _hook import payload, shell_cmd
 
 TOOLS = re.compile(r"\b(?:grep|egrep|fgrep|rgrep|rg|tail|head|cat|awk|sed)\b")
 NAME = re.compile(r"STATUS\.tsv")
@@ -50,10 +50,9 @@ def reads_status(seg):
 def main():
     try:
         p = payload()
-        name, args = tool(p)
-        if name and name not in ("Bash", "bash", "Shell"):
+        cmd = shell_cmd(p)
+        if cmd is None:
             return
-        cmd = command(args)
         sid = p.get("session_id")
         sid = sid if isinstance(sid, str) and sid else ""
         marker = os.path.join(DIR, hashlib.sha256(sid.encode("utf-8")).hexdigest())
