@@ -33,7 +33,8 @@ ask_id,grp,raw) keeps OPERATOR_TODO boxes. All three keep each line's terminator
 (eol). meta holds source paths and sha256 values.
 
 To edit a row, change cells (and the matching column, if it has one); for a
-to-do box change checked or body.
+to-do box change checked or body. Render writes SQL status changes to an
+explicit status column, or marks the state word when there is no such column.
 
 Writes: render takes a stable sibling lock before the todo lock (ASKS_TODO_LOCK)
 and exchanges staged files with their targets. Writers must lock before opening.
@@ -217,6 +218,9 @@ def db_version(path):
     return version or ""
 
 
+SQL_STATE = re.compile(r"^(OPEN|CLOSED|LEGACY-IMPORT) <!-- asks-status -->")
+
+
 def row_status(cells, records, line):
     """(status, legacy marks) of a row: what asks-open says, else the fallback rule."""
     tail = cells[3:]
@@ -227,6 +231,8 @@ def row_status(cells, records, line):
     else:
         closed = any(CLOSED.match(c) for c in tail) or any(c.startswith("[CLOSED") for c in tail)
         status = "legacy-import" if closed and not has_receipt else ("closed" if closed else "open")
+    if len(cells) > 5 and (explicit := SQL_STATE.match(cells[5])):
+        status = explicit[1].lower()
     marks = ["merged"] if re.search(r"\bMERGED\b", " ".join(cells), re.I) else []
     if status == "legacy-import":
         marks.append("close-no-receipt")
@@ -253,6 +259,50 @@ def restatus(con):
         if col is not None and col < len(cells):
             status = status_from_cell(cells[col]) or status
         con.execute("UPDATE asks SET status=?, legacy=? WHERE line=?", (status, legacy, r["line"]))
+    remember_status(con)
+
+
+def remember_status(con):
+    baseline = dict(con.execute("SELECT line,status FROM asks"))
+    con.execute("INSERT OR REPLACE INTO meta VALUES ('status_baseline',?)", (json.dumps(baseline),))
+
+
+def status_edits(con, meta):
+    if "status_baseline" in meta:
+        baseline = json.loads(meta["status_baseline"])
+    else:
+        # Older schema-3 databases have no baseline. Parse the saved snapshot,
+        # never a potentially newer ledger on disk.
+        text = meta.get("rendered_text:ASKS.md", meta.get("source_text:ASKS.md"))
+        if text is None:
+            return []
+        with tempfile.TemporaryDirectory() as d, contextlib.closing(connect(":memory:")) as copy:
+            path = Path(d) / "ASKS.md"
+            path.write_bytes(text.encode())
+            copy.executescript(SCHEMA)
+            import_asks(copy, path)
+            baseline = {str(n): status for n, status in copy.execute("SELECT line,status FROM asks")}
+    return [r for r in con.execute("SELECT * FROM asks") if baseline.get(str(r["line"]), r["status"]) != r["status"]]
+
+
+def apply_status_edits(con, meta):
+    edits = status_edits(con, meta)
+    if not edits:
+        return
+    col = status_column(file_text(con, "ASKS.md"))
+    for row in edits:
+        cells = json.loads(row["cells"])
+        idx = 5 if col is None else col
+        cells.extend([""] * max(0, idx + 1 - len(cells)))
+        if col is not None:
+            cells[col] = row["status"]
+        else:
+            state = cells[5]
+            word = SQL_STATE.match(state) or STATE_WORD.match(state)
+            tail = state[word.end():] if word else (" " + state if state else "")
+            cells[5] = row["status"].upper() + " <!-- asks-status -->" + tail
+        save_cells(con, row["line"], cells)
+    remember_status(con)
 
 
 def status_from_cell(value):
@@ -319,6 +369,7 @@ def import_asks(con, path):
             con.execute("INSERT INTO legacy (source,line,kind,text,eol) VALUES (?,?,?,?,?)",
                         (path.name, n, kind, line, eol))
     record_source(con, path, digest, text)
+    remember_status(con)
     return n_rows
 
 
@@ -472,6 +523,9 @@ def unrendered(db):
             if f"source_sha256:{name}" not in meta:
                 continue
             try:
+                if name == "ASKS.md" and status_edits(con, meta):
+                    lost.append(name)
+                    continue
                 now = hashlib.sha256(file_text(con, name).encode("utf-8")).hexdigest()
             except (Exception, SystemExit):  # an edit render refuses is still an edit
                 lost.append(name)
@@ -1073,6 +1127,7 @@ def publish(con, out, replaced, allow_append=False):
     targets = {n: raw[n].resolve() for n in names}
     merged, consumed = (0, None)
     if allow_append and "ASKS.md" in names:
+        apply_status_edits(con, meta)
         merged, consumed = merge_appended(con, meta)
     if merged:
         print(f"render: merged {merged} appended line(s) from ASKS.md")
@@ -1260,7 +1315,7 @@ def save_cells(con, line, cells):
     """Keep the named columns in step with cells, as row_line requires."""
     con.execute(
         f"UPDATE asks SET {', '.join(f'{c}=?' for c in COLUMNS)}, cells=?, ncols=? WHERE line=?",
-        (cells[0], *[c or None for c in cells[1:8]], json.dumps(cells, ensure_ascii=False), len(cells), line))
+        (cells[0], *[c or None for c in (cells + [""] * 8)[1:8]], json.dumps(cells, ensure_ascii=False), len(cells), line))
 
 
 def today():

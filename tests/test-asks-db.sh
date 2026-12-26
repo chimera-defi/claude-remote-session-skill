@@ -527,6 +527,21 @@ eq "status-column-only edit imported" "$(q "$H/db" "select status from asks wher
 run add "another ask" --db "$H/db"; chk "add beside a status column" 0 "2"
 eq "status column kept by an edit elsewhere" "$(q "$H/db" "select status from asks where id='1'")" closed
 
+# Status-only SQL edits survive render, rebuild and another byte-identical render.
+for layout in explicit state; do
+  if [ "$layout" = explicit ]; then D=$H; id=1; desired=open
+  else fresh sqlstatus; id=101; desired=closed
+  fi
+  sql "update asks set status='$desired' where id='$id'"
+  run build --ledger "$D" --db "$D/db"; chk "pending SQL status $layout" 1 "unrendered edits"
+  run render --db "$D/db" --out "$D"; chk "SQL status render $layout" 0 "render"
+  cp "$D/ASKS.md" "$T/status-render"
+  run build --ledger "$D" --db "$D/db"; chk "SQL status rebuild $layout" 0 "asks"
+  eq "SQL status kept $layout" "$(q "$D/db" "select status from asks where id='$id'")" "$desired"
+  run render --db "$D/db" --out "$D"; chk "SQL status rerender $layout" 0 "render"
+  cmp "$D/ASKS.md" "$T/status-render" || fail=1
+done
+
 # 5. DB edits plus an outside ASKS.md append merge on render, ids by max+1.
 fresh m1; setcell 1 5 DONE
 printf '| 950 | 12-09 | outside ask | rook | us | OPEN | e | - |\n' >>"$D/ASKS.md"
