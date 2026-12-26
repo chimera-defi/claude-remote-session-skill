@@ -1157,4 +1157,33 @@ fresh e17; editor_race delete
 chk "editor delete between checks and write is refused" 1 "changed while it was being written"
 [ ! -e "$D/ASKS.md" ] || { echo "FAIL deleted file resurrected"; fail=1; }
 
+# An editor rewriting a file after the render wrote it (before COMMIT) is refused, not lost.
+postwrite_race() {
+  OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" 2>&1 <<'PY'
+import importlib.util, os, sys
+script, db = sys.argv[1:3]
+p = os.path.join(os.path.dirname(db), "ASKS.md")
+with open(p, encoding="utf-8") as fh:
+    old = fh.read()
+spec = importlib.util.spec_from_file_location("asks_e18", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+real, fired = asks.write_in_place, []
+def sneak(target, data):
+    real(target, data)
+    if os.path.abspath(str(target)) == os.path.abspath(p) and not fired:
+        fired.append(1)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(old.replace("plain open", "EDITOR WON"))
+asks.write_in_place = sneak
+asks.main(["note", "1", "hello", "--db", db])
+PY
+  ); RC=$?
+}
+fresh e18; dw=$(sha256sum <"$D/db"); postwrite_race
+chk "editor write after first file is refused" 1 "changed while it was being written"
+grep -qF "EDITOR WON" "$D/ASKS.md" || { echo "FAIL post-write editor change lost"; fail=1; }
+grep -q "hello" "$D/ASKS.md" && { echo "FAIL refused post-write edit was left in ASKS.md"; fail=1; }
+eq "post-write refusal leaves DB" "$(sha256sum <"$D/db")" "$dw"
+[ ! -e "$D/db-render-pending.json" ] || { echo "FAIL journal left after post-write refusal"; fail=1; }
+
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi
