@@ -62,18 +62,17 @@ valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,199}$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
 has_tmux() { tm has-session -t "=ah_$1" 2>/dev/null; }
-nosess_hint() { # " (did you mean: NAME?)" when real session names start with the typed name; else nothing
+nosess_hint() { # " (did you mean: NAME?)": sessions that start with the typed name, else with it less its date (x-1214 -> x-1226); else nothing
   valid_name "$1" || return 0
-  local n out=""
-  for n in $(names); do [[ $n != "$1"* ]] || out+=" $n"; done
-  while IFS= read -r n; do # ah_* sessions without an env file are sessions too
-    n=${n#ah_}; valid_name "$n" || continue
-    [ "$n" != "$1" ] || continue # the typed name itself is no hint
-    case " $out " in *" $n "*) continue ;; esac
-    if [ -L "$(envf "$n")" ]; then continue; fi # a symlinked state file is no session
-    out+=" $n"
-  done < <(tm list-sessions -F '#S' 2>/dev/null | grep "^ah_$1")
-  if [ -n "$out" ]; then printf ' (did you mean:%s?)' "$out"; fi
+  local n p out='' stem=${1%%-[0-9][0-9][0-9][0-9]*}
+  for p in "$1*" "$stem" "$stem-*"; do
+    while IFS= read -r n; do # ah_* sessions without an env file are sessions too; a symlinked state file is none
+      # shellcheck disable=SC2053 # p is a pattern
+      if [ "$n" != "$1" ] && [[ $n == $p && " $out " != *" $n "* ]] && valid_name "$n" && [ ! -L "$(envf "$n")" ]; then out+=" $n"; fi
+    done < <(names; tm list-sessions -F '#S' 2>/dev/null | sed -n 's/^ah_//p')
+    [[ $p == "$stem" || -z $out ]] || break
+  done
+  [ -z "$out" ] || printf ' (did you mean:%s?)' "$out"
 }
 need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1$(nosess_hint "$1")"; }
 known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || has_tmux "$1" || { echo "crss: no such session: $1$(nosess_hint "$1")" >&2; return 2; }; } # also ah_* sessions without an env file
