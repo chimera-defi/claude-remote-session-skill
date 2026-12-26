@@ -120,6 +120,7 @@ link() {  # name -> crss-compat
 }
 one "$ROOT/scripts/crss-records.py" "$BIN/crss-records" 755 # before crss, which will not run without it
 one "$ROOT/scripts/crss.sh" "$BIN/crss" 755
+one "$ROOT/scripts/suggest-next.py" "$BIN/suggest-next" 755
 one "$ROOT/scripts/bus-audit.py" "$BIN/bus-audit" 755
 one "$ROOT/scripts/crss-ledger.py" "$BIN/crss-ledger" 755
 one "$ROOT/scripts/costate" "$BIN/costate" 755

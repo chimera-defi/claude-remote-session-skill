@@ -8,6 +8,7 @@
   others HOURS TMP SIDS    transcripts with none of SIDS, newest first: SID STATE AGE PID:STATUS ENTRYPOINT DIR TITLE (tabs)
   title FILE               latest custom title, else latest AI title
   ended FILE               exit 0 when the turn is over: the last real message is an assistant one with stop_reason end_turn
+  last FILE                text of the answer that ended the turn; exit 1 while the turn is not over
   usage FILE               TIME TOKENS TTL (tabs): last real message, context of the last answer, its cache life
   pane                     a captured pane (tmux -p -e, on stdin) as plain text, without the reply Claude suggests in its input box
   trust DIR                accept the folder-trust dialog for DIR in ~/.claude.json
@@ -171,6 +172,23 @@ def cmd_ended(path):
     return 0 if over(last_real(lines)) else 1
 
 
+def cmd_last(path):
+    if cmd_ended(path):
+        return 1
+    msgs = [j for raw in tail(path) if real(j := obj(raw.decode(errors="replace")))]
+    if not msgs or not over(msgs[-1]):  # a new message came in since that check
+        return 1
+    mid, out = sub(msgs[-1], "message").get("id"), []
+    for j in reversed(msgs):  # one record per content block, all with the message's id
+        m = sub(j, "message")
+        if j is not msgs[-1] and (mid is None or m.get("id") != mid):
+            break
+        c = m.get("content")
+        blocks = [{"type": "text", "text": c}] if isinstance(c, str) else c if isinstance(c, list) else []
+        out[:0] = [b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+    print("\n".join(out))
+
+
 def cmd_usage(path):
     msgs = [j for raw in tail(path) if (j := obj(raw.decode(errors="replace")))]
     t = next((w for j in reversed(msgs) if real(j) and (w := when(j))), 0) or int(os.path.getmtime(path))
@@ -321,7 +339,7 @@ def cmd_pane():
 
 
 COMMANDS = {"index": cmd_index, "live": cmd_live, "live-sid": cmd_live_sid, "others": cmd_others, "title": cmd_title,
-            "ended": cmd_ended, "usage": cmd_usage, "pane": cmd_pane, "trust": cmd_trust}
+            "ended": cmd_ended, "last": cmd_last, "usage": cmd_usage, "pane": cmd_pane, "trust": cmd_trust}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

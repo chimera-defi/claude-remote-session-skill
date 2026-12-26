@@ -102,6 +102,7 @@ After merge, run `scripts/install.sh` (check only: diffs each file and agent it 
 |---|---|---|
 | `scripts/crss.sh` | `~/.local/bin/crss` | `diff` first, then `install -m 755` |
 | `scripts/crss-records.py` | `~/.local/bin/crss-records` (crss will not run without it) | `diff` first, then `install -m 755` |
+| `scripts/suggest-next.py` | `~/.local/bin/suggest-next` (for `crss suggest`) | `diff` first, then `install -m 755` |
 | `scripts/crss-ledger.py` | `~/.local/bin/crss-ledger` | `diff` first, then `install -m 755` |
 | `scripts/bus-audit.py` | `~/.local/bin/bus-audit` | `diff` first, then `install -m 755` |
 | `scripts/costate` | `~/.local/bin/costate` | `diff` first, then `install -m 755` |

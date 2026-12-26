@@ -27,6 +27,7 @@ crss ls --all [--hours N] [--tmp]   also transcripts no crss session has (Deskto
                                   - STATE AGE SID DIR TITLE [entrypoint, pid]; STATE ended | cut (stopped mid-turn) | live; --tmp adds headless and temp-dir runs
 crss adopt SID NAME [DIR]         run such a transcript as crss session NAME (SID or its first 8+ characters); refused while a running claude has it or it was written to under 2 minutes ago
 crss peek NAME [LINES]            header line (NAME STATUS TITLE) + last LINES (30) non-blank pane lines
+crss suggest NAME [1|2|3] | --check   up to three likely next replies, one per line (nothing is sent), from its last answer, or its screen when it has no Claude transcript; one small model call; off unless CRSS_SUGGEST=haiku or codex; --check: exit 0 when on
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
@@ -686,6 +687,27 @@ cmd_peek() { # exit 2 when there is no such session
   if [ "$st" != down ]; then tm capture-pane -p -e -S - -t "=ah_$n:" | records pane | { grep -v '^[[:space:]]*$' || true; } | tail -n "$k"; fi
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
+# suggest NAME [N]: likely next replies, for sessions where Claude Code draws none itself (Haiku, Codex)
+cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
+  local n=${1:-} k=${2:-3} f='' msg h
+  case ${CRSS_SUGGEST:-0} in
+    haiku | codex) ;;
+    0) echo "crss: suggest is off: set CRSS_SUGGEST=haiku (or codex) in $cfg" >&2; return 2 ;;
+    *) echo "crss: bad CRSS_SUGGEST: $CRSS_SUGGEST (haiku, codex or 0)" >&2; return 2 ;;
+  esac
+  h=$(helper suggest-next); [ -n "$h" ] || die "suggest-next not found beside $SELF: run scripts/install.sh --apply"
+  [ "$*" != --check ] || return 0
+  [[ $# -ge 1 && $# -le 2 && $k =~ ^[123]$ ]] || { echo "crss: usage: crss suggest NAME [1|2|3] | --check" >&2; return 2; }
+  known "$n" || return 2
+  if env_ok "$n"; then load "$n"; else SID=$(field "$n" sessionId); fi
+  f=$(transcript_of "$SID")
+  if [ -n "$f" ]; then
+    msg=$(records last "$f") || { echo "crss: $n is in the middle of a turn" >&2; return 1; }
+  else # no Claude transcript (Codex, or a session another tool started): what its screen shows
+    msg=$(cmd_peek "$n" 60 | tail -n +2)
+  fi
+  python3 "$h" -n "$k" --lane "$CRSS_SUGGEST" <<<"$msg"
+}
 cmd_wait() {
   local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2} notify=''
   local -a sw=()
@@ -1362,6 +1384,7 @@ case $c in
   ls) cmd_ls "$@" ;;
   adopt) cmd_adopt "$@" ;;
   peek) cmd_peek "$@" ;;
+  suggest) cmd_suggest "$@" ;;
   wait) cmd_wait "$@" ;;
   send) cmd_send "$@" ;;
   restart) cmd_restart "$@" ;;
