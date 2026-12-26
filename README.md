@@ -28,6 +28,7 @@ crss lanes                                # lanes, caps and meters from routing.
 crss lint-brief brief.md                  # swarm lint-brief + card-lint --limits
 crss notify add sw1 --to my-mailbox       # swarm notify watches: add PREFIX --to MAILBOX | ls | rm PREFIX
 crss pulse --json                         # swarm pulse, read-only: lanes, caps and meters
+crss fable --uses --since 12-01           # fable-usage.md rows since D (MM-DD or YYYY-MM-DD)
 ```
 
 Commands, receipts and safety rules: [`SKILL.md`](SKILL.md).
