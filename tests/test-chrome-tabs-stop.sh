@@ -112,9 +112,9 @@ chk chrome-use-ends-wait block false "AWS case read."
 chk done-text-no-wait block false "ok"
 { :; } >"$T/t.jsonl";                                                      chk no-chrome quiet false
 { use tabs_create_mcp; use navigate; } >"$T/t.jsonl"
-chk esig-wait-quiet quiet false "IBKR form is filled except the e-signature.\nwaiting on operator: type your legal name in the signature box"
+chk esig-wait-quiet quiet false "Broker form is filled except the e-signature.\nwaiting on operator: type your legal name in the signature box"
 chk cleaned-up-block block false "Done.\ncleaned up: scratch files"
-W="IBKR form is filled except the e-signature.\nwaiting on operator: type your legal name in the signature box"
+W="Broker form is filled except the e-signature.\nwaiting on operator: type your legal name in the signature box"
 { use tabs_create_mcp; say "$W"; U "what is the status of PR 296?"; say "PR 296 is merged."; } >"$T/t.jsonl"; nf opwait-next-turn-quiet quiet
 { use tabs_create_mcp; say "$W"; U "what is the status of PR 296?"; use tabs_context_mcp; say "Still on the signature page."; } >"$T/t.jsonl"; nf opwait-chrome-use-quiet quiet
 # turn contract: a turn that did work must end with a DONE line; scratch files/branches it left are named

@@ -25,7 +25,7 @@ Baseline 2026-12-01: prose is not a use row
 - 12-20 20:35Z beta task | beta reason | beta result |
 2026-12-20 21:00Z gamma task | gamma reason | gamma result |
 X
-cp "$T/fable.md" "$T/cfg/fable-ledger.md"
+cp "$T/fable.md" "$T/cfg/fable-usage.md"
 export CRSS_NOW=2026-12-21
 run "$C" fable --uses --since 12-19 --file "$T/fable.md"
 [ "$rc" = 0 ] || fail "fable since 12-19 exit $rc: $out"
