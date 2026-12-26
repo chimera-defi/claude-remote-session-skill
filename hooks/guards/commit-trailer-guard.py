@@ -1,17 +1,56 @@
 #!/usr/bin/env python3
 """PreToolUse guard: reject Claude-Session trailers and claude.ai session links in commits/PR bodies."""
+import bisect
 import os
 import re
 import shlex
 from _hook import command, deny, payload, tool
 
 BAD = re.compile(r"Claude-Session\s*:|claude\.ai/[^\s\"'<>)]+", re.I)
-GIT_OR_PR = re.compile(
-    r"\bgit\b[^\n;|&]*\bcommit\b"
-    r"|\bgit\b[^\n;|&]*\bmerge\b[^\n;|&]*\s(?:-m\b|--message\b|-F|--file\b)"
-    r"|\bgh\s+pr\s+(?:create|edit)\b"
-)
+GIT = re.compile(r"\bgit\b")
+MERGE = re.compile(r"\bmerge\b")
+COMMIT = re.compile(r"\bcommit\b")
+SEP = re.compile(r"[;\n|&]")
+FLAG = re.compile(r"(?<=\s)(?:-m\b|--message\b|-F|--file\b)")
+GH_PR = re.compile(r"\bgh\s+pr\s+(?:create|edit)\b")
 MSG = "blocked: no Claude-Session: trailer or claude.ai link in commits/PR bodies; allowed footer is the model Co-Authored-By line or PR footer"
+
+
+def _spans(pat, cmd):
+    return [m.start() for m in pat.finditer(cmd)]
+
+
+def git_or_pr(cmd):
+    """One pass: a git commit/merge-flag or gh pr create/edit anywhere in the command."""
+    if GH_PR.search(cmd):
+        return True
+    gits = _spans(GIT, cmd)
+    if not gits:
+        return False
+    commits = _spans(COMMIT, cmd)
+    merges = _spans(MERGE, cmd)
+    flags = _spans(FLAG, cmd)
+    seps = _spans(SEP, cmd)
+    if commits:
+        # git ... commit with no ; | & newline between them: same segment, git before commit
+        for c in commits:
+            lo = bisect.bisect_left(seps, c)
+            start = (seps[lo - 1] + 1) if lo else 0
+            i = bisect.bisect_left(gits, start)
+            if i < len(gits) and gits[i] < c:
+                return True
+    for m in merges:
+        lo = bisect.bisect_left(seps, m)
+        start = (seps[lo - 1] + 1) if lo else 0
+        i = bisect.bisect_left(gits, start)
+        if i >= len(gits) or gits[i] > m:
+            continue
+        hi = bisect.bisect_right(seps, m)  # first sep strictly after m
+        limit = seps[hi] if hi < len(seps) else len(cmd)
+        j = bisect.bisect_left(flags, m + 2)
+        if j < len(flags) and flags[j] <= limit + 1:
+            return True
+    return False
 
 
 def expand(path):
@@ -54,7 +93,7 @@ def main():
     texts = []
     if name in ("Bash", "bash", "Shell", ""):
         cmd = command(args)
-        if GIT_OR_PR.search(cmd):
+        if git_or_pr(cmd):
             texts.append(cmd)
             texts += file_texts(cmd, str(p.get("cwd") or "."))
     for key in ("message", "body", "commit_message", "pr_body"):

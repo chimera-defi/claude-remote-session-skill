@@ -18,17 +18,19 @@ def create_arg_list(cmd):
         toks = list(lex)
     except ValueError:
         toks = cmd.split()
-    found = []
-    # Find the subcommand even when "gh" is hidden in a variable or command substitution.
-    for j, tok in enumerate(toks):
-        if tok != "repo" or j + 1 >= len(toks) or toks[j + 1] not in ("create", "new"):
-            continue
-        rest = []
-        k = j + 2
-        while k < len(toks) and toks[k] not in SEPARATORS:
-            rest.append(toks[k])
-            k += 1
-        found.append(rest)
+    found, seg = [], []
+    # single pass: split on separators, then read each command's arguments after repo create|new
+    for tok in toks:
+        if tok in SEPARATORS:
+            for j, t in enumerate(seg):
+                if t == "repo" and j + 1 < len(seg) and seg[j + 1] in ("create", "new"):
+                    found.append(seg[j + 2:])
+            seg = []
+        else:
+            seg.append(tok)
+    for j, t in enumerate(seg):
+        if t == "repo" and j + 1 < len(seg) and seg[j + 1] in ("create", "new"):
+            found.append(seg[j + 2:])
     return found
 
 
