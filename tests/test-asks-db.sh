@@ -173,16 +173,11 @@ before=$(sum "$D/ASKS.md"); run render --db "$D/db" --out "$D"; refused "render 
 run render --db "$D/nodb" --out "$D"
 if [ "$RC" = 0 ] || [ -e "$D/nodb" ]; then echo "FAIL render created a missing DB"; fail=1; fi
 
-# In place under the lock: same inode, old mode, no temp files; an fd opened
-# before the render still writes into the live file, not a stranded old inode.
+# Atomic exchange replaces the inode while preserving permissions.
 fresh r3; chmod 640 "$D/ASKS.md"; ino=$(stat -c %i "$D/ASKS.md")
-exec 9>>"$D/ASKS.md"
 setcell 1 5 'OPEN a|b'
-run render --db "$D/db" --out "$D"; chk "render in place" 0 "render"
-eq "inode kept by render" "$(stat -c %i "$D/ASKS.md")" "$ino"
-printf '| 950 | 12-09 | old fd writer | a | us | OPEN | e | - |\n' >&9
-exec 9>&-
-grep -qF 'old fd writer' "$D/ASKS.md" || { echo "FAIL a writer on the old inode lost its row"; fail=1; }
+run render --db "$D/db" --out "$D"; chk "render by exchange" 0 "render"
+[ "$(stat -c %i "$D/ASKS.md")" != "$ino" ] || { echo "FAIL render reused inode"; fail=1; }
 eq "mode kept" "$(stat -c %a "$D/ASKS.md")" 640
 eq "no temp files" "$(find "$D" -name '.ASKS.md.*' -o -name '.OPERATOR_TODO.md.*')" ""
 grep -qF 'OPEN a\|b' "$D/ASKS.md" || { echo "FAIL pipe not escaped"; fail=1; }
@@ -212,7 +207,7 @@ chk "fallback is announced" 0 "fallback"
 # Locks: render waits for a holder, then merges an ASKS.md append (and refuses a TODO change).
 for held in ledger todo; do
   fresh r6
-  if [ "$held" = ledger ]; then lock=$D/ASKS.md file=$D/ASKS.md; else lock=$ASKS_TODO_LOCK file=$D/OPERATOR_TODO.md; fi
+  if [ "$held" = ledger ]; then lock=$D/ASKS.md.lock file=$D/ASKS.md; else lock=$ASKS_TODO_LOCK file=$D/OPERATOR_TODO.md; fi
   : >>"$lock"; exec 9<"$lock"; flock 9
   python3 "$A" render --db "$D/db" --out "$D" >"$D/log" 2>&1 9<&- & pid=$!
   sleep 2
@@ -275,12 +270,12 @@ import importlib.util, sys
 script, db, out = sys.argv[1:4]
 spec = importlib.util.spec_from_file_location("asks_hr", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-real = asks.write_in_place
-def write(target, data):
+real = asks.swap
+def write(target, expected, data, **kw):
     if str(target).endswith("OPERATOR_TODO.md"):
         raise OSError("injected")
-    real(target, data)
-asks.write_in_place = write
+    return real(target, expected, data, **kw)
+asks.swap = write
 try:
     asks.main(["render", "--db", db, "--out", out])
 except OSError:
@@ -363,7 +358,7 @@ asks.connect(d / "db").execute("update meta set value=? where key='source_path:O
                                (str(d / "OPERATOR_TODO.md"),)).connection.commit()
 def publish(con, out, replaced):
     (d / "created").write_text("x")
-    replaced.append((d / "created", None))
+    replaced.append((d / "created", None, b"x"))
     raise OSError("injected")
 asks.publish = publish
 try:
@@ -387,12 +382,12 @@ import importlib.util, sys
 script, db, out = sys.argv[1:4]
 spec = importlib.util.spec_from_file_location("asks_hr", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-real = asks.write_in_place
-def write(target, data):
+real = asks.swap
+def write(target, expected, data, **kw):
     if str(target).endswith("OPERATOR_TODO.md"):
         raise OSError("injected")
-    real(target, data)
-asks.write_in_place = write
+    return real(target, expected, data, **kw)
+asks.swap = write
 try:
     asks.main(["render", "--db", db, "--out", out])
 except OSError:
@@ -458,19 +453,19 @@ import importlib.util, sqlite3, sys
 what, script, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 spec = importlib.util.spec_from_file_location("asks_inj", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-real_write, real_connect, fired = asks.write_in_place, sqlite3.connect, []
-def write(target, data):
+real_write, real_connect, fired = asks.swap, sqlite3.connect, []
+def write(target, expected, data, **kw):
     if what in ("ASKS.md", "OPERATOR_TODO.md") and str(target).endswith(what) and not fired:
         fired.append(1)
         raise OSError("injected")
-    real_write(target, data)
+    return real_write(target, expected, data, **kw)
 class Con(sqlite3.Connection):
     def execute(self, sql, *a):
         if what not in ("ASKS.md", "OPERATOR_TODO.md") and sql == what and not fired:
             fired.append(1)
             raise sqlite3.OperationalError("injected")
         return super().execute(sql, *a)
-asks.write_in_place = write
+asks.swap = write
 sqlite3.connect = lambda *a, **k: real_connect(*a, factory=Con, **k)
 sys.argv = [script] + args
 sys.exit(asks.main())
@@ -485,7 +480,7 @@ for what in ASKS.md OPERATOR_TODO.md COMMIT; do
 done
 
 # Parallel edits wait for the locks and all survive.
-fresh e8; exec 9<"$D/ASKS.md"; flock 9
+fresh e8; exec 9>>"$D/ASKS.md.lock"; flock 9
 pids=()
 for c in "add one" "add two" "note 1 three"; do
   # shellcheck disable=SC2086
@@ -531,6 +526,21 @@ run build --ledger "$H" --db "$H/db"; chk "status column rebuild" 0 "asks 1"
 eq "status-column-only edit imported" "$(q "$H/db" "select status from asks where id='1'")" closed
 run add "another ask" --db "$H/db"; chk "add beside a status column" 0 "2"
 eq "status column kept by an edit elsewhere" "$(q "$H/db" "select status from asks where id='1'")" closed
+
+# Status-only SQL edits survive render, rebuild and another byte-identical render.
+for layout in explicit state; do
+  if [ "$layout" = explicit ]; then D=$H; id=1; desired=open
+  else fresh sqlstatus; id=101; desired=closed
+  fi
+  sql "update asks set status='$desired' where id='$id'"
+  run build --ledger "$D" --db "$D/db"; chk "pending SQL status $layout" 1 "unrendered edits"
+  run render --db "$D/db" --out "$D"; chk "SQL status render $layout" 0 "render"
+  cp "$D/ASKS.md" "$T/status-render"
+  run build --ledger "$D" --db "$D/db"; chk "SQL status rebuild $layout" 0 "asks"
+  eq "SQL status kept $layout" "$(q "$D/db" "select status from asks where id='$id'")" "$desired"
+  run render --db "$D/db" --out "$D"; chk "SQL status rerender $layout" 0 "render"
+  cmp "$D/ASKS.md" "$T/status-render" || fail=1
+done
 
 # 5. DB edits plus an outside ASKS.md append merge on render, ids by max+1.
 fresh m1; setcell 1 5 DONE
@@ -613,12 +623,12 @@ import importlib.util, os, signal, sys
 script, db = sys.argv[1:3]
 spec = importlib.util.spec_from_file_location("asks_kill_mid", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-real = asks.write_in_place
-def write(target, data):
+real = asks.swap
+def write(target, expected, data, **kw):
     if str(target).endswith("OPERATOR_TODO.md"):
         os.kill(os.getpid(), signal.SIGKILL)
-    real(target, data)
-asks.write_in_place = write
+    return real(target, expected, data, **kw)
+asks.swap = write
 sys.argv = [script, "note", "1", "mid-write note", "--db", db]
 asks.main()
 PY
@@ -629,19 +639,24 @@ grep -q "mid-write note" "$D/ASKS.md" || { echo "FAIL mid-write kill did not wri
 run render --db "$D/db" --out "$D"; chk "render after mid-write kill" 0 "render"
 eq "both files restored after mid-write kill" "$(sum "$D/ASKS.md" "$D/OPERATOR_TODO.md")" "$before"
 [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL pending marker left after mid-write recovery"; fail=1; }
-# A kill inside the write leaves ASKS.md cut short; the next run restores it.
+# Simulate a legacy journal from before atomic exchange and its torn write.
 kill_torn() { # bytes cut off the end, then the edit command
   ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" "$@" >/dev/null 2>&1 <<'PY'
 import importlib.util, os, signal, sys
 script, db, cut = sys.argv[1:4]
 spec = importlib.util.spec_from_file_location("asks_kill_torn", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-def write(target, data):
+def write(target, expected, data, **kw):
+    import json
+    journal = asks.pending_path(db)
+    payload = json.loads(journal.read_text())
+    del payload["atomic"]
+    journal.write_text(json.dumps(payload))
     with open(target, "wb") as fh:
         fh.write(data[:len(data) - int(cut)])
         fh.flush()
         os.kill(os.getpid(), signal.SIGKILL)
-asks.write_in_place = write
+asks.swap = write
 sys.argv = [script, *sys.argv[4:], "--db", db]
 asks.main()
 PY
@@ -752,17 +767,17 @@ run render --db "$D/db" --out "$D"; chk "next run finishes a committed render" 0
 eq "committed note kept once" "$(grep -c 'committed note' "$D/ASKS.md")" 1
 [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL post-commit pending marker left"; fail=1; }
 
-# 6b. A failed in-place write restores its target instead of truncating the ledger.
+# 6b. Failure with a partial staged file leaves the live ledger intact.
 fresh p1; before=$(state); dbsum=$(sha256sum <"$D/db")
 OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" <<'PY'
 import importlib.util, pathlib, sys
 script, db = sys.argv[1:3]
 spec = importlib.util.spec_from_file_location("asks_partial", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-def partial(target, data):
-    pathlib.Path(target).write_bytes(data[:8])
+def partial(tmp, target, flags):
+    tmp.write_bytes(tmp.read_bytes()[:8])
     raise OSError("injected partial")
-asks.write_in_place = partial
+asks.rename = partial
 sys.argv = [script, "note", "1", "doomed", "--db", db]
 try:
     asks.main()
@@ -779,12 +794,10 @@ import importlib.util, pathlib, sys
 script, db, out = sys.argv[1:4]
 spec = importlib.util.spec_from_file_location("asks_partial_render", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-def partial(target, data):
-    if str(target).endswith("ASKS.md"):
-        pathlib.Path(target).write_bytes(data[:8])
-        raise OSError("injected partial")
-    asks._write_in_place(target, data)
-asks.write_in_place = partial
+def partial(tmp, target, flags):
+    tmp.write_bytes(tmp.read_bytes()[:8])
+    raise OSError("injected partial")
+asks.rename = partial
 sys.argv = [script, "render", "--db", db, "--out", out]
 try:
     asks.main()
@@ -983,7 +996,7 @@ cells = json.loads(cells); cells[1] = "edited elsewhere"
 con.execute("update repeats set cells=? where line=?", (json.dumps(cells), line)); con.commit()
 PY
 run render --db "$RF/db" --out "$RF/led"; chk "render to ledger writes repeats back" 0 "render"
-eq "repeats edited back in place" "$(stat -c %i "$RF/rep/operator-repeats.md")" "$ino"
+[ "$(stat -c %i "$RF/rep/operator-repeats.md")" != "$ino" ] || { echo "FAIL repeats reused inode"; fail=1; }
 grep -qF "edited elsewhere" "$RF/rep/operator-repeats.md" || { echo "FAIL repeats edit not in its own file"; fail=1; }
 [ ! -e "$RF/led/operator-repeats.md" ] || { echo "FAIL repeats written beside ASKS.md"; fail=1; }
 rm -rf "$RF/other"; run render --db "$RF/db" --out "$RF/other"; chk "render elsewhere writes all three" 0 "render"
@@ -1167,14 +1180,15 @@ with open(p, encoding="utf-8") as fh:
     old = fh.read()
 spec = importlib.util.spec_from_file_location("asks_e18", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-real, fired = asks.write_in_place, []
-def sneak(target, data):
-    real(target, data)
+real, fired = asks.swap, []
+def sneak(target, expected, data, **kw):
+    result = real(target, expected, data, **kw)
     if os.path.abspath(str(target)) == os.path.abspath(p) and not fired:
         fired.append(1)
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(old.replace("plain open", "EDITOR WON"))
-asks.write_in_place = sneak
+    return result
+asks.swap = sneak
 asks.main(["note", "1", "hello", "--db", db])
 PY
   ); RC=$?
@@ -1186,55 +1200,75 @@ grep -q "hello" "$D/ASKS.md" && { echo "FAIL refused post-write edit was left in
 eq "post-write refusal leaves DB" "$(sha256sum <"$D/db")" "$dw"
 [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL journal left after post-write refusal"; fail=1; }
 
-# An editor writing mid-publish, mid-append-merge or mid-render is never clobbered.
-editor_phase() { # phase: publish | merge | render
-  OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" "$D" "$1" 2>&1 <<'PY'
-import importlib.util, os, sys
-script, db, d, phase = sys.argv[1:5]
-p = os.path.join(d, "ASKS.md")
-def edit():
-    with open(p, "r+", encoding="utf-8") as fh:
-        text = fh.read().replace("plain open", "EDITOR WON")
-        fh.seek(0); fh.write(text); fh.truncate()
-spec = importlib.util.spec_from_file_location("asks_phase", script)
-asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
-if phase == "merge":
-    real = asks.import_appended
-    def sneak(con, name, base_text, suffix):
-        edit()
-        return real(con, name, base_text, suffix)
-    asks.import_appended = sneak
-elif phase == "publish":
-    real = asks.file_text
-    def sneak(con, name):
-        if name == "ASKS.md":
-            edit()
-        return real(con, name)
-    asks.file_text = sneak
-else:  # render: after the ASKS.md checks, before publish snapshots seen
-    real = asks.file_sha
-    fired = []
-    def sneak(path):
-        h = real(path)
-        if str(path).endswith("OPERATOR_TODO.md") and not fired:
-            fired.append(1); edit()
-        return h
-    asks.file_sha = sneak
-asks.main(["render", "--db", db, "--out", d])
-PY
-  ); RC=$?
-}
-for phase in publish merge render; do
+# Inject separately in each phase and check the entire file including newlines.
+for phase in publish merge render rollback; do
   fresh "p_$phase"
-  if [ "$phase" != render ]; then
+  setcell 101 5 DONE
+  sql "update todo set checked=1 where body like 'first%'"
+  if [ "$phase" = merge ]; then
     printf '| 950 | 12-09 | appended | rook | us | OPEN | e | - |\n' >>"$D/ASKS.md"
   fi
-  editor_phase "$phase"
-  if [ "$RC" = 0 ]; then
-    grep -qF "EDITOR WON" "$D/ASKS.md" || { echo "FAIL $phase: editor bytes lost from a successful render"; fail=1; }
-  else
-    grep -qF "EDITOR WON" "$D/ASKS.md" || { echo "FAIL $phase: refusal did not leave editor bytes in place"; fail=1; }
-  fi
+  ASKS_OPEN_BIN=$STUB python3 - "$A" "$D" "$phase" <<'PY' || fail=1
+import importlib.util, sys
+from pathlib import Path
+script, d, phase = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("asks_phase", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+p, todo = Path(d)/"ASKS.md", Path(d)/"OPERATOR_TODO.md"
+before, boxes = p.read_bytes(), todo.read_bytes()
+edited = before.replace(b"plain open", b"EDITOR WON")
+assert before != edited
+events = []
+rename, append, render = asks.rename, asks.import_appended, asks.file_text
+def during_swap(tmp, target, flags):
+    assert flags == asks.RENAME_EXCHANGE and tmp.parent == target.parent
+    if phase == "publish" and target == p:
+        if not events:
+            p.write_bytes(edited)
+        elif len(events) == 1:
+            with p.open("ab") as writer:
+                writer.write(b"second edit\r\n")
+        events.append(target)
+    if phase == "rollback" and target == todo and not events:
+        events.append(target)
+        with p.open("ab") as writer:
+            writer.write(b"ask edit\n")
+        todo.write_bytes(boxes + b"todo edit\r\n")
+        raise OSError("injected second swap failure")
+    if phase == "rollback" and events and target == p:
+        events.append(target)
+        if len(events) == 2:
+            with p.open("ab") as writer:
+                writer.write(b"during undo\n")
+    rename(tmp, target, flags)
+def during_append(*args):
+    events.append("append")
+    p.write_bytes(edited)
+    return append(*args)
+def during_render(con, name):
+    if name == "ASKS.md" and not events:
+        events.append("render")
+        p.write_bytes(edited)
+    return render(con, name)
+asks.rename = during_swap
+if phase == "merge":
+    asks.import_appended = during_append
+elif phase == "render":
+    asks.file_text = during_render
+try:
+    asks.main(["render", "--db", str(Path(d)/"db"), "--out", d])
+except SystemExit as exc:
+    assert phase in ("merge", "render") and "changed since build" in str(exc), exc
+    assert events and p.read_bytes() == edited and todo.read_bytes() == boxes
+except OSError as exc:
+    assert phase == "rollback" and "injected" in str(exc), exc
+    assert len(events) >= 2 and p.read_bytes() == before + b"ask edit\nduring undo\n"
+    assert todo.read_bytes() == boxes + b"todo edit\r\n"
+else:
+    assert phase == "publish" and len(events) == 3
+    assert p.read_bytes() == edited.replace(b"CLOSED RECEIPT: bus:42", b"DONE") + b"second edit\r\n"
+    assert todo.read_bytes() == boxes.replace(b"- [ ] first", b"- [x] first")
+PY
 done
 
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi
