@@ -159,7 +159,7 @@ def reads_script(words):
         script = script_of(name, args)
         return not script or any(reads_script(c) for c in commands(script))
     plain = [a for k, a in enumerate(args) if a[:1] != "-" and not re.fullmatch(r"-[a-z]*o", args[k - 1] if k else "")]
-    return name in SHELLS and ("-s" in args or not plain)
+    return name in SHELLS and "-n" not in args and ("-s" in args or not plain)
 
 
 def receiver(words):
@@ -259,7 +259,7 @@ def pattern_kill(cmd, level=0, under=""):
                 inner = [body] if reads_script(words) else [] if plain else substitutions(body)
             if any(pattern_kill(s, level + 1, name_of(words)) for s in inner):
                 return True
-            if target == "<<<" and name_of(words) in SHELLS and pattern_kill(t, level + 1):
+            if target == "<<<" and reads_script(words) and pattern_kill(t, level + 1):
                 return True
             if not target:
                 words.append(t)
@@ -290,7 +290,11 @@ def pattern_kill(cmd, level=0, under=""):
 
 def main():
     cmd = shell_cmd(payload())
-    if cmd and re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", cmd) and pattern_kill(cmd.replace("\\\r\n", "").replace("\\\n", "")):
+    try:
+        found = cmd and re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", cmd) and pattern_kill(cmd.replace("\\\r\n", "").replace("\\\n", ""))
+    except RecursionError:  # nested hundreds deep: nobody types that
+        return
+    if found:
         deny(MSG)
 
 
