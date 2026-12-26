@@ -50,6 +50,8 @@ printf 'brief\n' >"$T/brief-src"
 check "spawn: brief symlink replaced atomically" bash -c "[ '$rc' = 0 ] && [ ! -L '$CRSS_STATE/brief.brief' ]"
 check "spawn: brief symlink target untouched" [ "$(cat "$T/victim")" = victim ]
 check "spawn: brief is private" [ "$(stat -c %a "$CRSS_STATE/brief.brief")" = 600 ]
+out=$("$C" spawn 'a.b' "$T/work" 2>&1); rc=$?
+check "spawn: a name with a dot is refused" bash -c '[ "$1" != 0 ] && [[ $2 == *"bad name"* ]] && [ ! -e "$3/a.b.env" ]' _ "$rc" "$out" "$CRSS_STATE"
 
 # Ignored filenames starting with - must not be read as stat options and bypass the 2 GB guard.
 mkdir -p "$T/rem.git" && git -c init.defaultBranch=main init -q --bare "$T/rem.git"

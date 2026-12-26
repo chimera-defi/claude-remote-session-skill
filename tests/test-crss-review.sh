@@ -43,6 +43,12 @@ out=$(CRSS_TMUX="$T/tm" FAKE_TM_LOG="$T/tm.log" "$C" up s0 2>&1); rc=$?
 check "up: a session record with pid 0 is not treated as a live claude" bash -c '[ "$1" = 0 ] && [ -s "$2" ] && [[ $3 != *"not started"* ]]' _ "$rc" "$T/tm.log" "$out"
 rm -f "$CRSS_STATE/s0.env" "$HOME/.claude/sessions/zero.json"
 
+# A broken env file is skipped without starting a tmux session.
+printf 'ARGS=(\n' >"$CRSS_STATE/sbad.env"; : >"$T/tm.log"
+out=$(CRSS_TMUX="$T/tm" FAKE_TM_LOG="$T/tm.log" timeout 10 "$C" up sbad 2>&1); rc=$?
+check "up: a broken env file is skipped without starting a session" bash -c '[ "$1" = 0 ] && [[ $2 == *"sbad: bad env file, skipped"* ]] && [ ! -s "$3" ]' _ "$rc" "$out" "$T/tm.log"
+rm -f "$CRSS_STATE/sbad.env"
+
 # A digit-string pid too large for os.kill must be skipped, not crash the scan: a malformed record
 # sorted before a live one must not hide it (a hidden live claude means up starts a twin).
 printf 'DIR=%q\nSID=%s\nARGS=()\nENVS=()\n' "$T/work" "$SID2" >"$CRSS_STATE/s0.env"
