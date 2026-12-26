@@ -111,7 +111,8 @@ cat >"$T/led/ASKS_OPEN.json" <<'X'
  {"line":3,"cells":["12","11-01","bracket ask","a1","us","OPEN","note [12-30] kept"]},
  {"line":4,"cells":["13","11-01","iso ask","a1","us","OPEN","2026-12-30 landed"]},
  {"line":5,"cells":["14","12-01","plain stale ask","a1","us","OPEN","saw steps 1-12 PR 11-20"]},
- {"line":6,"cells":["15","11-01","inline ask","a1","us","OPEN","followed up 12-30, no reply"]}]
+ {"line":6,"cells":["15","11-01","inline ask","a1","us","OPEN","followed up 12-30, no reply"]},
+ {"line":7,"cells":["16","11-01","future ask","a1","us","OPEN","due 2027-03-31"]}]
 X
 out=$(run '[]' forgotten 2>&1); rc=$?
 [ "$rc" = 0 ] || { echo "FAIL date standing exit $rc: $out"; fail=1; }
@@ -119,6 +120,7 @@ grep -q 'stale ask #11' <<<"$out" || { echo "FAIL range 12-31 refreshed the row:
 grep -q 'stale ask #12' <<<"$out" && { echo "FAIL bracketed 12-30 did not count: $out"; fail=1; }
 grep -q 'stale ask #13' <<<"$out" && { echo "FAIL ISO 2026-12-30 did not count: $out"; fail=1; }
 grep -q 'stale ask #15' <<<"$out" && { echo "FAIL inline 12-30 did not count: $out"; fail=1; }
+grep -q 'stale ask #16' <<<"$out" || { echo "FAIL a future ISO date refreshed the row: $out"; fail=1; }
 grep -q 'stale ask #14' <<<"$out" || { echo "FAIL stale row with ranges lost staleness: $out"; fail=1; }
 
 [ "$fail" = 0 ] && { echo "test-rook-report-edges: PASS"; exit 0; }

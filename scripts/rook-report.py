@@ -235,7 +235,7 @@ def asks():
                         t = mmdd_to_ts(mo, d)
                 except ValueError:
                     continue
-                if t is not None:
+                if t is not None and t <= NOW + 86400:  # a due date ahead is not an update
                     ts.append(t)
         rows.append(dict(line=i, id=c[0], date=c[1], words=c[2], owner=c[3], owed=c[4],
                          state=" | ".join(c[5:]), last=max(ts) if ts else None, status=status))
