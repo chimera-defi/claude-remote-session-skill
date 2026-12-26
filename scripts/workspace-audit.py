@@ -6,7 +6,7 @@ fan-out), prints findings, writes no file; a plain run does both. For headless m
 CRSS_AUDIT_CGROUP (cgroup root, default /sys/fs/cgroup),
 CRSS_AUDIT_SAMPLE_S (CPU sample, 2), CRSS_AUDIT_PROC_MIN_AGE (1800 s), CRSS_AUDIT_PYTEST_MAX (6), CRSS_AUDIT_PROC_TO (bus recipient
 when no owner session; default CRSS_AUDIT_BUS_TO), CRSS_AUDIT_LANE_UNITS (unit=mailbox,... map of
-the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per day. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
+the service cgroups Codex/agy lanes run in; unset = no lane-orphan check). Lane leftovers (service-cgroup orphans, tmp branches and PRs over 24 h) post once per owner per ISO week while unchanged. Bus post needs CRSS_AUDIT_BUS_DIR and no --no-post."""
 import calendar, hashlib, json, math, os, re, shlex, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 

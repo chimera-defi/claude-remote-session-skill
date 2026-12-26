@@ -312,8 +312,12 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
 
 def _task(req, work, now, dry_run, send, caps, launcher):
     session, owner, task_id = req.get("session"), req.get("owner"), req.get("task_id")
-    if not isinstance(session, str) or not session or (req.get("registry_owner") and owner and req["registry_owner"] != owner):
+    if not isinstance(session, str) or not session or not isinstance(owner, str) or not owner:
         return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
+    if req.get("registry_owner") and req["registry_owner"] != owner:
+        return Decision("report", "owner_mismatch", [], launcher, dry_run)
+    if req.get("recipient") and req["recipient"] not in (session, owner):
+        return Decision("report", "owner_mismatch", [], launcher, dry_run)
     if task_id is not None and task_id in work["seen_task"].get(session, []): return _skip("duplicate_task_id", dry_run)
     entry = _entry(work, session, "task")
     queued = bool(entry and task_id is not None and task_id in entry["task_ids"])
