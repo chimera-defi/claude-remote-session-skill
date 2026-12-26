@@ -7,7 +7,7 @@ Runs asks-open to refresh a missing or stale ASKS_OPEN.json.
 Env: LAUNCHER_LEDGER (default ~/.sessions/launcher-ledger), CRSS_STATE (default ~/.local/state/crss),
 CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g. 2027-01-02T00:00Z),
 ROOK_REPORT_CLUSTERS (groups for session names, "Cluster=prefix,Cluster=prefix", also read from crss.env;
-default none: every session is in Other). A failed read prints
+default none: every session is in Other; set but empty turns the crss.env value off). A failed read prints
 UNAVAILABLE for its section and the exit code is 1. Every item ends with its source file:line.
 """
 import hashlib, json, os, re, signal, subprocess, sys, time
@@ -39,8 +39,10 @@ def clusters():
     cfg = os.environ.get("CRSS_CONFIG") or f"{H}/.config/crss/crss.env"
     if v is None and os.path.isfile(cfg):
         try:
-            v = subprocess.run(["bash", "-c", '. "$0" >/dev/null 2>&1; printf %s "${ROOK_REPORT_CLUSTERS:-}"', cfg],
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10).stdout
+            got = subprocess.run(["bash", "-c", '. "$0" >/dev/null 2>&1; printf "ok:%s" "${ROOK_REPORT_CLUSTERS:-}"', cfg],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10).stdout
+            if got.startswith("ok:"): v = got[3:]
+            else: print(f"rook-report: no clusters, {cfg} stops before its end", file=sys.stderr)
         except (OSError, subprocess.SubprocessError) as e:
             print(f"rook-report: no clusters, {cfg} could not be read: {e}", file=sys.stderr)
     out = {}

@@ -86,6 +86,10 @@ fi
 printf '#!/bin/sh\necho boom >&2; exit 3\n' >"$T/bin/systemctl"
 none=$(ROOK_REPORT_CLUSTERS='' run clusters)
 if grep -Eq 'Wren|Sterling' <<<"$none" || ! grep -q '^  Other ' <<<"$none"; then echo "FAIL no clusters set: $none"; fail=1; fi
+# A config that stops before its end says so instead of quietly putting every session in Other.
+{ cat "$CRSS_CONFIG"; echo 'exit 0'; } >"$T/stop.env"
+stop=$(CRSS_CONFIG=$T/stop.env run clusters 2>&1)
+grep -q 'stops before its end' <<<"$stop" || { echo "FAIL a config that stops early is silent: $stop"; fail=1; }
 o2=$(run all); rc=$?
 [ $rc = 1 ] || { echo "FAIL exit $rc, want 1"; fail=1; }
 grep -q 'UNAVAILABLE: systemctl --user list-timers exit 3: boom' <<<"$o2" || { echo "FAIL no UNAVAILABLE"; fail=1; }
