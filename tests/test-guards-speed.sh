@@ -25,4 +25,13 @@ within private-repo private-repo-guard.py "$(jcmd "$long")"
 long=$(for _ in $(seq 2000); do printf 'swarm add /tmp/x/briefs/b.md '; done)
 within brief-format brief-format-lint.py "$(jcmd "$long")"
 
+within pattern-kill-digits pattern-kill-guard.py "$(jcmd "echo pkill $(printf '1%.0s' {1..60000})")"
+for bit in '((' '((x(y)' '$(' '\"$(a(b)' "\`" '((a)' 'for p in $(' 'cat <<E ' "'" '${' 'cat <<E | bash '; do
+  within "pattern-kill $bit" pattern-kill-guard.py "$(jcmd "echo pkill $(for _ in {1..4000}; do printf '%s ' "$bit"; done)")"
+done
+within pattern-kill-eval pattern-kill-guard.py "$(jcmd "eval echo $(printf '$(pgrep x) %.0s' {1..8000})")"
+within pattern-kill-bodies pattern-kill-guard.py "$(jcmd "cat <<EOF$(printf ' | bash%.0s' {1..200})\\n# pgrep\\n$(printf 'echo x\\n%.0s' {1..10000})EOF")"
+within pattern-kill-assign pattern-kill-guard.py "$(jcmd "echo pgrep; $(printf 'a=$(x) %.0s' {1..7500})env")"
+within pattern-kill-deep pattern-kill-guard.py "$(jcmd "$(printf 'ssh h %.0s' {1..600})cat <<EOF\\npkill x\\nEOF")"
+
 if [ "$fail" = 0 ]; then echo "test-guards-speed: PASS"; else echo "test-guards-speed: FAIL"; exit 1; fi

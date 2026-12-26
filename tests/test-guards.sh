@@ -50,6 +50,101 @@ run pgrep-long allow pattern-kill-guard.py "$(jcmd "$long")"
 run pgrep-or-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo || while sleep 1; do kill -0 $PID; done')"
 run shell-any-case block pattern-kill-guard.py '{"tool_name":"BASH","tool_input":{"command":"pkill -f until"}}'
 
+# only a word the shell runs counts
+while IFS= read -r c; do run "kill-runs: $c" block pattern-kill-guard.py "$(jcmd "$c")"; done <<'E'
+sudo -n pkill x
+sudo -u bob /usr/bin/pkill x
+cd /x && timeout 5 pkill -f y
+X=1 killall node
+if true; then pkill x; fi
+echo hi; pkill x
+bash -c 'pkill -f x'
+bash -lc \"sleep 1; killall x\"
+ssh -i key host 'pkill -f x'
+ssh host pkill x
+eval 'pkill x'
+echo \"$(pkill x)\"
+bash <<EOF\npkill x\nEOF
+kill $(pgrep -f x)
+kill -9 \"$(pgrep -f x)\"
+pgrep x | grep -v 1 | xargs -r kill -9
+pgrep x | xargs -I {} kill {}
+'pkill' x
+p\\kill x
+(pkill x)
+pkill -P 123 -f x
+pkill -P 123 x
+f() { pkill x; }
+cat <<EOF >f\nsafe\nEOF\npkill x
+echo $((1 << 2))\npkill x
+bash <<< 'pkill -f x'
+trap 'pkill -f x' EXIT
+echo \"$(printf \"%s\" x; pkill x)\"
+for p in $(pgrep -f x); do kill $p; done
+for p in `pgrep x`\ndo\nsudo -n kill $p\ndone
+pgrep x | while read p; do sudo -n kill $p; done
+sudo --user root pkill x
+x=1 pgrep x | while read p; do kill $p; done
+setsid pgrep x | while read p; do kill $p; done
+timeout 5 pgrep x | while read p; do nice -n 5 kill $p; done
+sh -c \"kill \"$(pgrep x)\"\"
+eval \"kill \"$(pgrep x)\"\"
+eval \"cd /x; kill \"$(pgrep x)\"\"
+while read p; do kill \"$p\"; done < <(pgrep -f x)
+while read p; do kill $p; done <<< \"$(pgrep x)\"
+cat <<EOF | bash\npkill -f x\nEOF
+cat <<'EOF' | ssh host sudo bash\npkill -f x\nEOF
+pgrep x | xargs -I{} sh -c 'kill {}'
+trap -- 'pkill -f x' EXIT
+bash -euo pipefail <<EOF\npkill x\nEOF
+ssh host bash -s <<'EOF'\npkill x\nEOF
+cat <<'EOF' | bash -se -- -n\npkill x\nEOF
+sudo -u root pgrep x | while read p; do kill $p; done
+while read p; do kill $p; done <<< \"$(sudo -n pgrep x)\"
+E
+while IFS= read -r c; do run "kill-named: $c" allow pattern-kill-guard.py "$(jcmd "$c")"; done <<'E'
+rg pkill hooks/
+rg -n 'pkill|killall' .
+echo no pkill -f, killall or pgrep loop
+git commit -m 'guard: no pkill; killall is out'
+cat >brief.md <<'EOF'\nnever run\npkill -f x\nEOF
+cat >brief.md <<EOF\npkill -f x\nEOF
+command -v pkill
+which killall
+ls # pkill x
+case $x in pkill) echo a;; esac
+echo x > pkill
+grep -c 'pgrep x | xargs kill' f; kill $PID
+pgrep x | xargs kill -0
+ssh host 'echo pkill'
+P=$(pgrep -f x); echo $P
+pkill -V 2>/dev/null
+pkill -TERM -P 123
+kill -0 $(pgrep -f x)
+tools=(pkill pgrep\nkillall); echo a
+echo \"pgrep\" | while read l; do kill $l; done
+cat <<EOF\n\tEOF\npkill x\nEOF
+for p in $(pgrep -f x); do echo $p; done; kill $PID
+x=1 pgrep x | while read p; do echo $p; done; kill $PID
+sh -c \"kill $PID\" $(pgrep x)
+sh -c \"echo \"$(pgrep x)\"\"
+eval \"kill $PID; echo \"$(pgrep x)\"\"
+while read p; do echo $p; done < <(pgrep x); kill $PID
+while read p; do kill $p; done <pids; pgrep x
+cat <<EOF | tee brief.md\npkill -f x\nEOF
+cat <<EOF >brief.md\npkill -f x\nEOF\nbash run.sh
+pgrep x | xargs sh -c 'echo $1; kill -0 $1' _
+pgrep x | xargs sh -c 'echo $1; kill $PID' _
+cat <<'EOF' | ssh host 'cat >brief.md'\npkill x\nEOF
+ssh host 'cat >brief.md' <<'EOF'\npkill x\nEOF
+bash post.sh <<'EOF'\npkill x\nEOF
+ssh host <<'EOF' 'cat >brief.md'\npkill x\nEOF
+bash post.sh -fsSL <<'EOF'\npkill x\nEOF
+bash -n <<< 'pkill x'
+bash -c 'cat >brief.md' <<< 'pkill x'
+while read p; do kill $p; done <pids >\"log-$(pgrep x)\"
+E
+
 # commit-trailer-guard
 run commit-clean allow commit-trailer-guard.py "$(jcmd "git commit -m 'Co-Authored-By: model'")"
 run commit-session block commit-trailer-guard.py "$(jcmd "git commit -m 'Claude-Session: abc'")"
