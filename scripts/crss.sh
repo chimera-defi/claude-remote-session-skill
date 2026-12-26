@@ -27,7 +27,8 @@ crss ls --all [--hours N] [--tmp]   also transcripts no crss session has (Deskto
                                   - STATE AGE SID DIR TITLE [entrypoint, pid]; STATE ended | cut (stopped mid-turn) | live; --tmp adds headless and temp-dir runs
 crss adopt SID NAME [DIR]         run such a transcript as crss session NAME (SID or its first 8+ characters); refused while a running claude has it or it was written to under 2 minutes ago
 crss peek NAME [LINES]            header line (NAME STATUS TITLE) + last LINES (30) non-blank pane lines
-crss suggest NAME [1|2|3] | --check   up to three likely next replies, one per line (nothing is sent), from its last answer, or its screen when it has no Claude transcript; one small model call; off unless CRSS_SUGGEST=haiku or codex; --check: exit 0 when on
+crss suggest NAME [1|2|3] | --check | --push   up to three likely next replies, one per line (nothing is sent), from its last answer, or its screen when it has no Claude transcript; one small model call; off unless CRSS_SUGGEST=haiku or codex; --check: exit 0 when on
+                                  --push: for an async Stop hook, sends the choices with $CRSS_SUGGEST_PUSH when a pinned session, or one you are talking to from the Claude app, ends a turn without its own numbered choices
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
@@ -690,6 +691,7 @@ cmd_peek() { # exit 2 when there is no such session
 # suggest NAME [N]: likely next replies, for sessions where Claude Code draws none itself (Haiku, Codex)
 cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
   local n=${1:-} k=${2:-3} f='' msg h
+  if [ "$*" = --push ]; then case ${CRSS_SUGGEST:-0} in haiku | codex) suggest_push >/dev/null 2>&1 || true ;; esac; return 0; fi
   case ${CRSS_SUGGEST:-0} in
     haiku | codex) ;;
     0) echo "crss: suggest is off: set CRSS_SUGGEST=haiku (or codex) in $cfg" >&2; return 2 ;;
@@ -707,6 +709,26 @@ cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
     msg=$(cmd_peek "$n" 60 | tail -n +2)
   fi
   python3 "$h" -n "$k" --lane "$CRSS_SUGGEST" <<<"$msg"
+}
+# suggest --push: a Stop hook (async) that sends reply choices for a pinned session or one the operator is
+# talking to from the Claude app, which draws no suggestion. Prints nothing and exits 0 whatever happens.
+suggest_push() {
+  local in n sid f how msg h r stamp now
+  [ -n "${CRSS_SUGGEST_PUSH:-}" ] && [ -n "${TMUX_PANE:-}" ] && in=$(cat) && f=$(jf "$in" transcript_path) && [ -f "$f" ] || return 0
+  n=$(tm display-message -p -t "$TMUX_PANE" '#S'); n=${n#ah_}
+  sid=$(jf "$in" session_id) # a claude -p started inside the session has its own id
+  valid_name "$n" && [ -n "$sid" ] && [ "$sid" = "$(field "$n" sessionId)" ] || return 0
+  how=$(records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}") || pin_note "$n" >/dev/null || return 0
+  sleep "${CRSS_SUGGEST_WAIT:-10}" # another Stop hook may send the turn on, or a reply may already be there
+  msg=$(records last "$f") && [ -n "$msg" ] || return 0
+  [ "$(tail -n 15 <<<"$msg" | grep -cE '^[[:space:]>*_-]*[1-9][.)][[:space:]*_]')" -lt 2 ] || return 0 # it ends with its own choices
+  stamp=$CRSS_STATE/$n.suggested; now=$(date +%s)
+  [ "$how" = turn ] || [ $((now - $(stat -c %Y "$stamp" 2>/dev/null || echo 0))) -ge $((${CRSS_SUGGEST_GAP_MIN:-10} * 60)) ] || return 0
+  : >"$stamp"
+  h=$(helper suggest-next); mapfile -t r < <(python3 "$h" --lane "$CRSS_SUGGEST" <<<"$msg")
+  [ ${#r[@]} -ge 2 ] || return 0
+  read -ra h <<<"$CRSS_SUGGEST_PUSH"
+  "${h[@]}" "$n" "${r[@]}"
 }
 cmd_wait() {
   local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2} notify=''
@@ -1109,7 +1131,7 @@ reap_session() { # NAME
     esac
     archive_and_remove "$WT" "$n" || return 1
   fi
-  rm_env "$n" "$(envf "$n")" "$CRSS_STATE/$n.brief" || echo "crss: $n: could not remove its state files" >&2
+  rm_env "$n" "$(envf "$n")" "$CRSS_STATE/$n.brief" "$CRSS_STATE/$n.suggested" || echo "crss: $n: could not remove its state files" >&2
   tm kill-session -t "=ah_$n" 2>/dev/null || true
 }
 
