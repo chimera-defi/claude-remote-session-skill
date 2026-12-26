@@ -61,6 +61,7 @@ nosess_hint() { # " (did you mean: NAME?)" when real session names start with th
   for f in "$CRSS_STATE/$1"*.env; do [ -f "$f" ] && [ ! -L "$f" ] || continue; b=${f##*/}; out+=" ${b%.env}"; done
   while IFS= read -r n; do # ah_* sessions without an env file are sessions too
     n=${n#ah_}; valid_name "$n" || continue
+    [ "$n" != "$1" ] || continue # the typed name itself is no hint
     case " $out " in *" $n "*) continue ;; esac
     if [ -L "$(envf "$n")" ]; then continue; fi # a symlinked state file is no session
     out+=" $n"
