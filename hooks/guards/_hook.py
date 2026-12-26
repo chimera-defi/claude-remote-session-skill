@@ -28,7 +28,7 @@ def command(args):
 def shell_cmd(p):
     """Bash payload -> its command string; None when the tool is not a shell, and the guard returns."""
     name, args = tool(p)
-    if name and name not in ("Bash", "bash", "Shell"):
+    if name and name.lower() not in ("bash", "shell"):
         return None
     return command(args)
 

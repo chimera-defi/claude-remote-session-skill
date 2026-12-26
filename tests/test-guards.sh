@@ -31,6 +31,12 @@ run pkill-name block pattern-kill-guard.py "$(jcmd 'pkill -9 python3')"
 run pkill-plain block pattern-kill-guard.py "$(jcmd 'pkill sshd')"
 run kill-pid allow pattern-kill-guard.py "$(jcmd 'kill 12345')"
 run pgrep-read allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo')"
+run pgrep-while block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do kill $p; done')"
+run pgrep-while-lines block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | sort -n | while IFS= read -r p\ndo\n  kill -9 $p\ndone')"
+run pgrep-while-print allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do echo $p; done; kill $PID')"
+run pgrep-other-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | head; while read -r x; do kill $PID; done <pids')"
+run pgrep-or-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo || while sleep 1; do kill -0 $PID; done')"
+run shell-any-case block pattern-kill-guard.py '{"tool_name":"BASH","tool_input":{"command":"pkill -f until"}}'
 
 # commit-trailer-guard
 run commit-clean allow commit-trailer-guard.py "$(jcmd "git commit -m 'Co-Authored-By: model'")"
