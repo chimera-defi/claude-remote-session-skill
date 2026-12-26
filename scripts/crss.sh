@@ -9,6 +9,11 @@ CRSS_STATE=${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}
 CRSS_TMUX=${CRSS_TMUX:-env -u TMUX tmux} # one server: a caller inside another one must not make a second copy
 CRSS_CLAUDE=${CRSS_CLAUDE:-claude}
 
+helper() { local h; for h in "${SELF%/*}/$1" "${SELF%/*}/$1.py"; do [ ! -r "$h" ] || { echo "$h"; return 0; }; done; } # NAME: the script installed beside this one, or in the checkout
+RECORDS=$(helper crss-records)
+[ -n "$RECORDS" ] || { echo "crss: crss-records not found beside $SELF: run scripts/install.sh --apply" >&2; exit 1; }
+records() { python3 "$RECORDS" "$@"; } # session records and transcripts
+
 usage() {
   cat <<'H'
 crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [--via-swarm [--lane L] [--wait]] [-- extra claude args]
@@ -165,11 +170,8 @@ num_env() { # NAME VALUE: validated decimal value without leading zeros, or 2 wi
 }
 # Claude's record says "shell" when a finished turn left a background command running (a waiter);
 # a command inside a turn read "busy" on CLI 2.1.325. To be safe "shell" is only reported as "parked"
-# when the transcript shows the turn is over: its last real message is an assistant one with
-# stop_reason end_turn.
-# a real message: not metadata, a sub-agent's (sidechain) message or a local command's lines
+# when the transcript shows the turn is over (crss-records ended).
 UUID='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-REAL='def real_cond: (type == "object") and (.type == "assistant" or (.type == "user" and .isMeta != true)) and (.isSidechain != true) and (((.message.content? // null) | type == "string" and (startswith("<command-name>") or startswith("<local-command-stdout>"))) | not); def real: select(real_cond);'
 declare -A TPATHS=() TTITLE=() BYNAMES=()
 TPIDX=''
 tpath_of() { # SID
@@ -188,107 +190,7 @@ index_paths() { # SID...
       B) BYNAMES[$s]=$v ;;
     esac
   done < <(
-    python3 - "$HOME/.claude/projects" "$CRSS_STATE" "$@" <<'PY'
-import json, os, re, sys
-proj, state = sys.argv[1:3]
-wanted = {s for s in sys.argv[3:] if s}  # paths and titles only for these; names for every env file
-byname = {}
-try:
-    for name in sorted(os.listdir(state)):
-        path = os.path.join(state, name)
-        if not name.endswith(".env") or os.path.islink(path) or not os.path.isfile(path):
-            continue
-        try:
-            with open(path, errors="replace") as fh:
-                text = fh.read()
-        except OSError:
-            continue
-        for line in text.splitlines():
-            if line.startswith("SID=") and len(line) > 4:
-                sid = line[4:]
-                if sid not in byname:
-                    byname[sid] = name[:-4]
-except OSError:
-    pass
-for sid, name in byname.items():
-    print("B\x1f" + sid + "\x1f" + name)
-matches = {}
-if wanted:
-    names = {s + ".jsonl": s for s in wanted}
-    try:
-        dirs = sorted(os.listdir(proj))
-    except OSError:
-        dirs = []
-    for d in dirs:
-        p = os.path.join(proj, d)
-        try:
-            entries = os.listdir(p)
-        except OSError:
-            continue
-        for e in entries:
-            sid = names.get(e)
-            if sid is not None and sid not in matches:
-                matches[sid] = os.path.join(p, e)
-for sid, path in matches.items():
-    print("P\x1f" + sid + "\x1f" + path)
-
-def tail_lines(path, n=400):
-    try:
-        with open(path, "rb") as fh:
-            fh.seek(0, 2)
-            pos = fh.tell()
-            parts, seen = [], 0
-            while pos > 0 and seen <= n:
-                step = min(262144, pos)
-                pos -= step
-                fh.seek(pos)
-                parts.append(fh.read(step))
-                seen += parts[-1].count(b"\n")
-    except OSError:
-        return []
-    lines = b"".join(reversed(parts)).split(b"\n")
-    if lines and not lines[-1]:
-        lines.pop()
-    return lines[-n:]
-
-def tostring(v):
-    if isinstance(v, str):
-        return v
-    if v is True:
-        return "true"
-    if v is False:
-        return "false"
-    if v is None:
-        return ""
-    if isinstance(v, (int, float)):
-        return str(v)
-    return json.dumps(v, separators=(",", ":"))
-
-def title_of(path):
-    ct = at = None
-    for raw in tail_lines(path):
-        if not (raw.startswith(b'{"type":"custom-title"') or raw.startswith(b'{"type":"ai-title"')):
-            continue
-        try:
-            obj = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            continue
-        if not isinstance(obj, dict):
-            continue
-        v = obj.get("customTitle")
-        if v is not None and v is not False:
-            ct = tostring(v)
-        v = obj.get("aiTitle")
-        if v is not None and v is not False:
-            at = tostring(v)
-    t = ct if ct is not None else (at if at is not None else "")
-    return re.sub(r"[\x00-\x1f\x7f]", " ", t)
-
-for sid, path in matches.items():
-    t = title_of(path)
-    if t:
-        print("T\x1f" + sid + "\x1f" + t)
-PY
+    records index "$CRSS_STATE" "$@"
   )
 }
 status_of() { # NAME [record json] [status] [session id]
@@ -296,8 +198,7 @@ status_of() { # NAME [record json] [status] [session id]
   r=${2-$(rec "$1")}; st=${3-$(jf "$r" status)}
   if [ "$st" = shell ]; then
     f=$(tpath_of "${4-$(jf "$r" sessionId)}")
-    # a half-written last line is dropped by fromjson?, so an older message could be read: stay shell
-    [ -z "$f" ] || [ -n "$(tail -c1 "$f")" ] || [ "$(tail -n 200 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects | real] | last | .message.stop_reason? // empty' 2>/dev/null || true)" != end_turn ] || st=parked
+    [ -z "$f" ] || ! records ended "$f" 2>/dev/null || st=parked
   fi
   echo "$st"
 }
@@ -333,19 +234,13 @@ new_title() { # FILE BYTES-BEFORE TITLE
   o=$(tail -c +$(($2 + 1)) "$1" | jq -rRn --arg t "$3" '[inputs | fromjson? | objects | select(.type == "custom-title" and ((.customTitle // "") | tostring) == $t)] | length > 0' 2>/dev/null) || return 1
   [ "$o" = true ]
 }
-# title from a transcript file: latest custom title, else latest AI title, else the fallback
-title_file() { # FILE [FALLBACK]
-  local t=${2:-} ls=''
-  [ ! -f "$1" ] || ls=$(tail -n 400 "$1" | { grep -E '^\{"type":"(custom|ai)-title"' || true; } || true)
-  [ -z "$ls" ] || t=$(jq -rRn '[inputs | fromjson?] | (map(.customTitle // empty) | last) // (map(.aiTitle // empty) | last) // empty' <<<"$ls" 2>/dev/null || true)
-  t=${t:-${2:-}}; printf '%s\n' "${t//[[:cntrl:]]/ }"
-}
 # session title: from the transcript tail, else the spawn title
 title_of() { # NAME [session id]; with or without an env file
-  local SID='' TITLE='' f=''
+  local SID='' TITLE='' f='' t=''
   if [ -f "$(envf "$1")" ]; then load "$1"; else SID=${2-$(field "$1" sessionId)}; fi
   [ -z "$SID" ] || f=$(tpath_of "$SID")
-  title_file "$f" "$TITLE"
+  [ ! -f "$f" ] || t=$(records title "$f" || true)
+  t=${t:-$TITLE}; printf '%s\n' "${t//[[:cntrl:]]/ }"
 }
 flat() { printf '%s' "${1//[[:cntrl:]]/ }"; }
 paste_lock() { # NAME CMD [ARG...]: run CMD with the per-session paste lock held
@@ -378,96 +273,6 @@ submit_text() { # NAME FILE: submit the exact text already in the box, else past
   fi
 }
 
-# PID, session id and status of every running claude, from its session record (Desktop- and SDK-started too)
-live() {
-  # one python per scan, not one jq per record: a half-written record must not hide the rest
-  python3 - "$HOME/.claude/sessions" <<'PY' |
-import glob, json, os, sys
-def fmt(v):
-    if v is None: return ""
-    if v is True: return "true"
-    if v is False: return "false"
-    return str(v)
-for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
-    try:
-        with open(f) as fh: j = json.load(fh)
-    except (OSError, ValueError):
-        continue
-    if not isinstance(j, dict): continue
-    p = fmt(j.get("pid"))
-    if not (p.isascii() and p.isdigit()): continue
-    try: n = int(p)
-    except ValueError: continue
-    if n <= 0 or p != str(n): continue
-    s = fmt(j.get("sessionId")).translate(str.maketrans("\t\n\r", "   "))
-    st = ("?" if j.get("status") is None else fmt(j.get("status"))).translate(str.maketrans("\t\n\r", "   "))
-    print("\t".join((p, s, st)))
-PY
-    while IFS=$'\t' read -r p s st; do if kill -0 "$p" 2>/dev/null; then printf '%s\t%s\t%s\n' "$p" "$s" "$st"; fi; done
-}
-# Transcripts no crss session has, newest first: SID STATE AGE-SECONDS PID:STATUS ENTRYPOINT DIR TITLE (tabs).
-# live: a running claude has the id, or the last message is under 2 minutes old. ended: the last real
-# message is an assistant turn that finished (status_of's rule). cut: anything else (a prompt or a tool
-# call left unanswered). Age is the last message's, since the app appends metadata to old transcripts.
-others() { # HOURS SHOW-TMP KNOWN-SIDS
-  local f s p st t e d age now title='' projroot; declare -A lp=(); now=$(date +%s)
-  while IFS=$'\t' read -r p s st; do lp[$s]=$p:$st; done < <(live)
-  # depth 2 leaves out SID/subagents/*.jsonl; resolve the projects root once, never follow nested links
-  projroot=$(readlink -f "$HOME/.claude/projects" 2>/dev/null || true)
-  {
-    { { [ -n "$projroot" ] && [ -d "$projroot" ] && find "$projroot" -mindepth 2 -maxdepth 2 -type f -name '*.jsonl' -mmin "-$(($1 * 60))" 2>/dev/null; } || true; } | while IFS= read -r f; do
-      s=${f##*/}; s=${s%.jsonl}; [[ $s =~ $UUID && " $3 " != *" $s "* ]] || continue
-      printf '\036%s\n' "$f"
-      { tail -n 400 "$f" 2>/dev/null; printf '\n'; } | tac
-    done
-    printf '\036\n'
-  } | jq -rRn "$REAL"'
-    foreach inputs as $line (
-      {f: null, n: 0, row: null, ctitle: null, atitle: null, out: null};
-      if ($line | startswith("\u001e")) then
-        .out = (if .f != null and .row != null then
-          [(.f | gsub("[[:cntrl:]]"; " ")), .row[0], .row[1], .row[2], .row[3], ((.ctitle // .atitle // "") | gsub("[[:cntrl:]]"; " "))] | join("\t")
-        else null end)
-        | .f = ($line[1:]) | .n = 0 | .row = null | .ctitle = null | .atitle = null
-      else
-        .out = null | .n += 1
-        | if ($line | (startswith("{\"type\":\"custom-title\"") or startswith("{\"type\":\"ai-title\""))) then
-            (try ($line | fromjson) catch null) as $o
-            | if ($o | type) == "object" then
-                (if .ctitle == null and $o.customTitle != null and $o.customTitle != false then .ctitle = ($o.customTitle | tostring) else . end)
-                | (if .atitle == null and $o.aiTitle != null and $o.aiTitle != false then .atitle = ($o.aiTitle | tostring) else . end)
-              else . end
-          else . end
-        | if (.row == null and .n <= 200) then
-            (try ($line | fromjson) catch null) as $o
-            | if ($o | type) == "object" then
-                if ($o | real_cond) then
-                  .row = [
-                    (if $o.type == "assistant" and ($o.message.stop_reason? // null) == "end_turn" then "ended" else "cut" end),
-                    (($o.timestamp // "" | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0),
-                    ($o.entrypoint // "" | tostring | if . == "" then "-" else . end | gsub("[[:cntrl:]]"; " ")),
-                    ($o.cwd // "" | tostring | if . == "" then "-" else . end | gsub("[[:cntrl:]]"; " "))
-                  ]
-                else . end
-              else . end
-          else . end
-      end;
-      .out // empty
-    )' 2>/dev/null | while IFS=$'\t' read -r f st t e d title; do
-    s=${f##*/}; s=${s%.jsonl}; [[ $s =~ $UUID ]] || continue
-    if [[ $t =~ ^[0-9]{1,15}$ ]] && [ "$((10#$t))" != 0 ]; then :; else
-      t=$(date -r "$f" +%s 2>/dev/null || true) # no timestamp on the message: the file's
-    fi
-    [[ $t =~ ^[0-9]{1,15}$ ]] || continue
-    age=$((now - 10#$t)); [ "$age" -le $(($1 * 3600)) ] || continue
-    p=${lp[$s]:-}; if [ -n "$p" ] || [ "$age" -lt 120 ]; then st=live; fi
-    if [ -z "$2" ]; then # headless runs and temp folders are noise unless asked for
-      [ "$e" != sdk-cli ] || continue
-      case $d in /tmp | /tmp/* | /var/tmp/* | /private/tmp/* | */scratchpad | */scratchpad/*) continue ;; esac
-    fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$st" "$age" "${p:--}" "$e" "$d" "$title"
-  done | sort -t$'\t' -k3,3n
-}
 caller() { # who runs this: a given name, the caller's conversation id, or the systemd unit
   local by=${CRSS_BY:-${CLAUDE_CODE_SESSION_ID:-}}
   [ -n "$by" ] || { by=$(tail -n1 "${CRSS_CGROUP:-/proc/self/cgroup}" 2>/dev/null || true); by=${by##*/}; [[ $by == *.service ]] || by=; }
@@ -652,100 +457,9 @@ start_session() {
   cmd_up "$n"
 }
 
-# Pre-accept the folder-trust dialog. A worktree's trust is keyed by its main repo root, and running
-# claude processes rewrite ~/.claude.json, so write right before each launch and re-read until it holds.
-trust() {
-  python3 - "$HOME/.claude.json" "$1" <<'P'
-import json, os, subprocess, sys, tempfile, time
-p, d = sys.argv[1:]
-keys = {d}
-g = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-                    "-c", "log.showSignature=false",
-                    "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                   capture_output=True, text=True, errors="replace").stdout.strip()
-if g.endswith("/.git"):
-    keys.add(os.path.dirname(g))
-for _ in range(6):
-    try:
-        with open(p) as fh:
-            j = json.load(fh)
-        if not isinstance(j, dict):
-            raise ValueError
-        projs = j.setdefault("projects", {})
-        if not isinstance(projs, dict):
-            raise ValueError
-        todo = []
-        for k in keys:
-            e = projs.get(k, {})
-            if not isinstance(e, dict):
-                raise ValueError
-            if not e.get("hasTrustDialogAccepted"):
-                todo.append(k)
-    except (OSError, ValueError):  # missing, or caught mid-write: never overwrite what we can't read
-        time.sleep(0.5)
-        continue
-    if not todo:
-        sys.exit(0)
-    for k in todo:
-        projs.setdefault(k, {})["hasTrustDialogAccepted"] = True
-    try:
-        mode = os.stat(p).st_mode & 0o777
-    except OSError:
-        mode = 0o600
-    fd, tmp = tempfile.mkstemp(prefix=".claude.json.crss.", dir=os.path.dirname(p) or ".")
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(j, f, indent=2)
-        os.chmod(tmp, mode)
-        os.replace(tmp, p)
-    except BaseException:
-        os.unlink(tmp)
-        raise
-    time.sleep(0.5)
-sys.exit(1)
-P
-}
-
 # pid of a live claude holding session id SID under any tmux server (or none): a second copy on the
 # same transcript forks the conversation. Session records name the id; kill -0 drops stale ones.
-live_sid() { # SID [WT]: pid of a live claude with this session id, or one working inside WT (the recorded id can be old)
-  python3 - "$HOME/.claude/sessions" "$1" "${2:-}" <<'PY'
-import glob, json, os, re, sys
-wt = os.path.realpath(sys.argv[3]) if sys.argv[3] else ""
-def inside(d): return bool(wt) and isinstance(d, str) and (os.path.realpath(d) + "/").startswith(wt + "/")
-for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.json"))):
-    if not os.path.isfile(f): continue
-    try:
-        with open(f) as fh: j = json.load(fh)
-    except (OSError, ValueError):
-        continue
-    if not isinstance(j, dict) or not (j.get("sessionId") == sys.argv[2] or inside(j.get("cwd"))): continue
-    p = j.get("pid")
-    if isinstance(p, bool) or p is None: continue
-    p = str(p)
-    if not re.fullmatch(r"[0-9]+", p): continue
-    try: pid = int(p)
-    except ValueError: continue
-    if pid <= 0 or p != str(pid): continue
-    try:
-        os.kill(pid, 0)
-    except (OSError, OverflowError):  # OverflowError: a digit-string pid too large for a C long
-        continue
-    # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
-    ps = j.get("procStart")
-    if ps is not None and ps != "":
-        try:
-            with open(f"/proc/{p}/stat", errors="replace") as fh:
-                rest = fh.read().rpartition(")")[2].split()
-            st = rest[19] if len(rest) > 19 else ""
-        except OSError:
-            st = ""
-        if st != str(ps): continue
-    print(p)
-    sys.exit(0)
-PY
-  return 0
-}
+live_sid() { records live-sid "$@"; } # SID [WT]: or of one working inside WT (the recorded id can be old)
 
 # runs inside the pane
 cmd_loop() {
@@ -770,7 +484,7 @@ cmd_loop() {
     if [ ${#CMD[@]} -gt 0 ]; then
       rc=0; "${PACE[@]}" "${CMD[@]}" || rc=$?
     else
-      trust "$DIR" || echo "crss: could not pre-trust $DIR; answer the trust dialog"
+      records trust "$DIR" || echo "crss: could not pre-trust $DIR; answer the trust dialog"
       first=1; if [ -n "$(transcript_of "$SID")" ]; then first=''; fi
       a=("${ARGS[@]}")
       # NAMES=auto: a bare --remote-control lets Claude title the session (-n would stop that). The
@@ -865,7 +579,7 @@ cmd_adopt() { # SID NAME [DIR]
   [[ $s =~ $UUID ]] || die "adopt: not a session id: '$s'" # it goes into an env file that is sourced
   x=$(session_name "$s")
   [ "$x" = "$s" ] || die "adopt: $s is already crss session $x"
-  x=$(live | awk -F'\t' -v s="$s" '$2 == s { printf "pid %s (%s) ", $1, $3 }')
+  x=$(records live | awk -F'\t' -v s="$s" '$2 == s { printf "pid %s (%s) ", $1, $3 }')
   [ -z "$x" ] || die "adopt: $s is live in ${x% }; a second claude on one transcript would garble it. Stop that one first"
   # no session record yet (a headless run starting up) still shows as a file being written
   [ $(($(date +%s) - $(date -r "${fs[0]}" +%s))) -ge 120 ] || die "adopt: $s was written to under 2 minutes ago; something may still be running it"
@@ -929,7 +643,7 @@ cmd_ls() {
     by=${BYNAMES[${by:--}]:-${TTITLE[${by:--}]:-$by}} # who spawned it: a crss session's NAME, else a transcript title, else the raw value
     rows+="$n	${st:-?}	$v	$x	$d	@$by	${TTITLE[$x]:-$title}	$mark"$'\n'
   done
-  [ -z "$all" ] || orows=$(others "$hrs" "$tmp" "$(cut -f4 <<<"$rows" | tr '\n' ' ')")
+  [ -z "$all" ] || orows=$(records others "$hrs" "$tmp" "$(cut -f4 <<<"$rows" | tr '\n' ' ')")
   if [ -n "$json" ]; then
     printf '%s' "$rows" | jq -R -s --rawfile o <(printf '%s' "$orows") '(split("\n")[:-1] | map(split("\t") | {name:.[0], status:.[1], version:.[2], sid:.[3], dir:.[4], by:.[5][1:], title:(.[6] // "")}))
       + ($o | split("\n") | map(select(. != "") | split("\t") | {name:"-", status:.[1], version:"-", sid:.[0], dir:.[5], by:"", title:(.[6] // ""), age:(.[2] | tonumber), entry:.[4], pid:(.[3] | split(":")[0] | tonumber? // null), proc:(.[3] | split(":")[1])}))'
@@ -1005,15 +719,7 @@ cmd_wait() {
 # old transcripts; file mtime if none), the context its last answer used after the last compact, and that
 # answer's cache TTL (5m when it only wrote 5-minute cache entries, else 1h).
 idle_ctx() { # SESSION-ID
-  local f t tok ttl
-  f=$(transcript_of "$1"); [ -n "$f" ] || return 1
-  IFS=$'\t' read -r t tok ttl < <(tail -n 400 "$f" | jq -rRn "$REAL"'[inputs | fromjson? | objects] as $l
-    | ($l | (map(.subtype? == "compact_boundary") | rindex(true) // -1) as $b | .[$b + 1:] | map(select(.type == "assistant" and .isSidechain != true and (.message | objects | .usage | objects)) | .message.usage) | last // {}) as $u
-    | [($l | map(real) | map((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // empty) | last // 0),
-       ((($u.input_tokens | numbers) // 0) + (($u.cache_read_input_tokens | numbers) // 0) + (($u.cache_creation_input_tokens | numbers) // 0)),
-       (if (($u.cache_creation | objects | .ephemeral_5m_input_tokens | numbers) // 0) > 0 and (($u.cache_creation | objects | .ephemeral_1h_input_tokens | numbers) // 0) == 0 then "5m" else "1h" end)] | @tsv' 2>/dev/null) || return 1
-  [ "${t:-0}" != 0 ] || t=$(date -r "$f" +%s)
-  printf '%s\t%s\t%s\n' "$t" "${tok:-0}" "${ttl:-1h}"
+  local f; f=$(transcript_of "$1"); [ -n "$f" ] && records usage "$f" 2>/dev/null
 }
 
 # Once, shortly before the 1h cache expires, a big idle session is compacted while its cache is warm (reads
@@ -1582,14 +1288,6 @@ cmd_lint_brief() {
 
 c=${1:-help}; [ $# -gt 0 ] && shift
 if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then if [ "$c" != _loop ]; then usage; exit 0; fi; fi
-ledger_helper() {
-  local h
-  if [ -n "${CRSS_LEDGER_HELPER:-}" ]; then [ -r "$CRSS_LEDGER_HELPER" ] || return 1; printf '%s\n' "$CRSS_LEDGER_HELPER"; return 0; fi
-  for h in "$(dirname "$SELF")/crss-ledger" "$(dirname "$SELF")/crss-ledger.py"; do
-    if [ -r "$h" ]; then printf '%s\n' "$h"; return 0; fi
-  done
-  return 1
-}
 case $c in
   spawn) cmd_spawn "$@" ;;
   _loop) cmd_loop "$@" ;;
@@ -1607,7 +1305,7 @@ case $c in
   lint-brief) cmd_lint_brief "$@" ;;
   notify | pulse) need_swarm "$c"; swarm_cli "$c" "$@" ;;
   tasks | asks | fleet | repeats | tool | lanes | fable | handoff)
-    lhp=$(ledger_helper) || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"
+    lhp=${CRSS_LEDGER_HELPER:-$(helper crss-ledger)}; [ -r "$lhp" ] || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"
     # handoff show: a session name, before or after --section S, stands for the HANDOFF.md in its folder
     if [ "$c" = handoff ]; then
       for ((i = 2; i <= $#; i++)); do

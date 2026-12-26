@@ -99,6 +99,7 @@ link() {  # name -> crss-compat
   (( apply )) && ln -sfn crss-compat "$dst"
   return 0
 }
+one "$ROOT/scripts/crss-records.py" "$BIN/crss-records" 755 # before crss, which will not run without it
 one "$ROOT/scripts/crss.sh" "$BIN/crss" 755
 one "$ROOT/scripts/bus-audit.py" "$BIN/bus-audit" 755
 one "$ROOT/scripts/crss-ledger.py" "$BIN/crss-ledger" 755
