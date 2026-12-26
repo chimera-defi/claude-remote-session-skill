@@ -1345,11 +1345,10 @@ def edit_and_render(db, cmd, change):
                 try:
                     meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
                     imported = [name for name in FILES if import_source_edits(con, name, meta)]
-                    if imported:
-                        print(f"{cmd}: imported edits from {', '.join(imported)}")
                     result = change(con)
                     if result is SKIP:
-                        con.execute("ROLLBACK")
+                        # A direct close may be why the requested close is a no-op.
+                        con.execute("COMMIT" if imported else "ROLLBACK")
                         return SKIP
                     publish(con, out, replaced)
                     con.execute("COMMIT")
