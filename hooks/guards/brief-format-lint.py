@@ -15,7 +15,15 @@ def brief_path(fp):
     return "/swarm/queue/" in fp or "/briefs/" in fp or fp.endswith(".brief")
 
 
-def edited(name, fp, args):
+def resolve(path, cwd):
+    """Brief file paths resolve against the tool call's cwd (and `cd`), not this process's."""
+    p = os.path.expanduser(os.path.expandvars(path))
+    if not p.startswith("/"):
+        p = os.path.normpath(os.path.join(cwd or ".", p))
+    return p
+
+
+def edited(name, fp, args, cwd):
     if name == "Write":
         text = args.get("content")
         return text if isinstance(text, str) else None
@@ -23,7 +31,7 @@ def edited(name, fp, args):
     if not isinstance(edits, list):
         return None
     try:
-        with open(fp, encoding="utf-8") as f:
+        with open(resolve(fp, cwd), encoding="utf-8") as f:
             text = f.read()
     except OSError:
         return None
@@ -37,11 +45,11 @@ def edited(name, fp, args):
     return text
 
 
-def read_brief(name, args):
+def read_brief(name, args, cwd):
     if name in ("Write", "Edit", "MultiEdit"):
         fp = args.get("file_path") or args.get("path") or ""
         if isinstance(fp, str) and brief_path(fp):
-            return edited(name, fp, args)
+            return edited(name, fp, args, cwd)
         return None
     if name in ("Bash", "bash", "Shell", ""):
         toks = []
@@ -55,32 +63,47 @@ def read_brief(name, args):
                 break
             except ValueError:
                 pass
-        for i, tok in enumerate(toks):
-            if os.path.basename(tok) != "swarm" or i + 1 >= len(toks) or toks[i + 1] != "add":
+        here, skip_value = cwd, False
+        i = 0
+        while i < len(toks):
+            tok = toks[i]
+            if skip_value:
+                skip_value = False
+            elif tok in VALUE_OPTIONS:
+                skip_value = True
+            elif tok in SEPARATORS:
+                skip_value = False
+            elif (tok == "cd" and i + 1 < len(toks) and (i == 0 or toks[i - 1] in SEPARATORS)
+                  and toks[i + 1] not in SEPARATORS and not toks[i + 1].startswith("-")):
+                here = resolve(toks[i + 1], here)
+                i += 2
                 continue
-            skip_value = False
-            for a in toks[i + 2:]:
-                if a in SEPARATORS:
-                    break
-                if skip_value:
-                    skip_value = False
-                    continue
-                if a in VALUE_OPTIONS:
-                    skip_value = True
-                    continue
-                if a.startswith("-") or a in STDIN_PATHS:
-                    continue
-                try:
-                    st = os.stat(os.path.expanduser(a))
-                except OSError:
-                    continue
-                if not stat.S_ISREG(st.st_mode):
-                    continue
-                try:
-                    with open(os.path.expanduser(a), encoding="utf-8") as f:
-                        return f.read()
-                except OSError:
-                    continue
+            elif os.path.basename(tok) == "swarm" and i + 1 < len(toks) and toks[i + 1] == "add":
+                skip_files = False
+                for a in toks[i + 2:]:
+                    if a in SEPARATORS:
+                        break
+                    if skip_files:
+                        skip_files = False
+                        continue
+                    if a in VALUE_OPTIONS:
+                        skip_files = True
+                        continue
+                    if a.startswith("-") or a in STDIN_PATHS:
+                        continue
+                    p = resolve(a, here)
+                    try:
+                        st = os.stat(p)
+                    except OSError:
+                        continue
+                    if not stat.S_ISREG(st.st_mode):
+                        continue
+                    try:
+                        with open(p, encoding="utf-8") as f:
+                            return f.read()
+                    except OSError:
+                        continue
+            i += 1
         return None
     return None
 
@@ -108,7 +131,8 @@ def lint(text):
 def main():
     p = payload()
     name, args = tool(p)
-    text = read_brief(name, args)
+    cwd = p.get("cwd")
+    text = read_brief(name, args, cwd if isinstance(cwd, str) and cwd else ".")
     if text is None:
         return
     why = lint(text)
