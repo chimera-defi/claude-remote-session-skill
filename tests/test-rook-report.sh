@@ -42,6 +42,8 @@ X
 printf '2020-01-01T00:00Z\tsterling-a-1\told deadline\n' >"$T/led/DEADLINES.tsv"
 printf -- '- [ ] do thing\n- [x] done thing\n- [ ] wire USDC to desk\n' >"$T/led/OPERATOR_TODO.md"
 LEDG="$T/led"
+export CRSS_CONFIG=$T/crss.env # clusters come from here, never from the host's own file
+echo 'ROOK_REPORT_CLUSTERS=Wren=wren-,Sterling=sterling-,Sterling=zz-priv-' >"$CRSS_CONFIG"
 run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$LEDG" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" python3 "$S" "$@"; }
 fail=0
 chk() { # name want-rc want-text
@@ -71,7 +73,7 @@ blob = json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"
 X
 }
 offline_snapshot "missing snapshot" 3
-out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z ROOK_REPORT_CLUSTERS=Sterling=zz-priv- run all) || { echo "FAIL exit: $out"; exit 1; }
+out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z run all) || { echo "FAIL exit: $out"; exit 1; }
 for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +approved +3d' 'other-x-1 +no remote' 'total: 0 of 1 git' 'TIMERCOST' 'sterling-a-1 .*opus-5-5' 'other-x-1 .*sonnet-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
   grep -Eq "$w" <<<"$out" || { echo "FAIL missing: $w"; fail=1; }
 done
@@ -82,6 +84,12 @@ if [ ! -f "$LEDG/ASKS_OPEN.json" ] || ! grep -q "2 OPEN of 3 rows" <<<"$out"; th
 fi
 # failed reads: UNAVAILABLE, no empty "none", exit 1, other sections still print
 printf '#!/bin/sh\necho boom >&2; exit 3\n' >"$T/bin/systemctl"
+none=$(ROOK_REPORT_CLUSTERS='' run clusters)
+if grep -Eq 'Wren|Sterling' <<<"$none" || ! grep -q '^  Other ' <<<"$none"; then echo "FAIL no clusters set: $none"; fail=1; fi
+# A config that stops before its end says so instead of quietly putting every session in Other.
+{ cat "$CRSS_CONFIG"; echo 'exit 0'; } >"$T/stop.env"
+stop=$(CRSS_CONFIG=$T/stop.env run clusters 2>&1)
+grep -q 'stops before its end' <<<"$stop" || { echo "FAIL a config that stops early is silent: $stop"; fail=1; }
 o2=$(run all); rc=$?
 [ $rc = 1 ] || { echo "FAIL exit $rc, want 1"; fail=1; }
 grep -q 'UNAVAILABLE: systemctl --user list-timers exit 3: boom' <<<"$o2" || { echo "FAIL no UNAVAILABLE"; fail=1; }
