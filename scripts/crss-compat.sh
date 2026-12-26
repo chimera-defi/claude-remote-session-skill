@@ -84,7 +84,8 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   fi
   git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 && wt=(--worktree)
   # a launcher that is a session gets reports back; any other says how in the brief
-  if [ -n "$brief" ] && [ -n "$launcher" ] && [[ $taken == *$'\n'$(base "$launcher")$'\n'* ]]; then
+  lb=$(base "$launcher")
+  if [ -n "$brief" ] && [ -n "$launcher" ] && [[ $taken == *$'\n'"$lb"$'\n'* ]]; then
     t=$(mktemp); trap 'rm -f "$t"' EXIT; { printf 'Launcher: %s. Send questions and your final report with: session-send %s --file F\n\n' "$launcher" "$launcher"; cat -- "$brief"; } >"$t"; brief=$t
   fi
   if [ -n "$brief" ]; then b=(--brief "$brief"); fi

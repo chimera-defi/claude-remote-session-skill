@@ -18,7 +18,8 @@ case $1 in
   ls) if [ -f "$STUB_DIR/spawned" ]; then
         printf '[%s,{"name":"%s","status":"idle","dir":"%s/run"}]\n' "$base" "$(cat "$STUB_DIR/spawned")" "$STUB_DIR"
       else printf '[%s]\n' "$base"; fi ;;
-  spawn) printf '%s' "$2" >"$STUB_DIR/spawned" ;;
+  spawn) printf '%s' "$2" >"$STUB_DIR/spawned"
+         while [ $# -gt 0 ]; do if [ "$1" = --brief ]; then cp "$2" "$STUB_DIR/brief-copy"; fi; shift; done ;;
 esac
 SH
 chmod +x "$T/crss"
@@ -97,6 +98,14 @@ check "new-session: no folder is a usage refusal" bash -c '[ "$1" = 2 ] && [[ $2
 out=$("$T/bin/new-session" "$(printf 'p%.0s' {1..188})" workspace 2>&1)
 check "new-session: a name with no room for a -N suffix is refused" [ "$?/$out" = "2/new-session: name too long (max 195)" ]
 check "new-session: refusals spawn nothing" bash -c '! grep -q "^spawn " "$1"' _ "$T/calls"
+
+printf 'Task\n' >"$T/b2"
+rm -f "$T/brief-copy"
+"$T/bin/new-session" proj workspace --alias Lg --launcher 'id*' --task-file "$T/b2" >/dev/null 2>&1
+check "new-session: a glob launcher that is no session gets no launcher line" bash -c '[ -f "$1" ] && ! grep -q "^Launcher:" "$1"' _ "$T/brief-copy"
+rm -f "$T/brief-copy"
+"$T/bin/new-session" proj workspace --alias Lr --launcher ah_idl --task-file "$T/b2" >/dev/null 2>&1
+check "new-session: a launcher that is a session still gets the line" grep -q "^Launcher: ah_idl\." "$T/brief-copy"
 
 [ "$F" = 0 ] && { echo "test-crss-compat: PASS"; exit 0; }
 echo "test-crss-compat: FAIL"; exit 1
