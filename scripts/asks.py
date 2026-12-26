@@ -35,9 +35,8 @@ ask_id,grp,raw) keeps OPERATOR_TODO boxes. All three keep each line's terminator
 To edit a row, change cells (and the matching column, if it has one); for a
 to-do box change checked or body.
 
-Writes: render takes the ASKS.md flock, then asks-loop's todo lock
-(ASKS_TODO_LOCK overrides its path), and writes files in place under the lock
-(keeping their inode, so a writer waiting on the flock is not stranded).
+Writes: render takes a stable sibling lock before the todo lock (ASKS_TODO_LOCK)
+and exchanges staged files with their targets. Writers must lock before opening.
 
 Reuse: ASKS.md rows come from asks-open --json when it is installed (the sole
 parser, rook-report.py:152); otherwise lines are split with crss-ledger.py's
@@ -46,7 +45,8 @@ split_row. OPERATOR_TODO boxes follow asks-loop's "- [ ] " format.
 import argparse
 import base64
 import contextlib
-import errno
+import ctypes
+import difflib
 import fcntl
 import hashlib
 import importlib.machinery
@@ -630,14 +630,9 @@ def file_text(con, name):
 
 @contextlib.contextmanager
 def ledger_lock(path):
-    """The flock asks-open and asks-loop's append take, on the file now at path."""
-    while True:
-        with open(path, "rb") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
-            # A writer that replaced the file while we waited left us on the old inode.
-            if os.path.samestat(os.fstat(fh.fileno()), os.stat(path)):
-                yield
-                return
+    with path.with_name(path.name + ".lock").open("a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
 
 
 @contextlib.contextmanager
@@ -684,39 +679,129 @@ def rsi_lock():
         fh.close()
 
 
-def _write_in_place(target, data):
-    target = Path(target)
-    if target.exists():
-        mode = target.stat().st_mode & 0o7777
-    else:
-        mask = os.umask(0)
-        os.umask(mask)
-        mode = 0o666 & ~mask
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+RENAME_NOREPLACE, RENAME_EXCHANGE = 1, 2
+AT_FDCWD = -100
+
+
+def rename(src, dst, flags):
+    call = ctypes.CDLL(None, use_errno=True).renameat2
+    if call(AT_FDCWD, os.fsencode(src), AT_FDCWD, os.fsencode(dst), flags):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(dst))
+
+
+def merge_bytes(base, ours, editor):
+    """Apply disjoint edits against the same snapshot. Refuse ambiguous overlap."""
+    if editor == base or editor == ours:
+        return ours
+    if ours == base:
+        return editor
+
+    def edits(a, b):
+        return [(i, j, b[k:l]) for op, i, j, k, l in
+                difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op != "equal"]
+
+    def combine(a, b, c, rows=True):
+        changes = edits(a, b)
+        for i, j, value in edits(a, c):
+            for idx, (start, end, other) in enumerate(changes):
+                if (i, j) == (start, end):
+                    if value != other:
+                        if rows and j == i + 1 and len(value) == len(other) == 1:
+                            cells = [re.split(rb"(?<!\\)\|", line) for line in (a[i], other[0], value[0])]
+                            changes[idx] = (i, j, [b"|".join(combine(*cells, rows=False))])
+                        else:
+                            raise ValueError("conflicting edits")
+                    break
+                if i < end and start < j:
+                    raise ValueError("conflicting edits")
+            else:
+                changes.append((i, j, value))
+        result = a[:]
+        for i, j, value in sorted(changes, reverse=True):
+            result = result[:i] + value + result[j:]
+        return result
+
+    return b"".join(combine(*(x.splitlines(True) for x in (base, ours, editor))))
+
+
+def swap(target, expected, data, undo=False):
+    """Each exchange captures the actual previous bytes, including racing writes."""
+    backups = []
+    cleanup = True
+    conflict = False
     try:
-        fd = os.open(target, flags, mode)
-    except OSError as e:
-        if e.errno == errno.ELOOP:
-            raise SystemExit(f"asks.py: {target} is a symlink; refused") from e
+        while True:
+            fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+            tmp = Path(name)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                    fh.flush()
+                    if expected is not None:
+                        os.fchmod(fh.fileno(), target.lstat().st_mode & 0o777)
+                    os.fsync(fh.fileno())
+                rename(tmp, target, RENAME_NOREPLACE if expected is None else RENAME_EXCHANGE)
+            except (FileNotFoundError, FileExistsError) as exc:
+                tmp.unlink(missing_ok=True)
+                raise SystemExit(f"render: {target} changed while it was being written") from exc
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            if expected is None:
+                return data
+            backups.append(tmp)
+            if tmp.is_symlink():
+                rename(tmp, target, RENAME_EXCHANGE)
+                raise SystemExit(f"render: {target} is a symlink; refused")
+            actual = tmp.read_bytes()
+            if hashlib.sha256(actual).digest() == hashlib.sha256(expected).digest():
+                if conflict and not undo:
+                    raise SystemExit(f"render: {target} changed while it was being written")
+                return data
+            try:
+                merged = merge_bytes(expected, data, actual)
+            except ValueError:
+                conflict = True
+                merged = actual
+            expected, data = data, merged
+    except BaseException:
+        cleanup = False
+        if backups:
+            print(f"render: displaced copies retained: {backups}", file=sys.stderr)
         raise
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fchmod(fh.fileno(), mode)
-        os.fsync(fh.fileno())
+    finally:
+        if cleanup:
+            for backup in backups:
+                backup.unlink(missing_ok=True)
 
 
-def write_in_place(target, data):
-    """Write data under the lock without replacing target's inode.
+def restore_file(target, old, published):
+    if old is not None:
+        swap(target, published, old, undo=True)
+        return
+    # Capture a newly created file before deciding whether it is ours to remove.
+    saved = target.with_name(f".{target.name}.{uuid.uuid4().hex}")
+    rename(target, saved, RENAME_NOREPLACE)
+    if saved.is_symlink() or saved.read_bytes() != published:
+        rename(saved, target, RENAME_NOREPLACE)
+    else:
+        saved.unlink()
 
-    A writer waiting on the old flock (asks-loop, asks-open) stays on this inode.
-    """
-    _write_in_place(target, data)
+
+def rollback(entries):
+    restored = True
+    while entries:
+        try:
+            restore_file(*entries.pop())
+        except BaseException:
+            restored = False
+    return restored
 
 
 @contextlib.contextmanager
 def render_locks(db, out):
-    """The ASKS.md flock(s), then the todo lock, for a render of db into out."""
+    """Stable sibling locks, then the todo lock, for a render of db into out."""
     try:
         with contextlib.closing(connect(db, readonly=True)) as con:
             meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
@@ -728,12 +813,9 @@ def render_locks(db, out):
     ledgers = {Path(meta["source_path:ASKS.md"]), (out / "ASKS.md").resolve()}
     if f"source_sha256:{REPEATS}" in meta and not (to_ledger and not reps_edited):
         ledgers |= {Path(meta[f"source_path:{REPEATS}"]), (out / REPEATS).resolve()}
-    locked = []  # one per inode: a second flock on the same file would deadlock
-    for p in sorted(ledgers):
-        if p.exists() and not any(os.path.samefile(p, q) for q in locked):
-            locked.append(p)
+    out.mkdir(parents=True, exist_ok=True)
     with contextlib.ExitStack() as locks:
-        for p in locked:
+        for p in sorted({p.resolve() for p in ledgers}):
             locks.enter_context(ledger_lock(p))
         if "source_sha256:OPERATOR_TODO.md" in meta:
             locks.enter_context(todo_lock())
@@ -849,6 +931,8 @@ def pending_path(db):
 
 def write_whole(path, data):
     """Write a recovery file so that a kill leaves it whole or absent."""
+    if path.is_symlink():
+        raise SystemExit(f"asks.py: {path} is a symlink; refused")
     fd, tmpname = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.{os.getpid()}.")
     tmp = Path(tmpname)
     try:
@@ -862,7 +946,7 @@ def write_whole(path, data):
 
 
 def write_pending(db, token, files):
-    write_whole(pending_path(db), json.dumps({"token": token, "files": files}, ensure_ascii=False).encode("utf-8"))
+    write_whole(pending_path(db), json.dumps({"token": token, "files": files, "atomic": True}, ensure_ascii=False).encode("utf-8"))
 
 
 def clear_journal(db):
@@ -934,15 +1018,21 @@ def recover_pending(db):
         target = Path(item["path"])
         old = base64.b64decode(item["old"]) if item.get("old") is not None else None
         new = base64.b64decode(item["new"]) if item.get("new") is not None else None
+        if target.is_symlink():
+            raise SystemExit(f"asks.py: {target} is a symlink; refused")
         current = target.read_bytes() if target.exists() else None
         what = interrupted_state(old, new, current)
+        # Only legacy in-place journals can describe torn writes. A shorter
+        # prefix after atomic publication is an editor deletion.
+        if payload.get("atomic") and what == "restore" and current != new:
+            what = "unknown"
         if what == "restore":
             restore.append((target, old, current))
         elif what == "unknown":
             unknown.append((target, old))
     if unknown:  # change nothing, and stay stopped until the file is put right
         for target, old in unknown:
-            _write_in_place(before_path(path, target), old or b"")
+            write_whole(before_path(path, target), old or b"")
         raise SystemExit("asks.py: an earlier render was cut off and "
                          + "; ".join(f"{t} was changed after it: its bytes from before are in {before_path(path, t)}"
                                      for t, _ in unknown)
@@ -954,10 +1044,7 @@ def recover_pending(db):
             if not undone.exists():  # a second recovery must not replace the first copy
                 write_whole(undone, current)
             print(f"asks.py: undid an unfinished render of {target}; what it held is in {undone}", file=sys.stderr)
-        if old is None:
-            target.unlink(missing_ok=True)
-        else:
-            _write_in_place(target, old)
+        restore_file(target, old, current)
     clear_journal(db)
     clear_pending(db)
 
@@ -970,7 +1057,7 @@ def db_path_from_con(con):
 def publish(con, out, replaced, allow_append=False):
     """Write what con holds into out; call under render_locks.
 
-    Each replaced file is noted in replaced as (target, old bytes) so an edit can undo it.
+    Each replaced file is noted in replaced as (target, old bytes, published bytes) so an edit can undo it.
     """
     meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
     names = [n for n in FILES if f"source_sha256:{n}" in meta]
@@ -990,32 +1077,27 @@ def publish(con, out, replaced, allow_append=False):
     if merged:
         print(f"render: merged {merged} appended line(s) from ASKS.md")
     data = {n: file_text(con, n).encode("utf-8") for n in names}  # encode all before any write
-    seen = {}  # what the checks below approved, taken from the bytes they read
+    olds = []
     for n in names:
         # What this DB renders (a half-finished render) or last wrote is ours to overwrite.
         built = meta[f"source_sha256:{n}"]  # never None: a missing file (file_sha None) must not match
         # Once rendered, the built bytes on the source mean someone reverted an edit: not ours.
         ok = (meta.get(f"rendered_sha256:{n}", built), hashlib.sha256(data[n]).hexdigest())
         source = Path(meta[f"source_path:{n}"])
+        original = source.read_bytes() if source.exists() else None
         if merged and n == "ASKS.md":
-            src_now = file_sha(source)  # the source is the last render plus appended lines, imported above
-            approved = hashlib.sha256(consumed).hexdigest()
-            if src_now != approved:
-                raise SystemExit(f"render: source {n} changed since build; nothing written")
+            approved = original == consumed
         else:
-            approved = file_sha(source)
-            if approved not in ok:
-                raise SystemExit(f"render: source {n} changed since build; nothing written. "
-                                 "Building again takes the file as it is and would lose this DB's edits that are not in it")
-        if targets[n] != source.resolve():
-            tgt_now = file_sha(targets[n])
-            if tgt_now not in (*ok, built) and targets[n].exists():
-                raise SystemExit(f"render: {targets[n]} differs from what was built; nothing written")
-            seen[n] = tgt_now
-        else:
-            if not merged and targets[n].exists() and approved not in ok:
-                raise SystemExit(f"render: {targets[n]} differs from what was built; nothing written")
-            seen[n] = approved
+            approved = original is not None and hashlib.sha256(original).hexdigest() in ok
+        if not approved:
+            raise SystemExit(f"render: source {n} changed since build; nothing written. "
+                             "Building again takes the file as it is and would lose this DB's edits that are not in it")
+        target = targets[n]
+        if target != source.resolve():
+            original = target.read_bytes() if target.exists() else None
+            if original is not None and hashlib.sha256(original).hexdigest() not in (*ok, built):
+                raise SystemExit(f"render: {target} differs from what was built; nothing written")
+        olds.append((n, target, original))
     out.mkdir(parents=True, exist_ok=True)
     db = db_path_from_con(con)
     token = uuid.uuid4().hex
@@ -1032,55 +1114,26 @@ def publish(con, out, replaced, allow_append=False):
                         (f"rendered_sha256:{n}", hashlib.sha256(consumed).hexdigest()))
             con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
                         (f"rendered_text:{n}", consumed.decode("utf-8")))
-    olds = []
-    for n in names:
-        target = targets[n]
-        old = target.read_bytes() if target.exists() else None
-        olds.append((n, target, old))
     if db is not None:
         write_pending(db, token, [
             {"path": str(target),
              "old": base64.b64encode(old).decode("ascii") if old is not None else None,
              "new": base64.b64encode(data[n]).decode("ascii")}
             for n, target, old in olds])
-    written = []
-    built_sha = {n: hashlib.sha256(data[n]).hexdigest() for n in names}
-
-    def restore(entries):
-        restored = True
-        for t, o in reversed(entries):
-            try:
-                if o is None:
-                    t.unlink(missing_ok=True)
-                else:
-                    _write_in_place(t, o)
-            except BaseException:
-                restored = False
-        return restored
-
-    def refuse(target, entries):
-        exc = SystemExit(f"render: {target} changed while it was being written; the edit was undone")
-        with contextlib.suppress(Exception):
-            setattr(exc, "asks_write_restored", restore(entries))
-        raise exc
-
-    for n, target, old in olds:
-        if file_sha(target) != seen[n]:  # a direct editor wrote between the checks and the write
-            refuse(target, written)
-        try:
-            write_in_place(target, data[n])
-        except BaseException as exc:
-            restored = restore([*written, (target, old)])
-            with contextlib.suppress(Exception):
-                setattr(exc, "asks_write_restored", restored)
-            raise
-        written.append((target, old))
-        replaced.append((target, old))
-    changed = [(n, target) for n, target, old in olds if file_sha(target) != built_sha[n]]
-    if changed:  # a direct editor wrote over a file after it was written, before COMMIT
-        skip = {target for _, target in changed}
-        replaced[:] = [(t, o) for t, o in replaced if t not in skip]
-        refuse(changed[0][1], [(t, o) for t, o in written if t not in skip])
+    results = {}
+    try:
+        for n, target, old in olds:
+            published = swap(target, old, data[n])
+            results[target] = published
+            replaced.append((target, old, data[n]))
+            if published != data[n]:
+                print(f"render: merged concurrent edits to {target}; rebuild to import them", file=sys.stderr)
+        for target, published in results.items():
+            if target.read_bytes() != published:
+                raise SystemExit(f"render: {target} changed while it was being written")
+    except BaseException as exc:
+        exc.asks_write_restored = rollback(replaced)
+        raise
     return names
 
 
@@ -1103,29 +1156,22 @@ def cmd_render(args):
         with rsi_lock() if repeats_lock_needed(args.db, out) else contextlib.nullcontext():
             recover_pending(args.db)
             con = connect(args.db)
+            replaced = []
             con.isolation_level = None
             try:
                 con.execute("BEGIN IMMEDIATE")
                 # Force SQLite's read-only check before any source or target file is touched.
                 con.execute("UPDATE meta SET value=value WHERE key='schema_version'")
-                names = publish(con, out, [], allow_append=True)
+                names = publish(con, out, replaced, allow_append=True)
                 con.execute("COMMIT")
-            except sqlite3.Error as e:
+            except BaseException as exc:
+                restored = rollback(replaced)
                 with contextlib.suppress(sqlite3.Error):
                     con.execute("ROLLBACK")
-                try:
-                    recover_pending(args.db)
-                except Exception:
-                    pass
-                raise SystemExit(f"render: database {args.db} is locked or read-only: {e}; nothing written")
-            except BaseException as exc:
-                rolled_back = True
-                try:
-                    con.execute("ROLLBACK")
-                except sqlite3.Error:
-                    rolled_back = False
-                if getattr(exc, "asks_write_restored", True):
+                if restored and getattr(exc, "asks_write_restored", True):
                     clear_pending(args.db)
+                if isinstance(exc, sqlite3.Error):
+                    raise SystemExit(f"render: database {args.db} is locked or read-only: {exc}; nothing written")
                 raise
             finally:
                 con.close()
@@ -1166,16 +1212,7 @@ def edit_and_render(db, cmd, change):
                     publish(con, out, replaced)
                     con.execute("COMMIT")
                 except BaseException as exc:
-                    restored = True
-                    for target, old in reversed(replaced):  # still locked: put the files back
-                        try:
-                            if old is None:
-                                target.unlink(missing_ok=True)
-                            else:
-                                _write_in_place(target, old)
-                        except BaseException:
-                            restored = False
-                            break
+                    restored = rollback(replaced)
                     rolled_back = True
                     try:
                         con.execute("ROLLBACK")
