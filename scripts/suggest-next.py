@@ -60,7 +60,7 @@ def run(cmd, stdin, cwd):
 
 
 def parse(text, n):
-    lines = ["".join(c for c in l if c.isprintable()) for l in text.expandtabs(1).splitlines()]  # no terminal codes
+    lines = [" ".join("".join(c if c.isprintable() else " " for c in l).split()) for l in text.splitlines()]  # no terminal codes
     lines = [re.sub(r"^\s*(?:[-*]|\d[.)])\s+", "", l).strip().strip('"') for l in lines]
     return list(dict.fromkeys(l for l in lines if l and l.rstrip(".").upper() != "NONE"))[:n]
 

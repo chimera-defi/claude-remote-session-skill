@@ -15,8 +15,8 @@ run() { printf '%s' "$1" | PATH="$tmp:$PATH" python3 "$here/scripts/suggest-next
 
 got=$(FAKE_REPLY='1. Push it\n- Show the diff\n2 more tests please\nfourth' run "done")
 [ "$got" = "$(printf 'Push it\nShow the diff\n2 more tests please')" ] || { echo "FAIL lines: $got"; exit 1; }
-got=$(FAKE_REPLY='go\ngo\n\u001b]52;c;eA==\u0007stop' run "done" -n 2)
-[ "$got" = "$(printf 'go\n]52;c;eA==stop')" ] || { echo "FAIL repeats or terminal codes: $got"; exit 1; }
+got=$(FAKE_REPLY='go\n1.\u00a0go\n\u001b]52;c;eA==\u0007stop' run "done" -n 2)
+[ "$got" = "$(printf 'go\n]52;c;eA== stop')" ] || { echo "FAIL repeats or terminal codes: $got"; exit 1; }
 got=$(FAKE_REPLY='NONE.' run "done")
 [ -z "$got" ] || { echo "FAIL none: $got"; exit 1; }
 got=$(FAKE_REPLY='should not appear' run "")
