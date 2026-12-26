@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Guard speed: a hostile near-miss command per fixed guard must stay under the 2 s limit.
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+G="$ROOT/hooks/guards"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+fail=0
+within() { # name guard json
+  local name=$1 script=$2 json=$3 rc
+  rc=$(printf '%s' "$json" | timeout 2 python3 "$G/$script" >/dev/null 2>&1; echo $?)
+  if [ "$rc" = 124 ]; then echo "FAIL $name: over 2 s"; fail=1; fi
+}
+jcmd() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1"; }
+
+long=$(for _ in $(seq 9000); do printf 'git '; done)
+within commit-trailer commit-trailer-guard.py "$(jcmd "$long")"
+
+long=$(for _ in $(seq 2000); do printf 'gh repo create org/name '; done)
+within private-repo private-repo-guard.py "$(jcmd "$long")"
+
+long=$(for _ in $(seq 2000); do printf 'swarm add /tmp/x/briefs/b.md '; done)
+within brief-format brief-format-lint.py "$(jcmd "$long")"
+
+if [ "$fail" = 0 ]; then echo "test-guards-speed: PASS"; else echo "test-guards-speed: FAIL"; exit 1; fi
