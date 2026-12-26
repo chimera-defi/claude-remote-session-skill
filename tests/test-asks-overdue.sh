@@ -58,6 +58,11 @@ NOW=2026-12-26T12:00 run --owner rook --limit 1
 chk "limit shows oldest only" 0 "(showing 1)"
 chk "limit keeps oldest" 0 "- 601 | 2026-12-20 | 5d late | rook | late ask one"
 no "limit drops second oldest" "- 609"
+NOW=2026-12-26T12:00 run --id 601,605
+chk "id filter" 0 "2 overdue open asks"
+no "id filter other id" "- 609"
+NOW=soon run
+chk "bad CRSS_NOW is an error" 2 "bad CRSS_NOW: soon"
 NOW=2026-12-27T00:30 run
 chk "no-time end of day now late" 0 "- 604 | 2026-12-26 | 1h late | rook | due today no time"
 NOW=2027-01-05T12:00 run
