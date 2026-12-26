@@ -71,9 +71,11 @@ def walks_work(cmds, d):
     d = d.resolve()
     cwd, work = d, d / "jobs/work"
     for c in cmds:
+        env = {k: v.strip("'\"") for k, v in re.findall(r"(?:^|[;&|\n]\s*)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|\n]+)", c)}
+        expand = lambda s: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: env.get(m.group(1), m.group(0)), s)
         for pipe, part in re.findall(r"(^|&&|\|\||[;|\n])((?:'[^']*'|\"[^\"]*\"|[^;|&\n'\"]|&(?!&))*)", c):
             if to := re.match(r"[\s(]*cd\s+(\S+)", part):
-                cwd = (cwd / to[1].strip("'\"")).resolve()
+                cwd = (cwd / expand(to[1].strip("'\""))).resolve()
             elif not SKIPS.search(part):
                 for p in searched(part, pipe == "|"):
                     top = (cwd / re.sub(r"[^/]*\*.*", "", p)).resolve()  # jobs/* reads all of jobs
