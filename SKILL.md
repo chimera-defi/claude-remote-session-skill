@@ -142,6 +142,7 @@ export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc so new shells find crs
 mkdir -p ~/.local/bin ~/.config/systemd/user
 install -m 755 scripts/crss.sh ~/.local/bin/crss
 install -m 755 scripts/crss-records.py ~/.local/bin/crss-records   # session records and transcripts; crss needs it
+install -m 755 scripts/suggest-next.py ~/.local/bin/suggest-next   # for crss suggest
 install -m 755 scripts/crss-ledger.py ~/.local/bin/crss-ledger   # for crss tasks/asks/fleet/repeats/tool/lanes/fable/handoff
 install -m 755 scripts/cf2.py ~/.local/bin/cf2
 install -m 755 scripts/owner-live ~/.local/bin/owner-live
