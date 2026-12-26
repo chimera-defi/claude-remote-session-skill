@@ -951,7 +951,8 @@ cmd_peek() { # exit 2 when there is no such session
   known "$n" || return 2
   if has_tmux "$n"; then st=$(status_of "$n"); st=${st:-?}; fi
   t=$(title_of "$n"); echo "$n $(flat "$st") $(flat "${t:--}")"
-  if [ "$st" != down ]; then tm capture-pane -p -S - -t "=ah_$n:" | { grep -v '^[[:space:]]*$' || true; } | tail -n "$k"; fi
+  # -e keeps the colours: on an input line (❯) dim text is Claude's suggested reply, not something typed, and is left out
+  if [ "$st" != down ]; then tm capture-pane -p -e -S - -t "=ah_$n:" | sed -E $'/^(\x1b\\[[0-9;]*m)*❯/s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\]8;[^\x1b]*\x1b\\\\//g; s/\x1b\\[[0-9;]*m//g' | { grep -v '^[[:space:]]*$' || true; } | tail -n "$k"; fi
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
 cmd_wait() {
