@@ -8,7 +8,7 @@ import os
 import re
 import shlex
 from fnmatch import fnmatch
-from _hook import HEREDOC, command, deny, payload, tool
+from _hook import HEREDOC, deny, payload, shell_cmd
 
 GREPS = {"grep", "egrep", "fgrep", "rgrep"}
 QUICK = re.compile(r"grep|\bfind\b")
@@ -250,10 +250,9 @@ def search(cmd, cwd, heavy, depth=0):
 
 def main():
     p = payload()
-    name, args = tool(p)
-    if name and name not in ("Bash", "bash", "Shell"):
+    cmd = shell_cmd(p)
+    if cmd is None:
         return
-    cmd = command(args)
     if not QUICK.search(cmd):
         return
     heavy = heavy_dirs()
