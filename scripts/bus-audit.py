@@ -84,6 +84,21 @@ def mirror(name, outcome, body, sender, registered=False, path="", via="crss sen
     return receipt + unacked
 
 
+def pane_session():
+    pane = os.getenv("TMUX_PANE")
+    if not pane:
+        return None
+    try:
+        name = subprocess.run(["tmux", "display-message", "-p", "-t", pane, "#S"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=3, check=True).stdout.decode(errors="replace").strip()
+    except Exception:
+        return None
+    if name.startswith("ah_"):
+        name = name[3:]
+    return name or None
+
+
 def hook(event):
     if event.get("tool_name") != "SendMessage":
         return
@@ -104,7 +119,7 @@ def hook(event):
         body = json.dumps(body, ensure_ascii=False)
     if SECRET.search(args.get("summary") or ""):
         body = "body withheld"
-    mirror(args["to"], outcome, body, os.getenv("CRSS_NAME") or event.get("session_id"), via="SendMessage")
+    mirror(args["to"], outcome, body, os.getenv("CRSS_NAME") or pane_session() or event.get("session_id"), via="SendMessage")
 
 
 def expired(*_):
