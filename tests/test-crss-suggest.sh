@@ -49,7 +49,7 @@ push; check "--push: the same turn stopping twice: one send" [ "$rc/$got" = 0/ ]
 prompt queued "$now" "$app"; say p2b '"end_turn"' text text "Done, not pushed."
 push; check "--push: his next prompt: no gap" [ "$got" = "$want" ]
 say p2c '"end_turn"' text text "Done, not pushed."
-push other-id; check "--push: a claude -p inside the session: nothing" [ "$rc/$got" = 0/ ]
+push other-id; check "--push: a one-shot claude inside the session: nothing" [ "$rc/$got" = 0/ ]
 CRSS_SUGGEST=0 push; check "--push: suggestions off: nothing" [ "$rc/$got" = 0/ ]
 CRSS_SUGGEST_PUSH='' push; check "--push: no command set: nothing" [ "$rc/$got" = 0/ ]
 prompt typed "$now"; say p3 '"end_turn"' text text "Done, not pushed."
