@@ -30,6 +30,12 @@ check "code-mode: env var set, state file remembers" bash -c "[ \"\$(echo $(cmv 
 "$C" send cm1 hi >/dev/null; idle cm1; "$C" restart cm1 >/dev/null
 check "code-mode: resume keeps it" wait_for 10 '[ "$(grep -cF "$(sidf cm1)" "$FAKE_LOG.cm")" -ge 2 ] && [ "$(cmv cm1)" = 1 ]'
 check "code-mode: resume has no --remote-control" argq cm1 'index("--remote-control")==null and index("--resume")!=null and index("-n")==null'
+printf 'CRSS_REMOTE_CONTROL=0\n' >"$T/private.env"
+CRSS_CONFIG=$T/private.env "$C" spawn rc1 "$T/work" --title "Quiet one" >/dev/null; idle rc1
+check "CRSS_REMOTE_CONTROL=0: no --remote-control, -n title, session id kept" argq rc1 'index("--remote-control")==null and (index("-n") as $i | .[$i+1]=="Quiet one") and index("--session-id")!=null'
+check "CRSS_REMOTE_CONTROL=0: does not switch Code Mode on" [ "$(cmv rc1)" != 1 ]
+CRSS_CONFIG=$T/private.env CRSS_NAMES=plain "$C" spawn rc2 "$T/work" >/dev/null; idle rc2
+check "CRSS_REMOTE_CONTROL=0: plain names keep ah-N" argq rc2 'index("--remote-control")==null and (index("-n") as $i | .[$i+1]=="ah-rc2")'
 check "code-mode: ls marks it" grep -qF "[code-mode]" <("$C" ls cm1)
 check "no code-mode: a row listed after a code-mode one has no marker" [ -z "$("$C" ls | grep '^n1 ' | grep code-mode)" ]
 "$C" spawn cm2 "$T/work" --code-mode >/dev/null; idle cm2

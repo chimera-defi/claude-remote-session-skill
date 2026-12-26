@@ -38,10 +38,10 @@ Keep `crss-host.md` tiny since it loads into every session. Host facts never go 
 The variables `crss` and `crss-compat` read. `crss` takes each from `crss.env` or from the
 environment of the command you run (except `CRSS_CONFIG`, which must be in the environment). The restart loop runs
 inside the tmux pane and gets only `CRSS_STATE` and `CRSS_CONFIG` from the command that started it,
-so set `CRSS_CLAUDE`, `CRSS_BACKOFF` and `CRSS_PAUSE` in `crss.env`: exported in your shell they don't
+so set `CRSS_CLAUDE`, `CRSS_REMOTE_CONTROL`, `CRSS_BACKOFF` and `CRSS_PAUSE` in `crss.env`: exported in your shell they don't
 reach it. The loop sources `crss.env` once, so a change there applies when the tmux session is
 recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the environment, except
-`CRSS_MODEL`, which it also takes from `crss.env`.
+`CRSS_MODEL`, `CRSS_WORKSPACE` and `CRSS_SESSIONS`, which it takes from `crss.env` first.
 
 | Variable | Read by | Effect (default) |
 |---|---|---|
@@ -51,6 +51,7 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CRSS_SPAWN_GAP` | `crss spawn` | minimum seconds between local spawns; `0` disables (2) |
 | `CRSS_MODEL` | `crss spawn`, `crss-compat` | host default model when none is named (no `--model` flag, after `--` or in `CRSS_DEFAULT_ARGS`); `new-session` uses it for untiered sessions (unset: `claude` picks; `new-session`: Opus) |
 | `CRSS_CLAUDE` | restart loop | the claude command (`claude`) |
+| `CRSS_REMOTE_CONTROL` | restart loop | `1` (default): sessions run with `--remote-control` and show in the Claude app; any other value: without it, so they don't |
 | `CRSS_TMUX` | `crss` | the tmux command (`env -u TMUX tmux`: always the default server) |
 | `CRSS_NO_SYSTEMD` | `crss` | set to skip `systemd-run` scoping of new tmux sessions |
 | `CRSS_NAMES` | `crss spawn`, `crss adopt` | `auto` (default): Claude titles the session; `plain`: it is named `ah-NAME`. Any other value is an error; `--title` forces `auto`. `auto` is written to the state file as `NAMES=auto`; a state file without it (older sessions) keeps `ah-NAME` |
@@ -78,6 +79,8 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CLAUDE_SESSION_MODEL` | `crss-compat` | if set, `new-session` launches with this model instead of the one its tier picks |
 | `CRSS_BIN` | `crss-compat` | path of the `crss` script it calls (the `crss` next to it) |
 | `CRSS_WORKSPACE` | `crss-compat` | base folder `new-session` resolves a folder name under (`~/workspace`) |
+| `CRSS_SESSIONS` | `crss-compat` | base folder for `new-session FOLDER sessions` and its starts log (`~/.sessions`) |
+| `ROOK_REPORT_CLUSTERS` | `rook-report` | groups for session names, `Cluster=prefix,Cluster=prefix`, first match wins; the environment comes before `crss.env` (none: every session is in Other) |
 
 `costate` takes these from the environment, else from `crss.env`:
 
