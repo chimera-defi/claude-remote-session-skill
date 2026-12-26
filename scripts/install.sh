@@ -76,8 +76,11 @@ guards() {  # update a live guard only when its content is a version this repo h
     diff -u -- "$dst/$n" "$f" || true
     differs=1
     if (( apply )); then
-      mkdir -p -- "$bk"; cp -p -- "$dst/$n" "$bk/$n"
-      install -m "$(stat -Lc %a -- "$dst/$n")" -- "$f" "$dst/$n.new.$$"; mv -f -- "$dst/$n.new.$$" "$dst/$n"  # never half-written: every session runs it
+      mkdir -p -- "$bk"; install -m "$(stat -Lc %a -- "$dst/$n")" -- "$f" "$dst/$n.new.$$"
+      # the backup is the live file itself where a hard link works, so an edit saved during this run is in it;
+      # the rename means no session ever runs a half-written guard
+      ln -L -- "$dst/$n" "$bk/$n" 2>/dev/null || cp -p -- "$dst/$n" "$bk/$n"
+      mv -f -- "$dst/$n.new.$$" "$dst/$n"
     fi
   done
   for f in "$dst"/*.py; do
@@ -133,11 +136,11 @@ shopt -s nullglob
 for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done
 for f in "$ROOT"/agents/*.md; do one "$f" "$CLAUDE_DIR/agents/${f##*/}" 644; done
 cmd_link
-guards
 if (( apply && units_changed )) && command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload
 fi
-if (( guards_refused )); then exit 1; fi  # after daemon-reload, so units written above still reload
+guards  # last: a problem here must not skip the reload above
+if (( guards_refused )); then exit 1; fi
 if (( ! apply && differs )); then
   echo "deployed copies differ from $(git -C "$ROOT" rev-parse --short HEAD); if a diff shows deployed-only changes, land them in the repo first, then rerun with --apply" >&2
   exit 1
