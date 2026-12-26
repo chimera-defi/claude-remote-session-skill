@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# suggest-next: prints the model's lines, trims list marks, stays quiet on NONE and empty input.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cat >"$tmp/claude" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+printf '{"result": "%s", "usage": {}}' "$FAKE_REPLY"
+EOF
+chmod +x "$tmp/claude"
+run() { printf '%s' "$1" | PATH="$tmp:$PATH" python3 "$here/scripts/suggest-next.py" "${@:2}"; }
+
+got=$(FAKE_REPLY='1. Push it\n- Show the diff\n2 more tests please\nfourth' run "done")
+[ "$got" = "$(printf 'Push it\nShow the diff\n2 more tests please')" ] || { echo "FAIL lines: $got"; exit 1; }
+got=$(FAKE_REPLY='NONE.' run "done")
+[ -z "$got" ] || { echo "FAIL none: $got"; exit 1; }
+got=$(FAKE_REPLY='should not appear' run "")
+[ -z "$got" ] || { echo "FAIL empty input: $got"; exit 1; }
+echo "ok suggest-next"
