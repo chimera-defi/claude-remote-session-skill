@@ -256,7 +256,9 @@ out=$("$C" send bs1 --file "$T/msg2" 2>/dev/null); check "bus mirror: --file pos
 idle bs1
 big=$(head -c 5000 /dev/zero | tr '\0' x)
 out=$("$C" send bs1 "$big" 2>/dev/null)
-check "bus mirror: long text posts a capped summary" bash -c 'grep -qE "^BUS\|post\|bs1\|x{100}.* \[truncated\]" "$1" && awk -F"|" "\$1==\"BUS\" && \$2==\"post\" && length(\$4)>4000 {bad=1} END{exit bad}" "$1"' _ "$BUSLOG"
+check "bus mirror: numbered parts preserve all text" awk -F'|' '
+  $3=="bs1" && $4~/^part / {n++; if(length($4)>4000 || !sub("^part " n "/2 ", "", $4)) bad=1; msg=msg $4}
+  END {exit (bad || n!=2 || length(msg)!=5000 || msg~/[^x]/)}' "$BUSLOG"
 idle bs1
 mkdir -p "$T/tmpd"; TMPDIR=$T/tmpd "$C" send bs1 tidy >/dev/null 2>&1
 check "bus mirror: no temp files left behind" bash -c '[ -z "$(ls -A "$1")" ]' _ "$T/tmpd"
@@ -267,7 +269,7 @@ check "bus mirror: a conversation id is sent as its session name" grep -qxF "BUS
 idle bs1
 mv "$T/bin/bus" "$T/bus-hold"; printf '#!/bin/sh\necho "{\\"sequence\\":3}"\n' >"$T/bin/bus"; chmod +x "$T/bin/bus"
 "$C" send bs1 no-id >/dev/null 2>"$T/err"
-check "bus mirror: a row without an id is reported as posted, not acked" bash -c 'grep -qx "bus #3" "$1" && grep -q "bus row not acked" "$1"' _ "$T/err"
+check "bus mirror: missing id gives one diagnostic" grep -qx "bus #3: bus row not acked" "$T/err"
 mv -f "$T/bus-hold" "$T/bin/bus"
 idle bs1
 # slash commands and watcher wakes are not mirrored
@@ -294,11 +296,15 @@ out=$("$C" send bs9 hi 2>/dev/null); rc=$?
 check "bus mirror dead registered: refused, row posted unacked to original recipient" bash -c '[ "$2" = 2 ] && grep -qE "^BUS\|post\|bs9\|hi\|note\|orch$" "$3" && ! grep -q "^BUS|ack|bs9|" "$3"' _ "$out" "$rc" "$BUSLOG"
 "$C" spawn bs8 "$T/work" >/dev/null; idle bs8
 out=$("$C" send bs8 hi 2>/dev/null); rc=$?
-check "bus mirror: unregistered mailbox is not mirrored" bash -c '[ "$2" = 0 ] && ! grep -q "^BUS|post|bs8|" "$1"' _ "$BUSLOG" "$rc"
-rm -f "$HOME/.config/agent-host/mailbox-owners.json"
+check "bus mirror: unregistered delivery audited" [ "$rc:$out:$(tail -2 "$BUSLOG")" = "0:delivered:BUS|post|audit|to=bs8 outcome=delivered hi|note|orch
+BUS|ack|audit|msg-test17" ]
 printf 'not json\n' >"$HOME/.config/agent-host/mailbox-owners.json"
-n2=$(grep -c '^BUS|post|' "$BUSLOG")
 out=$("$C" send bs1 malformed 2>/dev/null); rc=$?
-check "bus mirror: malformed mailbox registry fails closed" bash -c '[ "$2" = 0 ] && [ "$(grep -c "^BUS|post|" "$3")" = "$4" ]' _ "$out" "$rc" "$BUSLOG" "$n2"
+check "bus mirror: malformed registry falls back to audit" [ "$rc:$out:$(tail -2 "$BUSLOG")" = "0:delivered:BUS|post|audit|to=bs1 outcome=delivered malformed|note|orch
+BUS|ack|audit|msg-test17" ]
 rm -f "$HOME/.config/agent-host/mailbox-owners.json"
+printf '%s\n' "$big" 'password=example' >"$T/private"
+"$C" send bs9 --file "$T/private" >/dev/null 2>&1; rc=$?
+check "bus mirror: missing registry, refused file withheld and acked" [ "$rc:$(tail -2 "$BUSLOG")" = "2:BUS|post|audit|to=bs9 outcome=refused body withheld|note|orch
+BUS|ack|audit|msg-test17" ]
 exit $F

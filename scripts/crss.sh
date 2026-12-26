@@ -1093,34 +1093,24 @@ mailbox_registered() { # NAME: a mailbox of this name is in the mailbox watcher'
   jq -e --arg n "$1" 'any(.mailboxes[]?; type == "object" and .mailbox == $n)' "$f" >/dev/null 2>&1
 }
 
-# keep a bus row of a send to a registered mailbox. It is posted once the outcome is known: with ack when the
-# message was delivered or queued, so mailbox-watch does not deliver it again; open when it was refused, as the
-# copy the recipient still has to read. Never changes the result of the send
-bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [ack]
-  local m t k=note s out mid
-  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] && [[ ${3##*/} != mailbox-watch-* ]] || return 0
-  m=$(<"$2"); [[ ! $m =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] || return 0 # a slash command is for the TUI
-  mailbox_registered "$1" && command -v bus >/dev/null 2>&1 && ! watcher_send || return 0
-  m=${m%"${m##*[![:space:]]}"}; [[ $m != *\? ]] || k=question
-  t=$m; [ -z "${3:-}" ] || t="$(readlink -f -- "$3" 2>/dev/null || printf %s "$3"): $m" # the file may be gone when the row is read
-  [ ${#t} -le 4000 ] || t="${t:0:3900} ... [truncated]"
+# Only registered mailboxes can receive an open row for later delivery.
+bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
+  local s out route=audit helper=${SELF%/*}/bus-audit
+  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] && [[ ${3##*/} != mailbox-watch-* ]] && command -v bus >/dev/null 2>&1 || return 0
+  [[ ! $(<"$2") =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] && ! watcher_send || return 0
+  mailbox_registered "$1" && route=registered
   s=${BUS_SENDER:-${CRSS_NAME:-$(caller)}}
   if [[ $s =~ $UUID ]]; then # a conversation id: the recipient replies to a session name
     out=$(grep -lxF -- "SID=$s" "$CRSS_STATE"/*.env 2>/dev/null | head -n1 || true); out=${out##*/}; s=${out:-$s}; s=${s%.env}
   fi
-  s=${s//[^A-Za-z0-9._-]/-}
-  # a hung bus must not hold the send back
-  out=$(BUS_SENDER=${s:-crss} timeout 10 bus post "$1" "$t" "$k" 2>/dev/null) || { echo "crss: no bus row for this send" >&2; return 0; }
-  echo "bus #$(jq -r '.sequence // "?"' <<<"$out" 2>/dev/null || echo '?')" >&2
-  [ "${4:-}" != ack ] || { mid=$(jq -re .message_id <<<"$out" 2>/dev/null) &&
-    timeout 10 bus ack "$(jq -r --arg d "$1" '.recipient // $d' <<<"$out")" "$mid" "crss send delivered" >/dev/null 2>&1; } ||
-    echo "crss: bus row not acked; mailbox-watch may wake $1 again" >&2
+  [ -x "$helper" ] || helper=$helper.py
+  BUS_SENDER=${s:-crss} python3 "$helper" "$route" "$1" "${4:-refused}" "$3" <"$2" >/dev/null || return 0
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   local n=${1:-} f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline orig=("$@")
   if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
-  known "$n" || return 2
+  [ $# -gt 0 ] || { known "$n"; return 2; }
   shift
   while [ $# -gt 0 ]; do
     case $1 in
@@ -1139,6 +1129,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
   if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
+  known "$n" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
   tm has-session -t "=ah_$n" 2>/dev/null || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is down (crss up $n)" >&2; return 2; }
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
   # no record means claude is starting or backing off: the text would sit in the terminal for the next launch
@@ -1162,8 +1153,8 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
     return 2
   fi
-  acked() { bus_mirror "$n" "$tmp" "$f" ack; } # only once delivery is seen: an acked row is never re-delivered
-  case $before in busy | shell) acked; echo "queued (session $before)"; return 0 ;; esac
+  acked() { bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; } # only once delivery is seen: an acked row is never re-delivered
+  case $before in busy | shell) acked queued; echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }
   follow "$sid0"
@@ -1182,7 +1173,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
     sleep 0.25
   done
-  bus_mirror "$n" "$tmp" "$f" # left open: the recipient still has to read it
+  bus_mirror "$n" "$tmp" "$f" unverified
   echo "UNVERIFIED: status stayed $(flat "$before")"; return 1
 }
 

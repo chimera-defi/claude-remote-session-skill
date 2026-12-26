@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Input validation for crss and its compat names: no tmux server; a stub CRSS_TMUX.
 set -uo pipefail
+export CRSS_NO_BUS_MIRROR=1 # never post test sends to a real bus
 # shellcheck disable=SC1090,SC1091
 . "$(dirname "$0")/lib/no-live-model.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
