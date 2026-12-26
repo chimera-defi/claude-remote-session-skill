@@ -76,6 +76,8 @@ PATH="$T/bin:$PATH" "$C" wait n1 --notify my-box >/dev/null; rc=$?
 check "wait --notify: one bus line to the mailbox on idle" bash -c '[ "$1" = 0 ] && [ "$(wc -l <"$2")" = 1 ] && [ "$(sed -n 1p "$2")" = "post my-box n1 idle" ]' _ "$rc" "$FAKE_LOG.bus"
 "$C" spawn w1 "$T/work" >/dev/null; "$C" wait w1 --timeout 30 >/dev/null
 check "wait: after spawn, not before the session record exists" bash -c "grep -lq '$(sidf w1)' '$HOME'/.claude/sessions/*.json"
+out=$("$C" send w1 --help 2>&1); rc=$?; check "send: a lone --help is usage, nothing typed" [ "$rc/${out##*; }" = "2/nothing sent" ]
+"$C" send w1 --expect-identity x --help >/dev/null 2>&1; check "send: --help after a flag is text, and is typed" [ $? = 0 ]; idle w1
 "$C" send w1 work >/dev/null; "$C" wait w1 --timeout 1 >/dev/null; check "wait: --timeout on a busy session exits 1" [ $? = 1 ]
 out=$("$C" spawn --help); check "spawn --help: exit 0, not a bad-name error" [ $? = 0 ]
 check "spawn --help: usage text" grep -q 'crss spawn NAME DIR' <<<"$out"
