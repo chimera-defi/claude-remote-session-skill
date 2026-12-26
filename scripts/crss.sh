@@ -53,6 +53,29 @@ envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
 need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1"; }
 known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || tm has-session -t "=ah_$1" 2>/dev/null || { echo "crss: no such session: $1" >&2; return 2; }; } # also ah_* sessions without an env file
+# One env file is edited by more than one crss at a time: the pane's sid poller rewrites SID= every
+# minute while reap marks REAPED= and up clears it. A bare sed -i renames over whoever renamed last,
+# so that edit is lost and the state file keeps the stale line. Every edit and removal runs under the
+# session's state lock, and a lock or write failure is reported instead of being ignored.
+sed_env() { # NAME sed-args...: sed -i on NAME.env under its state lock
+  local n=$1; shift
+  env_locked "$n" sed -i "$@" "$(envf "$n")"
+}
+rm_env() { # NAME file...: remove state files under the session's state lock
+  local n=$1; shift
+  env_locked "$n" rm -f -- "$@"
+}
+env_locked() { # NAME cmd...: run CMD with the session's state lock held; report a busy lock, never drop the edit
+  local n=$1; shift
+  local lk="$CRSS_STATE/.$n.env.lock"
+  [ -d "$CRSS_STATE" ] || mkdir -p "$CRSS_STATE" 2>/dev/null
+  ( umask 077; : >>"$lk" ) 2>/dev/null || { echo "crss: $n: cannot open $lk" >&2; return 1; }
+  if command -v flock >/dev/null 2>&1; then
+    ( flock -w 60 9 || { echo "crss: $n: state lock busy" >&2; exit 1; }; "$@" ) 9>>"$lk"
+  else
+    "$@"
+  fi
+}
 load() { need "$1"; DIR='' WT='' SID='' BRIEF='' CODE_MODE='' NAMES='' TITLE='' BY='' REAPED=''; CMD=() ARGS=() ENVS=(); . "$(envf "$1")"; }
 names() {
   if [ $# -gt 0 ]; then local n; for n; do valid_name "$n" || die "bad name: '$n'"; done; printf '%s\n' "$@"; return; fi
@@ -267,7 +290,7 @@ status_of() { # NAME [record json] [status] [session id]
 # /clear and in-TUI /resume change the session id; follow the live record
 sync_sid() { # NAME [live session id, when the caller already has it]
   local s; load "$1"; s=${2-$(field "$1" sessionId)}
-  if [[ $s =~ $UUID ]] && [ "$s" != "$SID" ]; then sed -i "s|^SID=.*|SID=$s|" "$(envf "$1")"; SID=$s; fi
+  if [[ $s =~ $UUID ]] && [ "$s" != "$SID" ]; then sed_env "$1" "s|^SID=.*|SID=$s|" || { echo "crss: $1: could not record session id $s" >&2; return 1; }; SID=$s; fi
 }
 # a local slash command (/mcp ...) starts no turn: confirm it from the transcript lines added after the
 # paste (their <command-name> tag); print the first line of its <local-command-stdout>, if any
@@ -592,7 +615,7 @@ start_session() {
     btmp=$(mktemp "$CRSS_STATE/.$n.brief.XXXXXX")
     ( umask 077; cp -- "$brief" "$btmp" ) || { rm -f -- "$btmp"; die "cannot copy brief: $brief"; }
     chmod 600 -- "$btmp"
-    mv -fT -- "$btmp" "$CRSS_STATE/$n.brief"
+    env_locked "$n" mv -fT -- "$btmp" "$CRSS_STATE/$n.brief" || { rm -f -- "$btmp"; die "cannot store brief for $n"; }
     brief=$CRSS_STATE/$n.brief
   fi
   envtmp=$(mktemp "$CRSS_STATE/.$n.env.XXXXXX")
@@ -613,7 +636,7 @@ start_session() {
     } >"$envtmp"
   ) || { rm -f -- "$envtmp"; die "cannot write state for $n"; }
   chmod 600 -- "$envtmp"
-  mv -fT -- "$envtmp" "$(envf "$n")"
+  env_locked "$n" mv -fT -- "$envtmp" "$(envf "$n")" || { rm -f -- "$envtmp"; die "cannot write state for $n"; }
   if [ -n "${SPAWN_LOCKFD:-}" ]; then exec {SPAWN_LOCKFD}>&-; unset SPAWN_LOCKFD; fi
   cmd_up "$n"
 }
@@ -754,7 +777,7 @@ cmd_loop() {
       # resume once the conversation has a transcript; until then start it under SID, with the brief
       if [ -z "$first" ]; then
         a+=(--resume "$SID")
-        if [ -n "$BRIEF" ]; then sed -i '/^BRIEF=/d' "$(envf "$n")"; rm -f "$BRIEF"; fi # brief is sent once
+        if [ -n "$BRIEF" ]; then sed_env "$n" '/^BRIEF=/d' || echo "crss: $n: could not clear BRIEF" >&2; rm -f "$BRIEF"; fi # brief is sent once
       else
         a+=(--session-id "$SID")
         if [ -n "$BRIEF" ]; then a+=(-- "$(cat "$BRIEF")"); fi
@@ -796,7 +819,7 @@ cmd_up() {
     load "$n"
     if [ -n "$REAPED" ]; then # reaped, worktree kept: only an explicit up NAME brings it back
       [ $# -gt 0 ] || continue
-      sed -i '/^REAPED=/d' "$(envf "$n")"
+      sed_env "$n" '/^REAPED=/d' || die "cannot unmark $n"
     fi
     if tm has-session -t "=ah_$n" 2>/dev/null; then sync_sid "$n"; continue; fi
     p=''
@@ -1209,8 +1232,8 @@ cmd_restart() {
   return $rc
 }
 
-mark_reaped() { sed -i '$a REAPED=1' "$(envf "$1")"; } # the timer's crss up skips a marked session, _loop ends on one
-unmark_reaped() { sed -i '/^REAPED=/d' "$(envf "$1")"; }
+mark_reaped() { sed_env "$1" '$a REAPED=1' || { echo "crss: $1: could not mark REAPED" >&2; return 1; }; } # the timer's crss up skips a marked session, _loop ends on one
+unmark_reaped() { sed_env "$1" '/^REAPED=/d' || { echo "crss: $1: could not unmark REAPED" >&2; return 1; }; }
 
 # archive a worktree's ignored files, then remove the worktree without --force; its branch stays.
 # PATH_FORM leaves out folders a rebuild restores.
@@ -1315,7 +1338,7 @@ reap_session() { # NAME
     fi
     archive_and_remove "$WT" "$n" || return 1
   fi
-  rm -f -- "$(envf "$n")" "$CRSS_STATE/$n.brief"
+  rm_env "$n" "$(envf "$n")" "$CRSS_STATE/$n.brief" || echo "crss: $n: could not remove its state files" >&2
   tm kill-session -t "=ah_$n" 2>/dev/null || true
 }
 
