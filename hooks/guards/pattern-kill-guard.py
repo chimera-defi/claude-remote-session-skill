@@ -158,8 +158,9 @@ def reads_script(words, level=0):
     if name == "ssh":
         script = script_of(name, args)
         return not script or level < 6 and any(reads_script(c, level + 1) for c in commands(script))
-    plain = [a for k, a in enumerate(args) if a[:1] != "-" and not re.fullmatch(r"-[a-z]*o", args[k - 1] if k else "")]
-    return name in SHELLS and "-n" not in args and (not plain or any(re.match(r"-[a-z]*s", a) for a in args))
+    plain = next((k for k, a in enumerate(args) if a == "--" or a[:1] != "-" and not re.fullmatch(r"-[a-z]*o", args[k - 1] if k else "")), None)
+    opts = args[:plain]  # what follows belongs to the script
+    return name in SHELLS and "-n" not in opts and (plain is None or any(re.match(r"-[a-z]*s", a) for a in opts))
 
 
 def receiver(words):

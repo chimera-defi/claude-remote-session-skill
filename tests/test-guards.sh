@@ -98,6 +98,7 @@ pgrep x | xargs -I{} sh -c 'kill {}'
 trap -- 'pkill -f x' EXIT
 bash -euo pipefail <<EOF\npkill x\nEOF
 ssh host bash -s <<'EOF'\npkill x\nEOF
+cat <<'EOF' | bash -se -- -n\npkill x\nEOF
 sudo -u root pgrep x | while read p; do kill $p; done
 while read p; do kill $p; done <<< \"$(sudo -n pgrep x)\"
 E
@@ -138,6 +139,7 @@ cat <<'EOF' | ssh host 'cat >brief.md'\npkill x\nEOF
 ssh host 'cat >brief.md' <<'EOF'\npkill x\nEOF
 bash post.sh <<'EOF'\npkill x\nEOF
 ssh host <<'EOF' 'cat >brief.md'\npkill x\nEOF
+bash post.sh -fsSL <<'EOF'\npkill x\nEOF
 bash -n <<< 'pkill x'
 bash -c 'cat >brief.md' <<< 'pkill x'
 while read p; do kill $p; done <pids >\"log-$(pgrep x)\"
