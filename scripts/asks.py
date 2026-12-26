@@ -794,6 +794,10 @@ def swap(target, expected, data, undo=False):
                     fh.flush()
                     if expected is not None:
                         os.fchmod(fh.fileno(), target.lstat().st_mode & 0o777)
+                    else:
+                        mask = os.umask(0)
+                        os.umask(mask)
+                        os.fchmod(fh.fileno(), 0o666 & ~mask)
                     os.fsync(fh.fileno())
                 rename(tmp, target, RENAME_NOREPLACE if expected is None else RENAME_EXCHANGE)
             except (FileNotFoundError, FileExistsError) as exc:
