@@ -179,7 +179,8 @@ def show_all(args, records):
         hits.append((bool(r.get("open_status")), cells))
     if not hits:
         if args.id:
-            print(f"crss asks: no ask with id {cut(args.id, 40)} in ASKS_OPEN.json (open or closed)", file=sys.stderr)
+            owner = f" matching owner {cut(args.owner, 40)}" if args.owner else ""
+            print(f"crss asks: no ask with id {cut(args.id, 40)}{owner} in ASKS_OPEN.json (open or closed)", file=sys.stderr)
             return 1
         print("(no ask matches)")
         return 0
