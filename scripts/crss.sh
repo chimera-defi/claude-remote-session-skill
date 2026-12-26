@@ -1307,9 +1307,14 @@ case $c in
   notify | pulse) need_swarm "$c"; swarm_cli "$c" "$@" ;;
   tasks | asks | fleet | repeats | tool | lanes | fable | handoff)
     lhp=${CRSS_LEDGER_HELPER:-$(helper crss-ledger)}; [ -r "$lhp" ] || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"
-    # handoff show ... NAME: a session name stands for the HANDOFF.md in its folder
-    if [ "$c" = handoff ] && [ $# -gt 1 ] && [ "${*: -2:1}" != --section ] && [ ! -f "${!#}" ] && valid_name "${!#}" && env_ok "${!#}"; then
-      load "${!#}"; [ ! -f "${DIR:-.}/HANDOFF.md" ] || set -- "${@:1:$#-1}" "${DIR:-.}/HANDOFF.md"
+    # handoff show: a session name, before or after --section S, stands for the HANDOFF.md in its folder
+    if [ "$c" = handoff ]; then
+      for ((i = 2; i <= $#; i++)); do
+        a=${!i}
+        if [ "$a" = --section ]; then i=$((i + 1)); continue; fi
+        if [ -f "$a" ] || ! valid_name "$a" || ! env_ok "$a"; then continue; fi
+        load "$a"; [ -z "$DIR" ] || [ ! -f "$DIR/HANDOFF.md" ] || set -- "${@:1:i-1}" "$DIR/HANDOFF.md" "${@:i+1}"
+      done
     fi
     CRSS_CONFIG=$cfg; export "${!CRSS_@}" "${!SWARM_@}" # settings made in crss.env reach the helper too
     exec python3 "$lhp" "$c" "$@"

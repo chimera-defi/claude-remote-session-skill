@@ -464,6 +464,11 @@ def cmd_lanes(args):
 def cmd_fable(args):
     if not args.uses:
         return fail("fable: usage: crss fable --uses [--since D] [--file F]")
+    now = os.environ.get("CRSS_NOW", "")
+    try:
+        date.fromisoformat(now[:10] or "2000-01-01")
+    except ValueError:
+        return fail(f"fable: bad CRSS_NOW: {now}", 2)
     since = None
     if args.since:
         since = parse_date(args.since) if re.fullmatch(DATE, args.since.strip()) else None
