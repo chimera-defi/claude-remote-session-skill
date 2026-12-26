@@ -223,6 +223,33 @@ def loop_kill(toks):
     return False
 
 
+def procsubs(toks):
+    """Collapse each `< <(CMD)` process substitution into one ("psub", words) token; CMD's words, quotes off."""
+    out, i = [], 0
+    while i < len(toks):
+        if (i + 2 < len(toks) and toks[i][:2] == ("op", "<") and toks[i + 1][:2] == ("op", "<")
+                and toks[i + 2][:2] == ("op", "(")):
+            depth, j, words = 1, i + 3, []
+            while j < len(toks) and depth:
+                kind, t, _ = toks[j]
+                if kind == "op" and t == "(":
+                    depth += 1
+                elif kind == "op" and t == ")":
+                    depth -= 1
+                    if not depth:
+                        j += 1
+                        break
+                if kind == "word":
+                    words.append(t)
+                j += 1
+            out.append(("psub", "", words))
+            i = j
+            continue
+        out.append(toks[i])
+        i += 1
+    return out
+
+
 def pattern_kill(cmd, level=0, under=""):
     """under: the command this text is an argument of, by substitution."""
     if level > 6:
@@ -230,7 +257,9 @@ def pattern_kill(cmd, level=0, under=""):
     toks = lex(cmd)
     if loop_kill([(t, inner) for _, t, inner in toks]):
         return True
+    toks = procsubs(toks)
     stack, words, piped, target = [], [], False, False  # target: this word is a redirection's file
+    psub = []  # process substitutions `< <(CMD)` feeding this pipeline
     bodies = []  # heredocs and here-strings of this pipeline: cat <<EOF | bash
 
     def runs():
@@ -242,7 +271,11 @@ def pattern_kill(cmd, level=0, under=""):
             return True
         if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _ in stack[-1:])):
             return True
-        if name == "kill" and xargs and piped and not probe(args):
+        feed = psub and any(re.search(r"(?<![A-Za-z0-9_-])pgrep\b", t) for t in psub)
+        if name == "kill" and xargs and (piped or feed) and not probe(args):
+            return True
+        if name == "kill" and xargs and bodies and not probe(args) and any(
+                re.search(r"(?<![A-Za-z0-9_-])(pgrep|pkill|killall)\b", b) for b in bodies):
             return True
         if bodies and reads_script(words) and any(pattern_kill(b, level + 1) for b in bodies):
             return True
@@ -253,6 +286,10 @@ def pattern_kill(cmd, level=0, under=""):
         return bool(script) and pattern_kill(script, level + 1)
 
     for kind, t, inner in toks + [("op", "\n", [])]:
+        if kind == "psub":
+            psub.append(" ".join(inner) if isinstance(inner, list) else str(inner))
+            target = False
+            continue
         if kind == "word":
             if isinstance(inner, tuple):
                 body, plain = inner
@@ -284,6 +321,7 @@ def pattern_kill(cmd, level=0, under=""):
             piped = t in PIPES and (piped or name_of(words) == "pgrep")
             bodies = bodies if t in PIPES and not reads_script(words) else []
             words = []
+            psub = []
         else:
             target = t if "&" not in t or t[0] == "&" else False
     return False
