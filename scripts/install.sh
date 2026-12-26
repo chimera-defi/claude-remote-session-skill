@@ -34,7 +34,7 @@ if (( apply )) && [[ ${CRSS_INSTALL_ANY_REF:-0} != 1 ]]; then
     exit 3
   fi
 fi
-differs=0 units_changed=0
+differs=0 units_changed=0 guards_refused=0
 one() {  # source target mode
   local src=$1 dst=$2 mode=$3 name=${2##*/} curmode=''
   if [[ -d $dst && ! -L $dst ]]; then
@@ -93,7 +93,7 @@ report_guards() {  # safety hooks for every session: installed like any other de
     [[ -e $src/$n ]] || printf 'EXTRA guards/%s\n' "$n"  # report-only: live-only file, never installed or removed here
   done
   if (( drift )); then echo "hooks/guards: $drift live file(s) updated from the repo" >&2; fi
-  if (( livepatch )); then echo "hooks/guards: live-only patch above; land it in the repo first" >&2; exit 1; fi
+  if (( livepatch )); then echo "hooks/guards: live-only patch above; land it in the repo first" >&2; guards_refused=1; fi
 }
 cmd_link() {  # .claude/commands/create-session.md symlink
   local dst=$CLAUDE_DIR/commands/create-session.md src=$ROOT/.claude/commands/create-session.md
@@ -146,6 +146,7 @@ report_guards
 if (( apply && units_changed )) && command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload
 fi
+if (( guards_refused )); then exit 1; fi  # after daemon-reload, so units written above still reload
 if (( ! apply && differs )); then
   echo "deployed copies differ from $(git -C "$ROOT" rev-parse --short HEAD); if a diff shows deployed-only changes, land them in the repo first, then rerun with --apply" >&2
   exit 1
