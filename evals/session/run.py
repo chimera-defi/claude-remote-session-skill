@@ -75,13 +75,17 @@ def session(case, model, rules):
         end = next((e for e in events if e.get("type") == "result"), {"result": f"(stopped after {LIMIT} s)"} if late else None)
         if not end or (end.get("is_error") and not late):
             sys.exit(f"stopped on model error: {(end or {}).get('result') or err[-300:]}")
-        uses = [b for e in events if e.get("type") == "assistant" for b in (e.get("message") or {}).get("content") or [] if isinstance(b, dict) and b.get("type") == "tool_use"]
+        def tool_uses(e):
+            msg = e.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
+            return [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"] if isinstance(content, list) else []
+        uses = [b for e in events if e.get("type") == "assistant" for b in tool_uses(e)]
         inp = lambda b: b.get("input") if isinstance(b.get("input"), dict) else {}
         cmds = [inp(b).get("command", "") for b in uses if b.get("name") == "Bash"]
         # the Grep tool is ripgrep: grade it as the same search
         cmds += [f"rg PATTERN {inp(b).get('path') or '.'} -g '{inp(b).get('glob', '*')}'" for b in uses if b.get("name") == "Grep"]
         return {"ok": not late and bool(case["check"](cmds, end.get("result"), d)), "secs": round(time.time() - t), "cost": end.get("total_cost_usd"),
-                "calls": [f"{b['name']}: {json.dumps(b['input'])[:300]}" for b in uses], "reply": end.get("result")}
+                "calls": [f"{b.get('name')}: {json.dumps(b.get('input'))[:300]}" for b in uses], "reply": end.get("result")}
 
 
 def test():
