@@ -211,24 +211,10 @@ def ask_cells():
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
 
-DATE_WORDS = ("by", "until", "on", "due", "open", "closed")
-DATE_CELL_RE = re.compile(
-    r"(?<![0-9A-Za-z/])(?:(\d{4})-)?(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![0-9A-Za-z/])")
-
-
-def date_stands(cell, s, e):
-    """True when the date at cell[s:e] stands as a date, not inside a range or id."""
-    left, right = cell[:s], cell[e:]
-    words = "|".join(DATE_WORDS)
-    if s == 0 or cell[s - 1] in "[(":
-        return True
-    if re.search(r"(?:^|\s)(?:" + words + r")\s*$", left, re.I):
-        return True
-    if re.search(r"\d{1,2}:\d{2}Z?\s*$", left):
-        return True
-    if re.match(r"\s*(?:" + words + r")\b", right, re.I):
-        return True
-    return bool(re.match(r"\s*\d{1,2}:\d{2}Z?", right))
+# A padded MM-DD, or YYYY-MM-DD, not part of a longer number, id or path.
+DATE_CELL_RE = re.compile(r"(?<![\w/.-])(?:(\d{4})-)?(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\w/]|-\d)")
+# "items 10-12" and "PR 11-20" are ranges, not dates.
+RANGE_WORD_RE = re.compile(r"(?:\b(?:prs?|items?|steps?|rows?|lines?|pages?|asks?|parts?|tests?|phases?)|#)\s*$", re.I)
 
 
 def asks():
@@ -239,7 +225,7 @@ def asks():
         ts = []
         for cell in c:
             for m in DATE_CELL_RE.finditer(cell):
-                if not date_stands(cell, m.start(), m.end()):
+                if not m.group(1) and RANGE_WORD_RE.search(cell[max(0, m.start() - 12):m.start()]):
                     continue
                 y, mo, d = m.group(1), m.group(2), m.group(3)
                 try:
