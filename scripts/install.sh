@@ -3,7 +3,10 @@
 # installed copy, then install only on --apply. Never enables or starts units.
 #   scripts/install.sh            check: print same/UPDATE/NEW (+ diff), exit 1 if anything differs
 #   scripts/install.sh --apply    install what differs; units -> daemon-reload only
-# hooks/guards is report-only in both modes: DRIFT/ABSENT/EXTRA lines, never installed, exit code unchanged.
+# hooks/guards installs like any other deployable once tested, reviewed and merged: a live guard that
+# differs is backed up dated under the crss state folder and updated (UPDATE, or UPDATED once done, guards/NAME (backup PATH));
+# ABSENT (also needs a settings.json entry) and live-only EXTRA stay report-only; a live-only patch prints
+# LIVE-PATCH guards/NAME and exits 1 in both modes. Check mode writes nothing.
 # Overrides for tests: CRSS_BIN_DIR, CRSS_UNIT_DIR, CRSS_CLAUDE_DIR, CRSS_INSTALL_ANY_REF=1.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,7 +34,7 @@ if (( apply )) && [[ ${CRSS_INSTALL_ANY_REF:-0} != 1 ]]; then
     exit 3
   fi
 fi
-differs=0 units_changed=0
+differs=0 units_changed=0 guards_refused=0
 one() {  # source target mode
   local src=$1 dst=$2 mode=$3 name=${2##*/} curmode=''
   if [[ -d $dst && ! -L $dst ]]; then
@@ -56,19 +59,35 @@ one() {  # source target mode
   fi
   return 0
 }
-report_guards() {  # safety hooks for every session: a person installs these, so only say what differs
-  local src=$ROOT/hooks/guards dst=$CLAUDE_DIR/hooks/guards f n drift=0
+guards() {  # update a live guard only when its content is a version this repo had; anything else is somebody's own patch
+  local src=$ROOT/hooks/guards dst=$CLAUDE_DIR/hooks/guards f n base past bk verb=UPDATE
+  bk=${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}/guards-backup/$(date +%Y%m%d-%H%M%S)
+  (( ! apply )) || verb=UPDATED
+  base=$(git -C "$ROOT" rev-parse -q --verify origin/main) || base=HEAD
   for f in "$src"/*.py; do
     n=${f##*/}
-    if [[ ! -e $dst/$n ]]; then printf 'ABSENT guards/%s\n' "$n"
-    elif cmp -s -- "$f" "$dst/$n"; then printf 'same guards/%s\n' "$n"
-    else printf 'DRIFT guards/%s\n' "$n"; drift=$((drift + 1)); diff -u -- "$dst/$n" "$f" || true; fi
+    if [[ ! -e $dst/$n ]]; then printf 'ABSENT guards/%s\n' "$n"; continue; fi
+    if cmp -s -- "$f" "$dst/$n"; then printf 'same guards/%s\n' "$n"; continue; fi
+    past=$(git -C "$ROOT" rev-list --objects "$base" -- "hooks/guards/$n")
+    if ! grep -q "^$(git hash-object --no-filters -- "$dst/$n") " <<<"$past"; then
+      printf 'LIVE-PATCH guards/%s\n' "$n"; diff -u -- "$dst/$n" "$f" || true; guards_refused=1; continue
+    fi
+    printf '%s guards/%s (backup %s)\n' "$verb" "$n" "$bk/$n"
+    diff -u -- "$dst/$n" "$f" || true
+    differs=1
+    if (( apply )); then
+      mkdir -p -- "$bk"; install -m "$(stat -Lc %a -- "$dst/$n")" -- "$f" "$dst/$n.new.$$"
+      # the backup is the live file itself where a hard link works, so an edit saved during this run is in it;
+      # the rename means no session ever runs a half-written guard
+      ln -L -- "$dst/$n" "$bk/$n" 2>/dev/null || cp -p -- "$dst/$n" "$bk/$n"
+      mv -f -- "$dst/$n.new.$$" "$dst/$n"
+    fi
   done
   for f in "$dst"/*.py; do
     n=${f##*/}
-    [[ -e $src/$n ]] || { printf 'EXTRA guards/%s\n' "$n"; drift=$((drift + 1)); }
+    [[ ! -e $f || -e $src/$n ]] || printf 'EXTRA guards/%s\n' "$n"
   done
-  if (( drift )); then echo "hooks/guards: $drift live file(s) differ from the repo; reported only, --apply leaves them alone" >&2; fi
+  if (( guards_refused )); then echo "hooks/guards: LIVE-PATCH files have changes this repo never had and were left alone; land them in the repo first" >&2; fi
 }
 cmd_link() {  # .claude/commands/create-session.md symlink
   local dst=$CLAUDE_DIR/commands/create-session.md src=$ROOT/.claude/commands/create-session.md
@@ -118,10 +137,11 @@ shopt -s nullglob
 for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done
 for f in "$ROOT"/agents/*.md; do one "$f" "$CLAUDE_DIR/agents/${f##*/}" 644; done
 cmd_link
-report_guards
 if (( apply && units_changed )) && command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload
 fi
+guards  # last: a problem here must not skip the reload above
+if (( guards_refused )); then exit 1; fi
 if (( ! apply && differs )); then
   echo "deployed copies differ from $(git -C "$ROOT" rev-parse --short HEAD); if a diff shows deployed-only changes, land them in the repo first, then rerun with --apply" >&2
   exit 1
