@@ -34,6 +34,10 @@ fi
 differs=0 units_changed=0
 one() {  # source target mode
   local src=$1 dst=$2 mode=$3 name=${2##*/} curmode=''
+  if [[ -d $dst && ! -L $dst ]]; then
+    echo "install: $dst is a directory; refusing to install into it" >&2
+    exit 2
+  fi
   if [[ -e $dst || -L $dst ]]; then
     curmode=$(stat -c %a -- "$dst" 2>/dev/null || true)
     if [[ ! -L $dst && -f $dst && $curmode == "$mode" ]] && cmp -s -- "$src" "$dst"; then
@@ -66,8 +70,25 @@ report_guards() {  # safety hooks for every session: a person installs these, so
   done
   if (( drift )); then echo "hooks/guards: $drift live file(s) differ from the repo; reported only, --apply leaves them alone" >&2; fi
 }
+cmd_link() {  # .claude/commands/create-session.md symlink
+  local dst=$CLAUDE_DIR/commands/create-session.md src=$ROOT/.claude/commands/create-session.md
+  if [[ -d $dst && ! -L $dst ]]; then
+    echo "install: $dst is a directory; refusing to link into it" >&2
+    exit 2
+  fi
+  if [[ -L $dst && $(readlink -f -- "$dst" 2>/dev/null) == "$(readlink -f -- "$src" 2>/dev/null)" ]]; then
+    printf 'same commands/create-session.md\n'; return
+  fi
+  printf 'LINK commands/create-session.md -> .claude/commands/create-session.md\n'; differs=1
+  (( apply )) && { mkdir -p -- "$CLAUDE_DIR/commands"; rm -f -- "$dst"; ln -sT -- "$src" "$dst"; }
+  return 0
+}
 link() {  # name -> crss-compat
   local dst=$BIN/$1
+  if [[ -d $dst && ! -L $dst ]]; then
+    echo "install: $dst is a directory; refusing to link into it" >&2
+    exit 2
+  fi
   if [[ -L $dst && $(readlink -- "$dst") == crss-compat ]]; then printf 'same %s\n' "$1"; return; fi
   printf 'LINK %s -> crss-compat\n' "$1"; differs=1
   (( apply )) && ln -sfn crss-compat "$dst"
@@ -90,6 +111,7 @@ one "$ROOT/hooks/chrome-tabs-stop.py" "$CLAUDE_DIR/hooks/chrome-tabs-stop/stop.p
 shopt -s nullglob
 for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done
 for f in "$ROOT"/agents/*.md; do one "$f" "$CLAUDE_DIR/agents/${f##*/}" 644; done
+cmd_link
 report_guards
 if (( apply && units_changed )) && command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload

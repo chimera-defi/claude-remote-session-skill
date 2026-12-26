@@ -78,6 +78,13 @@ run merge-plain allow commit-trailer-guard.py "$(jcwd 'git merge --no-ff x')"
 run file-clean allow commit-trailer-guard.py "$(jcwd 'git commit -F clean.md')"
 run file-missing allow commit-trailer-guard.py "$(jcwd 'git commit -F nothing.md')"
 run file-stdin allow commit-trailer-guard.py "$(jcwd 'git commit -F -')"
+# message files written through the edit tools
+run msg-write block commit-trailer-guard.py "$(jwrite /r/.git/COMMIT_EDITMSG 'Claude-Session: abc')"
+run msg-write-clean allow commit-trailer-guard.py "$(jwrite /r/.git/COMMIT_EDITMSG 'Co-Authored-By: model')"
+run msg-write-other allow commit-trailer-guard.py "$(jwrite /r/notes.md 'Claude-Session: abc')"
+run msg-edit block commit-trailer-guard.py '{"tool_name":"Edit","tool_input":{"file_path":"/r/.git/MERGE_MSG","old_string":"x","new_string":"Claude-Session: abc"}}'
+run msg-edit-removes allow commit-trailer-guard.py '{"tool_name":"Edit","tool_input":{"file_path":"/r/.git/MERGE_MSG","old_string":"Claude-Session: abc","new_string":""}}'
+run msg-multiedit block commit-trailer-guard.py '{"tool_name":"MultiEdit","tool_input":{"file_path":"/r/.git/SQUASH_MSG","edits":[{"old_string":"x","new_string":"Claude-Session: abc"}]}}'
 
 # private-repo-guard
 run repo-bare block private-repo-guard.py "$(jcmd 'gh repo create org/name')"

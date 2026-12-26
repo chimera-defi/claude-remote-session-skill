@@ -49,13 +49,16 @@ def mirror(name, outcome, body, sender, registered=False, path="", via="crss sen
         outcome_note = "delivered"  # history counts delivered mirrors by this note
     else:
         outcome_note = outcome
-    os.environ["BUS_SENDER"] = re.sub(r"[^A-Za-z0-9._-]", "-", sender or "crss")[:64]
+    sender = SECRET.sub("[redacted]", str(sender or "crss"))
+    os.environ["BUS_SENDER"] = re.sub(r"[^A-Za-z0-9._-]", "-", sender)[:64]
 
     def bus(*args, data=b""):
         return subprocess.run(["bus", *args], input=data, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, check=True).stdout
 
-    recipient = name if registered else "audit"
+    mailbox = str(name or "")
+    name = SECRET.sub("[redacted]", mailbox)
+    recipient = mailbox if registered else "audit"
     header = "" if registered else f"to={name} outcome={outcome} "
     if path:
         path = os.path.realpath(path)
