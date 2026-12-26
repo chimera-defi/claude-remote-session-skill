@@ -211,13 +211,46 @@ def ask_cells():
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
 
+DATE_WORDS = ("by", "until", "on", "due", "open", "closed")
+DATE_CELL_RE = re.compile(
+    r"(?<![0-9A-Za-z/])(?:(\d{4})-)?(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![0-9A-Za-z/])")
+
+
+def date_stands(cell, s, e):
+    """True when the date at cell[s:e] stands as a date, not inside a range or id."""
+    left, right = cell[:s], cell[e:]
+    words = "|".join(DATE_WORDS)
+    if s == 0 or cell[s - 1] in "[(":
+        return True
+    if re.search(r"(?:^|\s)(?:" + words + r")\s*$", left, re.I):
+        return True
+    if re.search(r"\d{1,2}:\d{2}Z?\s*$", left):
+        return True
+    if re.match(r"\s*(?:" + words + r")\b", right, re.I):
+        return True
+    return bool(re.match(r"\s*\d{1,2}:\d{2}Z?", right))
+
+
 def asks():
     """Rows of ASKS.md: (line_no, id, date, words, owner, owed, state_text, last_update_ts)."""
     rows = []
     for i, c, status in ask_cells():
         c = c + [""] * (6 - len(c))  # short rows still count
-        dates = re.findall(r"\b(1[0-2]|0?[1-9])-(0[1-9]|[12]\d|3[01])\b", " ".join(c))
-        ts = [t for t in (mmdd_to_ts(a, b) for a, b in dates) if t]
+        ts = []
+        for cell in c:
+            for m in DATE_CELL_RE.finditer(cell):
+                if not date_stands(cell, m.start(), m.end()):
+                    continue
+                y, mo, d = m.group(1), m.group(2), m.group(3)
+                try:
+                    if y:
+                        t = datetime(int(y), int(mo), int(d), tzinfo=timezone.utc).timestamp()
+                    else:
+                        t = mmdd_to_ts(mo, d)
+                except ValueError:
+                    continue
+                if t is not None:
+                    ts.append(t)
         rows.append(dict(line=i, id=c[0], date=c[1], words=c[2], owner=c[3], owed=c[4],
                          state=" | ".join(c[5:]), last=max(ts) if ts else None, status=status))
     return rows
