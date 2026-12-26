@@ -8,6 +8,7 @@ if [ -f "$cfg" ]; then . "$cfg"; fi
 CRSS_STATE=${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}
 CRSS_TMUX=${CRSS_TMUX:-env -u TMUX tmux} # one server: a caller inside another one must not make a second copy
 CRSS_CLAUDE=${CRSS_CLAUDE:-claude}
+CRSS_PINNED=${CRSS_PINNED:-$(dirname "$cfg")/pinned} # rows NAME|PREFIX* <tab> WHO <tab> WHEN <tab> WHY
 
 helper() { local h; for h in "${SELF%/*}/$1" "${SELF%/*}/$1.py"; do [ ! -r "$h" ] || { echo "$h"; return 0; }; done; } # NAME: the script installed beside this one, or in the checkout
 RECORDS=$(helper crss-records)
@@ -30,12 +31,15 @@ crss suggest NAME [1|2|3] | --check   up to three likely next replies, one per l
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
-crss reap NAME|PATH [--force] [--why TEXT]   kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); a NAME that is no crss session drops the swarm job when it is a swarm job id (--why, default operator: crss reap); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
+crss reap NAME|PATH [--force] [--unpin] [--why TEXT]   kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); a NAME that is no crss session drops the swarm job when it is a swarm job id (--why, default operator: crss reap); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
+crss pin [NAME|'PREFIX*' [--why TEXT]]   keep a session: reap, gc --reap, restart --all, the idle compaction sweep and a sent /clear leave it alone; PREFIX* also covers later sessions; no NAME lists the pins ($CRSS_PINNED, default pinned beside crss.env)
+crss unpin NAME|'PREFIX*'         drop that pin; crss reap NAME --unpin does both
 crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; the crss-up unit retries sessions crss reap marked but kept)
 crss fable --uses [--since D] [--file F]   fable-usage.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
 crss asks --open [--owner X] [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
+crss asks --overdue [--owner X] [--id N|6xx] [--limit N]   open asks past their next check, oldest first
 crss asks --id N --all [--owner X]          every row with that id, open or closed
 crss fleet --mine [--owner X] [--limit N]   open fleet tasks assigned to this session
 crss repeats --desk P [--limit N]           repeated operator rules for a desk (P/K/S/F)
@@ -48,6 +52,7 @@ crss pulse [--json] [--lane LANE] [--hours HOURS]   swarm pulse, read-only
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
 ~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named), CRSS_SPAWN_GAP (minimum seconds between local spawns; default 2). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
+CRSS_REMOTE_CONTROL=0 (crss.env): sessions crss starts from then on run without Remote Control, so they are not in the Claude app
 CRSS_NAMES=auto|plain (spawn; default auto): Claude titles the session itself, or ah-NAME. Rename: crss send NAME "/rename T"
 H
 }
@@ -74,6 +79,16 @@ nosess_hint() { # " (did you mean: NAME?)": sessions that start with the typed n
     [[ $p == "$stem" || -z $out ]] || break
   done
   [ -z "$out" ] || printf ' (did you mean:%s?)' "$out"
+}
+pin_note() { # NAME: "pinned by WHO ..." when a pin covers it, else 1. A pin file that cannot be read covers every name
+  local p who at why
+  [ -e "$CRSS_PINNED" ] || return 1
+  [ -f "$CRSS_PINNED" ] && [ -r "$CRSS_PINNED" ] || { echo "maybe pinned: cannot read $CRSS_PINNED"; return 0; }
+  while IFS=$'\t' read -r p who at why; do
+    # shellcheck disable=SC2053 # p may be PREFIX*
+    if [[ $p =~ ^[a-z0-9] && $1 == $p ]]; then echo "pinned by ${who:-?} ${at:-}${why:+: $why} (crss unpin '$p')"; return 0; fi
+  done <"$CRSS_PINNED"
+  return 1
 }
 need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1$(nosess_hint "$1")"; }
 known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || has_tmux "$1" || { echo "crss: no such session: $1$(nosess_hint "$1")" >&2; return 2; }; } # also ah_* sessions without an env file
@@ -489,8 +504,9 @@ cmd_loop() {
       a=("${ARGS[@]}")
       # NAMES=auto: a bare --remote-control lets Claude title the session (-n would stop that). The
       # flag takes an optional value, so --resume or --session-id must follow it directly.
-      if [ -n "$CODE_MODE" ]; then # under --remote-control the session starts without Code Mode; -n names it instead
-        ENVS+=(CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1)
+      # Under --remote-control a session starts without Code Mode, so there -n names it instead.
+      if [ -n "$CODE_MODE" ]; then ENVS+=(CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1); fi
+      if [ -n "$CODE_MODE" ] || [ "${CRSS_REMOTE_CONTROL:-1}" != 1 ]; then
         if [ -n "$first" ] && [ -n "$TITLE" ]; then a+=(-n "$TITLE"); elif [ "$NAMES" != auto ]; then a+=(-n "ah-$n"); fi
       elif [ "$NAMES" != auto ]; then
         a+=(--remote-control "ah-$n" -n "ah-$n")
@@ -627,14 +643,16 @@ cmd_ls() {
       live_row "$n"
       if [[ $x =~ $UUID ]] && [ "$x" != "$SID" ]; then sync_sid "$n" "$x"; SID=$x; fi
     else st=down v='' x=''; fi
-    row "$n" "$DIR" "$BY" "$TITLE" "${CODE_MODE:+ [code-mode]}"
+    mark=${CODE_MODE:+ [code-mode]}; ! pin_note "$n" >/dev/null || mark+=' [pinned]'
+    row "$n" "$DIR" "$BY" "$TITLE" "$mark"
   done
   SID=''
   for s in "${_TMLIST[@]}"; do # no env file: send reaches it, restart and reap don't
     case $s in ah_*) n=${s#ah_} ;; *) continue ;; esac
     if ! valid_name "$n" || [ -e "$(envf "$n")" ] || ! want "$n"; then continue; fi
     live_row "$n"
-    row "$n" "${_TMPATH[$s]:--}" '' '' ''
+    mark=''; ! pin_note "$n" >/dev/null || mark=' [pinned]'
+    row "$n" "${_TMPATH[$s]:--}" '' '' "$mark"
   done
   index_paths "${qsids[@]}"
   for r in "${pend[@]}"; do
@@ -645,7 +663,7 @@ cmd_ls() {
   done
   [ -z "$all" ] || orows=$(records others "$hrs" "$tmp" "$(cut -f4 <<<"$rows" | tr '\n' ' ')")
   if [ -n "$json" ]; then
-    printf '%s' "$rows" | jq -R -s --rawfile o <(printf '%s' "$orows") '(split("\n")[:-1] | map(split("\t") | {name:.[0], status:.[1], version:.[2], sid:.[3], dir:.[4], by:.[5][1:], title:(.[6] // "")}))
+    printf '%s' "$rows" | jq -R -s --rawfile o <(printf '%s' "$orows") '(split("\n")[:-1] | map(split("\t") | {name:.[0], status:.[1], version:.[2], sid:.[3], dir:.[4], by:.[5][1:], title:(.[6] // ""), pinned:((.[7] // "") | endswith("[pinned]"))}))
       + ($o | split("\n") | map(select(. != "") | split("\t") | {name:"-", status:.[1], version:"-", sid:.[0], dir:.[5], by:"", title:(.[6] // ""), age:(.[2] | tonumber), entry:.[4], pid:(.[3] | split(":")[0] | tonumber? // null), proc:(.[3] | split(":")[1])}))'
   else
     printf '%s' "${rows//$'\t'/$US}" | while IFS=$US read -r a b c d e _ f g; do printf '%-16s %-5s %-10s %.8s %s %s%s\n' "$a" "$b" "$c" "$d" "$e" "${f:--}" "$g"; done
@@ -769,6 +787,7 @@ cmd_compact_idle() { # [NAME...]
   ns=$(names "$@") || return 1
   for n in $ns; do
     [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || continue
+    if [ $# -eq 0 ] && pin_note "$n" >/dev/null; then continue; fi
     if ! has_tmux "$n" || [ "$(status_of "$n")" != idle ]; then continue; fi
     IFS=$'\t' read -r t tok ttl < <(idle_ctx "$(jf "$(rec "$n")" sessionId)") || continue
     [[ $t =~ ^[0-9]{1,15}$ ]] || continue
@@ -790,6 +809,7 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   local n=$1 f t tok sz=0 idle=3600 min=120000 wait=900
   [ -z "${CRSS_NO_PRECOMPACT:-}" ] || return 0
   [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || return 0
+  ! pin_note "$n" >/dev/null || return 0
   idle=$(num_env CRSS_PRECOMPACT_IDLE "${CRSS_PRECOMPACT_IDLE:-3600}") || return 2
   min=$(num_env CRSS_PRECOMPACT_TOKENS "${CRSS_PRECOMPACT_TOKENS:-120000}") || return 2
   wait=$(num_env CRSS_PRECOMPACT_WAIT "${CRSS_PRECOMPACT_WAIT:-900}") || return 2
@@ -880,6 +900,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
   fi
   known "$n" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
+  if [[ $(<"$tmp") =~ ^/(clear|reset|new)([[:space:]]|$) ]] && s=$(pin_note "$n"); then echo "crss: $n: /${BASH_REMATCH[1]} not sent: $s" >&2; return 2; fi
   has_tmux "$n" || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is down (crss up $n)" >&2; return 2; }
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
   # no record means claude is starting or backing off: the text would sit in the terminal for the next launch
@@ -958,11 +979,14 @@ restart1() { # NAME WAIT
   echo "$n: restart not confirmed" >&2; return 1
 }
 cmd_restart() {
-  local w='' ns=() a n rc=0
+  local w='' ns=() a n p rc=0
   for a in "$@"; do
     case $a in
       --wait-idle) w=1 ;;
-      --all) mapfile -t ns < <(for n in $(names); do grep -qs '^REAPED=' "$(envf "$n")" || echo "$n"; done) ;;
+      --all) mapfile -t ns < <(for n in $(names); do
+          if grep -qs '^REAPED=' "$(envf "$n")"; then continue; fi
+          if p=$(pin_note "$n"); then echo "$n: skipped, $p" >&2; else echo "$n"; fi
+        done) ;;
       -*) die "restart: unknown option: $a" ;;
       *) ns+=("$a") ;;
     esac
@@ -1145,23 +1169,64 @@ reap_path() { # PATH
   archive_and_remove "$p" "$n" path
 }
 
+pin_edit() { # NAME [ROW]: under one lock, drop NAME's own row and add ROW; 1 when it had none
+  mkdir -p "$(dirname "$CRSS_PINNED")" "$CRSS_STATE"
+  ( flock -w 10 9 || die "pin: $CRSS_PINNED is locked"
+    had=1; t=$(mktemp "$CRSS_PINNED.XXXXXX") || exit 2
+    [ ! -e "$CRSS_PINNED" ] || awk -F'\t' -v n="$1" '$1 != n' "$CRSS_PINNED" >"$t" || { rm -f -- "$t"; exit 2; }
+    [ ! -e "$CRSS_PINNED" ] || cmp -s -- "$t" "$CRSS_PINNED" || had=0
+    [ -z "${2:-}" ] || printf '%s\n' "$2" >>"$t"
+    mv -f -- "$t" "$CRSS_PINNED" || exit 2
+    exit $had ) 9>"$CRSS_STATE/.pinned.lock"
+}
+pin_name() { valid_name "${1%\*}" || die "bad name: '$1'"; }
+cmd_pin() {
+  local n='' why='' who
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --why) [ $# -ge 2 ] || die "pin: --why needs a value"; why=$2; shift 2 ;;
+      -*) die "pin: unknown option: $1" ;;
+      *) [ -z "$n" ] || die "pin: unexpected argument: $1"; n=$1; shift ;;
+    esac
+  done
+  if [ -z "$n" ]; then [ ! -e "$CRSS_PINNED" ] || cat -- "$CRSS_PINNED"; return; fi
+  pin_name "$n"
+  [[ $n == *\* ]] || known "$n" || return 2
+  who=$(session_name "${CRSS_NAME:-$(caller)}")
+  pin_edit "$n" "$n"$'\t'"$(flat "${who:-${USER:-unknown}}")"$'\t'"$(date '+%F %H:%M %Z')"$'\t'"$(flat "$why")" || [ $? -eq 1 ] || die "pin: could not write $CRSS_PINNED"
+  echo "$n: pinned"
+}
+cmd_unpin() {
+  local rc=0 p
+  [ $# -eq 1 ] || die "unpin: usage: crss unpin NAME|'PREFIX*'"
+  pin_name "$1"; pin_edit "$1" || rc=$?
+  [ $rc -ne 0 ] || echo "$1: unpinned"
+  [ $rc -le 1 ] || die "unpin: could not write $CRSS_PINNED"
+  if p=$(pin_note "$1"); then echo "crss: $1: still $p" >&2; return 1; fi
+  [ $rc -eq 0 ] || die "$1 is not pinned"
+}
+
 cmd_reap() {
-  local n=${1:-} force='' why='operator: crss reap'
+  local n=${1:-} force='' unpin='' p why='operator: crss reap'
   shift || true
   while [ $# -gt 0 ]; do
     case $1 in
       --force) force=1; shift ;;
+      --unpin) unpin=1; shift ;;
       --why) [ $# -ge 2 ] && [ -n "$2" ] || die "reap: --why needs a value"; why=$2; shift 2 ;;
       -*) die "reap: unknown option: $1" ;;
       *) die "reap: unexpected argument: $1" ;;
     esac
   done
-  [ -n "$n" ] || die "reap: usage: crss reap NAME|PATH [--force] [--why TEXT]"
+  [ -n "$n" ] || die "reap: usage: crss reap NAME|PATH [--force] [--unpin] [--why TEXT]"
   if [[ $n == /* ]]; then reap_path "$n" || true; return 0; fi
   if swarm_only "$n"; then swarm_cli reap "$n" --why "$why"; return; fi
   load "$n"
+  if [ -z "$unpin" ] && p=$(pin_note "$n"); then die "$n: not reaped: $p, or crss reap $n --unpin"; fi # --force does not skip it
   if working "$n" && [ -z "$force" ]; then die "$n is busy (use --force)"; fi
-  if reap_session "$n"; then echo "$n: reaped"; fi # kept is not an error: reap again later
+  reap_session "$n" || return 0 # kept is not an error: reap again later
+  echo "$n: reaped"
+  if [ -n "$unpin" ] && [ -e "$CRSS_PINNED" ]; then pin_edit "$n" || [ $? -eq 1 ] || die "reap: could not write $CRSS_PINNED"; fi # only now; a PREFIX* row stays for its other sessions
 }
 
 transcript_age() { # SID
@@ -1195,7 +1260,7 @@ worktree_state() { # WT
 GC_MARKED=''
 gc_unmark() { [ -z "$GC_MARKED" ] || unmark_reaped "$GC_MARKED" 2>/dev/null || true; GC_MARKED=''; }
 cmd_gc() {
-  local reap='' days='' n age ws live
+  local reap='' days='' n age ws live p
   # an interrupt or a closed output pipe must not leave gc's own mark on a session it keeps
   trap gc_unmark EXIT; trap 'exit 130' HUP INT PIPE TERM
   while [ $# -gt 0 ]; do
@@ -1217,11 +1282,12 @@ cmd_gc() {
     live=$(live_sid "$SID" "$WT")
     [ -z "$live" ] || continue # a claude outside tmux still owns it
     age=$(transcript_age "$SID")
-    ws=$(worktree_state "$WT")
+    ws=$(worktree_state "$WT"); p=$(pin_note "$n") || p=''
     if [ -z "$reap" ]; then
-      printf '%-16s %-5s %-6s %s\n' "$n" down "$(age_text "$age")" "$ws"
+      printf '%-16s %-5s %-6s %s\n' "$n" down "$(age_text "$age")" "$ws${p:+ [pinned]}"
       continue
     fi
+    if [ -n "$p" ]; then echo "$n: kept ($p)"; continue; fi
     # transcript age is the only gate: a missing DIR may be an unmounted disk or a moved checkout
     if [ -z "$age" ]; then echo "$n: kept (no transcript, age unknown)"; continue; fi
     if [ "$age" -le $((10#$days * 86400)) ]; then
@@ -1322,6 +1388,8 @@ case $c in
   restart) cmd_restart "$@" ;;
   reap) cmd_reap "$@" ;;
   gc) cmd_gc "$@" ;;
+  pin) cmd_pin "$@" ;;
+  unpin) cmd_unpin "$@" ;;
   review) cmd_review "$@" ;;
   lint-brief) cmd_lint_brief "$@" ;;
   notify | pulse) need_swarm "$c"; swarm_cli "$c" "$@" ;;

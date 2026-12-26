@@ -31,6 +31,7 @@ case "$1 $2" in
 esac
 X
 chmod +x "$T/bin/"*
+export CRSS_CONFIG=/dev/null # not the host's own file
 run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" \
   ROOK_REPORT_NOW="${ROOK_REPORT_NOW:-2027-01-02T00:00Z}" FAKE_GH_SEARCH="$T/search.json" FAKE_GH_VIEW="$T/view.json" \
   FAKE_TIMERS="$1" FAKE_UNITS="$T/units" python3 "$S" "$2"; }

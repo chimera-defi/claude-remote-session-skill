@@ -42,6 +42,7 @@ echo '{}' >"$T/proj/-x/s1.jsonl"
 echo '{}' >"$T/proj/-y/s2.jsonl"
 echo '{}' >"$T/proj/-z/s3.jsonl"
 touch -d '2026-12-30T00:00Z' "$T/proj/-x/s1.jsonl" "$T/proj/-y/s2.jsonl" "$T/proj/-z/s3.jsonl"
+export CRSS_CONFIG=/dev/null # not the host's own file
 run() { PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/led" CRSS_STATE="$T/st" CLAUDE_PROJECTS="$T/proj" ROOK_REPORT_NOW=2027-01-02T00:00Z python3 "$S" "$@"; }
 
 out=$(run forgotten 2>&1); rc=$?

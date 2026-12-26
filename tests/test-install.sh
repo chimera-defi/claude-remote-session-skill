@@ -7,7 +7,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/stub"
 printf '#!/bin/sh\necho "$@" >> "%s/systemctl.log"\n' "$TMP" > "$TMP/stub/systemctl"
 chmod +x "$TMP/stub/systemctl"
-export PATH="$TMP/stub:$PATH" CRSS_BIN_DIR="$TMP/bin" CRSS_UNIT_DIR="$TMP/units" CRSS_CLAUDE_DIR="$TMP/claude" CRSS_INSTALL_ANY_REF=1
+export PATH="$TMP/stub:$PATH" CRSS_BIN_DIR="$TMP/bin" CRSS_UNIT_DIR="$TMP/units" CRSS_CLAUDE_DIR="$TMP/claude" CRSS_INSTALL_ANY_REF=1 CRSS_STATE="$TMP/state"
 fail() { echo "FAIL $1"; exit 1; }
 if bash "$ROOT/scripts/install.sh" > "$TMP/check1" 2>/dev/null; then fail "check exits 1 when targets are missing"; fi
 grep -q '^NEW crss$' "$TMP/check1" || fail "check lists NEW crss"
@@ -42,22 +42,40 @@ rm -f "$TMP/bin/costate"; mkdir "$TMP/bin/costate"; echo keep > "$TMP/bin/costat
 if bash "$ROOT/scripts/install.sh" --apply > /dev/null 2> "$TMP/dir.err"; then fail "directory target refused"; fi
 grep -q 'is a directory; refusing' "$TMP/dir.err" && [[ $(ls "$TMP/bin/costate") == f ]] || fail "directory target left alone"
 rm -f "$TMP/bin/costate/f"; rmdir "$TMP/bin/costate"
-# hooks/guards: reported in both modes, never written, exit code unchanged.
+# hooks/guards: absent stays report-only; drift is backed up and updated on --apply; a live-only
+# patch is refused; check mode writes nothing.
 G="$TMP/claude/hooks/guards"
 bash "$ROOT/scripts/install.sh" --apply > "$TMP/g0"
-[[ ! -e $G ]] || fail "--apply must not install guards"
+[[ ! -e $G ]] || fail "--apply must not install absent guards"
 grep -q '^ABSENT guards/_hook.py$' "$TMP/g0" || fail "absent guard reported"
 mkdir -p "$G"
 cp "$ROOT/hooks/guards/_hook.py" "$G/_hook.py"
-echo '# live only' > "$G/commit-trailer-guard.py"
+oldrev=$(git -C "$ROOT" rev-list origin/main -- hooks/guards/commit-trailer-guard.py 2>/dev/null | tail -n1 || true); [[ -n $oldrev ]] || oldrev=$(git -C "$ROOT" rev-list main -- hooks/guards/commit-trailer-guard.py | tail -n1)
+git -C "$ROOT" show "$oldrev:hooks/guards/commit-trailer-guard.py" > "$G/commit-trailer-guard.py"
+chmod 644 "$G/commit-trailer-guard.py"
+cp "$ROOT/hooks/guards/wide-search-guard.py" "$G/wide-search-guard.py"
+printf '# live only patch\n' >> "$G/wide-search-guard.py"
 echo '# unknown' > "$G/live-only.py"
-before=$(cd "$G" && stat -c '%n %a %Y' -- *.py && cat -- *.py)
-for mode in --check --apply; do
-  bash "$ROOT/scripts/install.sh" "$mode" > "$TMP/g1" 2> "$TMP/g1.err" || fail "guard drift keeps exit 0 ($mode)"
-  grep -q '^same guards/_hook.py$' "$TMP/g1" || fail "same guard ($mode)"
-  grep -q '^DRIFT guards/commit-trailer-guard.py$' "$TMP/g1" && grep -q '^-# live only' "$TMP/g1" || fail "guard drift shown with diff ($mode)"
-  grep -q '^EXTRA guards/live-only.py$' "$TMP/g1" || fail "live-only guard reported ($mode)"
-  grep -q '2 live file(s) differ' "$TMP/g1.err" || fail "guard summary ($mode)"
-done
-[[ $(cd "$G" && stat -c '%n %a %Y' -- *.py && cat -- *.py) == "$before" ]] || fail "--apply must leave live guards alone"
+snap() { (cd "$G" && stat -c '%n %a' -- *.py && cat -- *.py); }
+before=$(snap)
+if bash "$ROOT/scripts/install.sh" --check > "$TMP/g1" 2> "$TMP/g1.err"; then fail "check exits nonzero on guard changes"; fi
+grep -q '^same guards/_hook.py$' "$TMP/g1" || fail "same guard (check)"
+grep -q "^UPDATE guards/commit-trailer-guard.py (backup " "$TMP/g1" || fail "drift listed with its backup path (check)"
+grep -q '^EXTRA guards/live-only.py$' "$TMP/g1" || fail "live-only guard reported (check)"
+grep -q '^LIVE-PATCH guards/wide-search-guard.py$' "$TMP/g1" || fail "live patch reported (check)"
+[[ $(snap) == "$before" ]] || fail "check writes nothing"
+[[ ! -e $TMP/state ]] || fail "check writes no backup"
+if bash "$ROOT/scripts/install.sh" --apply > "$TMP/g2" 2> "$TMP/g2.err"; then fail "live patch refused (apply)"; fi
+grep -q '^LIVE-PATCH guards/wide-search-guard.py$' "$TMP/g2" || fail "live patch printed (apply)"
+cmp -s "$ROOT/hooks/guards/commit-trailer-guard.py" "$G/commit-trailer-guard.py" || fail "drift updated live guard"
+[[ $(stat -c %a "$G/commit-trailer-guard.py") == 644 ]] || fail "live guard mode kept"
+[[ $(cat "$G/wide-search-guard.py") == *"# live only patch" ]] || fail "live patch guard untouched"
+[[ $(cat "$G/live-only.py") == '# unknown' ]] || fail "extra guard untouched"
+bk=$(find "$TMP/state" -name commit-trailer-guard.py | head -n1)
+[[ -n $bk ]] || fail "backup kept"
+git -C "$ROOT" show "$oldrev:hooks/guards/commit-trailer-guard.py" | cmp -s - "$bk" || fail "backup holds the live file"
+cp "$ROOT/hooks/guards/wide-search-guard.py" "$G/wide-search-guard.py"
+rm -f "$G/live-only.py"
+bash "$ROOT/scripts/install.sh" --check > "$TMP/g3" || fail "clean after landed patch"
+! grep -qE '^(NEW|UPDATE|LINK|UPDATED|EXTRA|LIVE-PATCH) ' "$TMP/g3" || fail "clean after landed patch lists nothing"
 echo "ok install"
