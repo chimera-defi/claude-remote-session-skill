@@ -169,5 +169,20 @@ out=$(COLAND_SWARM="$S" COLAND_TEST='test -f remote-only' PATH="$T:$PATH" "$C" "
 [ "$rc" = 0 ] || fail "PR tested without the remote base: $rc: $out"
 case $out in *"on main@$(git -C "$T/other" rev-parse --short=12 HEAD) "*"(1 file changed"*) ;; *) fail "PR receipt does not name the tested base or counts its files: $out" ;; esac
 
+# repo hooks must not run while landing: the landed repo supplies them (AGENTS.md: never run repo config hooks/helpers)
+H="$T/hooked"; mkdir -p "$H"; git -C "$H" init -q -b main
+git -C "$H" config user.email t@t; git -C "$H" config user.name t
+echo base > "$H/f"; git -C "$H" add f; git -C "$H" commit -qm base
+git -C "$H" checkout -qb hooklane main; echo hl > "$H/hl"; git -C "$H" add hl; git -C "$H" commit -qm hl
+git -C "$H" checkout -q main
+mkdir -p "$H/.git/hooks"
+for ho in post-checkout pre-merge-commit pre-push post-merge; do printf '#!/bin/sh\necho ran >> %s/hooked-ran\n' "$T" > "$H/.git/hooks/$ho"; chmod +x "$H/.git/hooks/$ho"; done
+rm -f "$T/hooked-ran"
+out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$H" main th hooklane --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "hooked repo land exit $rc: $out"
+grep -q 'RECEIPT: coland landed' <<<"$out" || fail "hooked repo no receipt"
+[ ! -e "$T/hooked-ran" ] || fail "repo hooks ran during land: $(cat "$T/hooked-ran")"
+git -C "$H" cat-file -e main:hl 2>/dev/null || fail "hooked lane not landed"
+
 [ "$F" = 0 ] && echo "PASS test-coland"
 exit "$F"
