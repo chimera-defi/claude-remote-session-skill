@@ -96,6 +96,10 @@ cat <<EOF | bash\npkill -f x\nEOF
 cat <<'EOF' | ssh host sudo bash\npkill -f x\nEOF
 pgrep x | xargs -I{} sh -c 'kill {}'
 trap -- 'pkill -f x' EXIT
+bash -euo pipefail <<EOF\npkill x\nEOF
+ssh host bash -s <<'EOF'\npkill x\nEOF
+sudo -u root pgrep x | while read p; do kill $p; done
+while read p; do kill $p; done <<< \"$(sudo -n pgrep x)\"
 E
 while IFS= read -r c; do run "kill-named: $c" allow pattern-kill-guard.py "$(jcmd "$c")"; done <<'E'
 rg pkill hooks/
@@ -129,6 +133,11 @@ while read p; do kill $p; done <pids; pgrep x
 cat <<EOF | tee brief.md\npkill -f x\nEOF
 cat <<EOF >brief.md\npkill -f x\nEOF\nbash run.sh
 pgrep x | xargs sh -c 'echo $1; kill -0 $1' _
+pgrep x | xargs sh -c 'echo $1; kill $PID' _
+cat <<'EOF' | ssh host 'cat >brief.md'\npkill x\nEOF
+ssh host 'cat >brief.md' <<'EOF'\npkill x\nEOF
+bash post.sh <<'EOF'\npkill x\nEOF
+while read p; do kill $p; done <pids >\"log-$(pgrep x)\"
 E
 
 # commit-trailer-guard

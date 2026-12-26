@@ -29,5 +29,7 @@ within pattern-kill-digits pattern-kill-guard.py "$(jcmd "echo pkill $(printf '1
 for bit in '((' '((x(y)' '$(' '\"$(a(b)' "\`" '((a)' 'for p in $(' 'cat <<E ' "'" '${' 'cat <<E | bash '; do
   within "pattern-kill $bit" pattern-kill-guard.py "$(jcmd "echo pkill $(for _ in {1..4000}; do printf '%s ' "$bit"; done)")"
 done
+within pattern-kill-eval pattern-kill-guard.py "$(jcmd "eval echo $(printf '$(pgrep x) %.0s' {1..8000})")"
+within pattern-kill-bodies pattern-kill-guard.py "$(jcmd "cat <<EOF$(printf ' | bash%.0s' {1..200})\\n# pgrep\\n$(printf 'echo x\\n%.0s' {1..10000})EOF")"
 
 if [ "$fail" = 0 ]; then echo "test-guards-speed: PASS"; else echo "test-guards-speed: FAIL"; exit 1; fi

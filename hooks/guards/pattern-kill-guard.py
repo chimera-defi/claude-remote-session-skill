@@ -18,6 +18,7 @@ WRAPPERS = {"sudo", "doas", "command", "builtin", "exec", "env", "nohup", "setsi
             "stdbuf", "xargs", "watch", "rtk", "proxy"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 ASSIGN = re.compile(r"\w+\+?=")
+TAKES_VALUE = re.compile(r"-[ugsICda]|--(user|group|signal)")  # wrapper options followed by a value
 NUMBER = re.compile(r"[\d.]+[smhd]?$")
 
 
@@ -97,7 +98,7 @@ def command_at(words):
             if name == "command" and words[i:i + 1] in (["-v"], ["-V"]):
                 return None, xargs
             while i < len(words) and (words[i][:1] == "-" or NUMBER.match(words[i])):
-                i += 2 if re.fullmatch(r"-[ugsICda]|--(user|group|signal)", words[i]) else 1
+                i += 2 if TAKES_VALUE.fullmatch(words[i]) else 1
         elif name in KEYWORDS or ASSIGN.match(words[i]):
             i += 1
         else:
@@ -150,8 +151,21 @@ def commands(script):
     return out
 
 
+def reads_script(words):
+    """True for a shell that runs its standard input: bash, bash -s x, ssh host, ssh host sudo bash; not bash f, ssh host 'cat >f'."""
+    i, _ = command_at(words)
+    name, args = ("", []) if i is None else (words[i].rsplit("/", 1)[-1], words[i + 1:])
+    if name == "ssh":
+        script = script_of(name, args)
+        return not script or any(reads_script(c) for c in commands(script))
+    plain = [a for k, a in enumerate(args) if a[:1] != "-" and not re.fullmatch(r"-[a-z]*o", args[k - 1] if k else "")]
+    return name in SHELLS and ("-s" in args or not plain)
+
+
 def receiver(words):
     """The command an unquoted substitution after these words lands in: kill for sh -c "kill "$(...)"" too."""
+    if len(words) > 200:  # stay fast
+        return name_of(words)
     i, _ = command_at(words)
     script = "" if i is None else script_of(words[i].rsplit("/", 1)[-1], words[i + 1:])
     if not script or not script.endswith(words[-1]):  # sh -c "kill $PID" $(...): only an argument of the script
@@ -169,9 +183,11 @@ def loop_kill(toks):
         if t == "\n" and start:  # a pipeline goes on after a trailing |
             continue
         word = t.rsplit("/", 1)[-1]
-        pgrep = start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*pgrep\b", s) for s in inner)
-        if after and pgrep:
+        pgrep = start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*(sudo\s+(-\S+\s+)*)?pgrep\b", s) for s in inner)
+        if after == "<" and pgrep:
             return True
+        if after and t in ("<", "<<<", ">", ">>"):
+            after = "<" if t[0] == "<" else True
         if start and t in LOOPS:
             loops += 1
         elif start and t == "done":
@@ -201,7 +217,8 @@ def loop_kill(toks):
         elif piped and start and t == "while" and "read" in [w for w, _ in toks[i + 1:i + 3]]:
             depth = 1
         # still the same command after sudo -n, x=1, timeout 5
-        start = t in OPENS or start and bool(word in WRAPPERS or t[:1] == "-" or ASSIGN.match(t) or NUMBER.match(t))
+        start = t in OPENS or start and bool(word in WRAPPERS or t[:1] == "-" or ASSIGN.match(t) or NUMBER.match(t)
+                                             or i and TAKES_VALUE.fullmatch(toks[i - 1][0]))
     return False
 
 
@@ -226,10 +243,11 @@ def pattern_kill(cmd, level=0, under=""):
             return True
         if name == "kill" and xargs and piped and not probe(args):
             return True
-        if bodies and (name in SHELLS or name == "ssh") and any(pattern_kill(b, level + 1) for b in bodies):
+        if bodies and reads_script(words) and any(pattern_kill(b, level + 1) for b in bodies):
             return True
         script = script_of(name, args)
-        if xargs and piped and name in SHELLS and any(name_of(c) == "kill" for c in commands(script)):
+        if xargs and piped and name in SHELLS and any(
+                name_of(c) == "kill" and re.search(r"\{\}|\$\{?[@*\d]", " ".join(c)) for c in commands(script)):
             return True
         return bool(script) and pattern_kill(script, level + 1)
 
@@ -237,9 +255,8 @@ def pattern_kill(cmd, level=0, under=""):
         if kind == "word":
             if isinstance(inner, tuple):
                 body, plain = inner
-                name = name_of(words)
                 bodies.append(body)
-                inner = [body] if name in SHELLS or name == "ssh" else [] if plain else substitutions(body)
+                inner = [body] if reads_script(words) else [] if plain else substitutions(body)
             if any(pattern_kill(s, level + 1, name_of(words)) for s in inner):
                 return True
             if target == "<<<" and name_of(words) in SHELLS and pattern_kill(t, level + 1):
@@ -264,7 +281,7 @@ def pattern_kill(cmd, level=0, under=""):
             if runs():
                 return True
             piped = t in PIPES and (piped or name_of(words) == "pgrep")
-            bodies = bodies if t in PIPES else []
+            bodies = bodies if t in PIPES and not reads_script(words) else []
             words = []
         else:
             target = t if "&" not in t or t[0] == "&" else False
