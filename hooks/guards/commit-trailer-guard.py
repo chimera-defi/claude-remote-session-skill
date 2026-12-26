@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """PreToolUse guard: reject Claude-Session trailers and claude.ai session links in commits/PR bodies."""
-import bisect
 import os
 import re
 import shlex
@@ -8,49 +7,26 @@ from _hook import command, deny, payload, tool
 
 BAD = re.compile(r"Claude-Session\s*:|claude\.ai/[^\s\"'<>)]+", re.I)
 GIT = re.compile(r"\bgit\b")
-MERGE = re.compile(r"\bmerge\b")
 COMMIT = re.compile(r"\bcommit\b")
-SEP = re.compile(r"[;\n|&]")
-FLAG = re.compile(r"(?<=\s)(?:-m\b|--message\b|-F|--file\b)")
+MERGE = re.compile(r"\bmerge\b")
+MERGE_MSG = re.compile(r"\s(?:-m\b|--message\b|-F|--file\b)")
 GH_PR = re.compile(r"\bgh\s+pr\s+(?:create|edit)\b")
 MSG = "blocked: no Claude-Session: trailer or claude.ai link in commits/PR bodies; allowed footer is the model Co-Authored-By line or PR footer"
 
 
-def _spans(pat, cmd):
-    return [m.start() for m in pat.finditer(cmd)]
-
-
 def git_or_pr(cmd):
-    """One pass: a git commit/merge-flag or gh pr create/edit anywhere in the command."""
-    if GH_PR.search(cmd):
-        return True
-    gits = _spans(GIT, cmd)
-    if not gits:
-        return False
-    commits = _spans(COMMIT, cmd)
-    merges = _spans(MERGE, cmd)
-    flags = _spans(FLAG, cmd)
-    seps = _spans(SEP, cmd)
-    if commits:
-        # git ... commit with no ; | & newline between them: same segment, git before commit
-        for c in commits:
-            lo = bisect.bisect_left(seps, c)
-            start = (seps[lo - 1] + 1) if lo else 0
-            i = bisect.bisect_left(gits, start)
-            if i < len(gits) and gits[i] < c:
-                return True
-    for m in merges:
-        lo = bisect.bisect_left(seps, m)
-        start = (seps[lo - 1] + 1) if lo else 0
-        i = bisect.bisect_left(gits, start)
-        if i >= len(gits) or gits[i] > m:
+    """A git commit, a git merge with a message, or gh pr create/edit. Each search starts where the last ended, so time stays linear."""
+    cmd = cmd.replace("\\\n", " ")  # a continued line is one command
+    for part in re.split(r"[\n;|&]", cmd):
+        git = GIT.search(part)
+        if not git:
             continue
-        hi = bisect.bisect_right(seps, m)  # first sep strictly after m
-        limit = seps[hi] if hi < len(seps) else len(cmd)
-        j = bisect.bisect_left(flags, m + 2)
-        if j < len(flags) and flags[j] <= limit + 1:
+        if COMMIT.search(part, git.end()):
             return True
-    return False
+        merge = MERGE.search(part, git.end())
+        if merge and MERGE_MSG.search(part, merge.end()):
+            return True
+    return bool(GH_PR.search(cmd))
 
 
 def expand(path):
