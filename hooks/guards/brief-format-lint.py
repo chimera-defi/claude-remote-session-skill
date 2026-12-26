@@ -80,9 +80,12 @@ def read_brief(name, args, cwd):
                 continue
             elif os.path.basename(tok) == "swarm" and i + 1 < len(toks) and toks[i + 1] == "add":
                 skip_files = False
-                for a in toks[i + 2:]:
+                for j, a in enumerate(toks[i + 2:], i + 2):
                     if a in SEPARATORS:
                         break
+                    if a == "swarm" and j + 1 < len(toks) and toks[j + 1] == "add" and not (
+                            j and toks[j - 1] in VALUE_OPTIONS):
+                        break  # a later `swarm add` owns its own arguments
                     if skip_files:
                         skip_files = False
                         continue
