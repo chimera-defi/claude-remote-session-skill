@@ -22,6 +22,14 @@ as_root() {
 apt() { as_root env DEBIAN_FRONTEND=noninteractive "$APT_GET" "$@"; }
 
 mapfile -t packages < <(grep -vE '^[[:space:]]*(#|$)' "$ROOT/deps/apt.txt")
+trimmed=()
+for p in "${packages[@]}"; do
+  p="${p#"${p%%[![:space:]]*}"}"
+  p="${p%"${p##*[![:space:]]}"}"
+  [[ -n $p && $p != \#* ]] || continue
+  trimmed+=("$p")
+done
+packages=("${trimmed[@]}")
 if [[ ${#packages[@]} -eq 0 ]]; then
   echo "install-deps: no packages in $ROOT/deps/apt.txt" >&2
   exit 1
