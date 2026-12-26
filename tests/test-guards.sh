@@ -94,7 +94,7 @@ if [ -f "$denylist" ]; then
   i=0
   while IFS= read -r term; do
     i=$((i + 1)); CRSS_LEAK_DENYLIST="$denylist" run "broker-denylist-$i" block broker-order-guard.py "$(jptool "$term")"
-  done < <(sed -nE 's/\t.*//; s/#.*//; s/\\b//g; /^[A-Za-z0-9_-]{3,}$/p' "$denylist")
+  done < <(CRSS_LEAK_DENYLIST="$denylist" python3 -c 'import runpy, sys; sys.path.insert(0, sys.argv[1]); print(*(runpy.run_path(sys.argv[1] + "/broker-order-guard.py")["private_terms"]() or []), sep="\n")' "$G")
 fi
 
 # swarm-queue-guard
