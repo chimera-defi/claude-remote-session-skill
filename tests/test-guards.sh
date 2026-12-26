@@ -137,6 +137,7 @@ pgrep x | xargs sh -c 'echo $1; kill $PID' _
 cat <<'EOF' | ssh host 'cat >brief.md'\npkill x\nEOF
 ssh host 'cat >brief.md' <<'EOF'\npkill x\nEOF
 bash post.sh <<'EOF'\npkill x\nEOF
+ssh host <<'EOF' 'cat >brief.md'\npkill x\nEOF
 bash -n <<< 'pkill x'
 bash -c 'cat >brief.md' <<< 'pkill x'
 while read p; do kill $p; done <pids >\"log-$(pgrep x)\"

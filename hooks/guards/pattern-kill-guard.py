@@ -151,15 +151,15 @@ def commands(script):
     return out
 
 
-def reads_script(words):
+def reads_script(words, level=0):
     """True for a shell that runs its standard input: bash, bash -s x, ssh host, ssh host sudo bash; not bash f, ssh host 'cat >f'."""
     i, _ = command_at(words)
     name, args = ("", []) if i is None else (words[i].rsplit("/", 1)[-1], words[i + 1:])
     if name == "ssh":
         script = script_of(name, args)
-        return not script or any(reads_script(c) for c in commands(script))
+        return not script or level < 6 and any(reads_script(c, level + 1) for c in commands(script))
     plain = [a for k, a in enumerate(args) if a[:1] != "-" and not re.fullmatch(r"-[a-z]*o", args[k - 1] if k else "")]
-    return name in SHELLS and "-n" not in args and ("-s" in args or not plain)
+    return name in SHELLS and "-n" not in args and (not plain or any(re.match(r"-[a-z]*s", a) for a in args))
 
 
 def receiver(words):
@@ -230,7 +230,7 @@ def pattern_kill(cmd, level=0, under=""):
     if loop_kill([(t, inner) for _, t, inner in toks]):
         return True
     stack, words, piped, target = [], [], False, False  # target: this word is a redirection's file
-    bodies = []  # heredocs of this pipeline: cat <<EOF | bash
+    bodies = []  # heredocs and here-strings of this pipeline: cat <<EOF | bash
 
     def runs():
         i, xargs = command_at(words)
@@ -256,11 +256,11 @@ def pattern_kill(cmd, level=0, under=""):
             if isinstance(inner, tuple):
                 body, plain = inner
                 bodies.append(body)
-                inner = [body] if reads_script(words) else [] if plain else substitutions(body)
-            if any(pattern_kill(s, level + 1, name_of(words)) for s in inner):
+                inner = [] if plain else substitutions(body)
+            if any(pattern_kill(s, level + 1, name_of(words[:40])) for s in inner):  # 40: stay fast
                 return True
-            if target == "<<<" and reads_script(words) and pattern_kill(t, level + 1):
-                return True
+            if target == "<<<":
+                bodies.append(t)
             if not target:
                 words.append(t)
             target = False
@@ -290,11 +290,7 @@ def pattern_kill(cmd, level=0, under=""):
 
 def main():
     cmd = shell_cmd(payload())
-    try:
-        found = cmd and re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", cmd) and pattern_kill(cmd.replace("\\\r\n", "").replace("\\\n", ""))
-    except RecursionError:  # nested hundreds deep: nobody types that
-        return
-    if found:
+    if cmd and re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", cmd) and pattern_kill(cmd.replace("\\\r\n", "").replace("\\\n", "")):
         deny(MSG)
 
 
