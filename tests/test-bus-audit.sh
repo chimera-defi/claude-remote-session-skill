@@ -43,6 +43,10 @@ grep -q "^bus #.*: left unread in bs1's mailbox; no need to send again$" "$T/err
 CRSS_TMUX=false "$C" send bs1 password=example 2>"$T/err" || [[ $? == 2 ]] # the row has no text: do send again
 grep -q '^bus #' "$T/err"
 ! grep -q 'no need' "$T/err" || exit 1
+mv "$T/bin/bus" "$T/bus-hold"; printf '#!/bin/sh\necho "{\\"sequence\\":3}"\n' >"$T/bin/bus"; chmod +x "$T/bin/bus"
+CRSS_TMUX=false "$C" send absent lost 2>"$T/err" || [[ $? == 2 ]] # an audit row is in nobody's mailbox
+grep -qx 'bus #3: bus row not acked' "$T/err"
+mv -f "$T/bus-hold" "$T/bin/bus"
 
 hook() {
     : >"$BUSLOG"
