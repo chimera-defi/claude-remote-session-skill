@@ -16,7 +16,8 @@ MSG = "blocked: no Claude-Session: trailer or claude.ai link in commits/PR bodie
 
 def git_or_pr(cmd):
     """A git commit, a git merge with a message, or gh pr create/edit. Each search starts where the last ended, so time stays linear."""
-    for part in re.split(r"[\n;|&]", cmd.replace("\\\n", " ")):
+    cmd = cmd.replace("\\\n", " ")  # a continued line is one command
+    for part in re.split(r"[\n;|&]", cmd):
         git = GIT.search(part)
         if not git:
             continue
