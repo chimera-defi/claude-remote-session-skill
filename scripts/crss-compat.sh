@@ -8,6 +8,10 @@ CRSS=${CRSS_BIN:-$(dirname "$(readlink -f "$0")")/crss}
 [ -x "$CRSS" ] || CRSS=$CRSS.sh
 die() { echo "$(basename "$0"): $*" >&2; exit 2; }
 git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false "$@"; } # never run repo config hooks/helpers while scanning
+setting() { # VAR: its value from crss.env, else the environment
+  # shellcheck disable=SC1090 # crss.env is sourced by design
+  (c=${CRSS_CONFIG:-$HOME/.config/crss/crss.env}; if [ -f "$c" ]; then . "$c" >/dev/null; fi; printf %s "${!1:-}")
+}
 base() { local n=${1#ah_}; echo "${n#ah-}"; } # tmux ah_NAME or phone ah-NAME -> NAME
 ls_json() { # print crss ls --json after checking it is a session array
   local j; j=$("$CRSS" ls --json) || die "crss ls --json failed"
@@ -48,11 +52,13 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   [ -z "$brief" ] || { [ -r "$brief" ] && [ ! -d "$brief" ] && ! fifo_open "$brief"; } || die "--task-file cannot be read: $brief"
   case "/$folder/" in *"/../"*|*"/./"*) die "folder escapes its root: $folder" ;; esac
   [[ $folder != /* ]] || die "folder escapes its root: $folder"
-  local ws=${CRSS_WORKSPACE:-$HOME/workspace}/$folder ss=$HOME/.sessions/$folder base
+  local wb sb ws ss base
+  wb=$(setting CRSS_WORKSPACE); wb=${wb:-$HOME/workspace}; ws=$wb/$folder
+  sb=$(setting CRSS_SESSIONS); sb=${sb:-$HOME/.sessions}; ss=$sb/$folder
   case $type in
-    workspace) dir=$ws; base=${CRSS_WORKSPACE:-$HOME/workspace} ;;
-    sessions) dir=$ss; base=$HOME/.sessions ;;
-    auto) if [ -d "$ws" ]; then dir=$ws; base=${CRSS_WORKSPACE:-$HOME/workspace}; else dir=$ss; base=$HOME/.sessions; fi ;;
+    workspace) dir=$ws; base=$wb ;;
+    sessions) dir=$ss; base=$sb ;;
+    auto) if [ -d "$ws" ]; then dir=$ws; base=$wb; else dir=$ss; base=$sb; fi ;;
     *) die "type must be workspace, sessions or auto" ;;
   esac
   name=$(clean_name "${alias:-$folder}")
@@ -75,8 +81,7 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
     standard | build) m=(--model sonnet) ;;
     heavy | research) m=(--model sonnet --advisor claude-opus-5-5) ;;
     *) # the host's CRSS_MODEL (crss.env, else the environment) when set
-      # shellcheck disable=SC1090 # crss.env is sourced by design
-      def=$(c=${CRSS_CONFIG:-$HOME/.config/crss/crss.env}; if [ -f "$c" ]; then . "$c" >/dev/null; fi; printf %s "${CRSS_MODEL:-}")
+      def=$(setting CRSS_MODEL)
       m=(--model "${def:-claude-opus-5-5}"); if [[ ${m[1]} == *opus* ]]; then m+=(--effort medium); fi ;;
   esac
   if [ -n "${CLAUDE_SESSION_MODEL:-}" ]; then
@@ -104,8 +109,8 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
     done
   done
   dir=$(ls_field "$name" dir)
-  mkdir -p "$HOME/.sessions"
-  python3 - "$HOME/.sessions/session-starts.log" "[$(date -u +%FT%TZ)] session=ah_$name rundir=$dir" <<'PY'
+  mkdir -p "$sb"
+  python3 - "$sb/session-starts.log" "[$(date -u +%FT%TZ)] session=ah_$name rundir=$dir" <<'PY'
 import errno, os, sys
 path, line = sys.argv[1], sys.argv[2] + "\n"
 flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW

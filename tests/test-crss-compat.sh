@@ -85,6 +85,12 @@ check "new-session: prints SESSION and RUNDIR from crss ls" [ "$(cat "$T/out")" 
 check "new-session: the starts log names the session and rundir" grep -qF "session=ah_$n rundir=$T/run" "$HOME/.sessions/session-starts.log"
 check "new-session: a folder outside git gets no --worktree" bash -c '! grep -qE "^spawn .* --worktree( |$)" "$1"' _ "$T/calls"
 
+printf 'CRSS_SESSIONS=%q\n' "$T/elsewhere" >"$T/host-conf"; mkdir -p "$T/elsewhere"
+logs=$(wc -l <"$HOME/.sessions/session-starts.log")
+CRSS_CONFIG=$T/host-conf "$T/bin/new-session" moved sessions >/dev/null 2>&1
+check "new-session: CRSS_SESSIONS moves the folder and the starts log" bash -c '[ -d "$1/moved" ] && grep -q "^spawn moved-[0-9-]* $1/moved" "$2" && grep -q "session=ah_moved-" "$1/session-starts.log"' _ "$T/elsewhere" "$T/calls"
+check "new-session: with CRSS_SESSIONS nothing goes to ~/.sessions" [ "$(wc -l <"$HOME/.sessions/session-starts.log")/$(ls "$HOME/.sessions")" = "$logs/session-starts.log" ]
+
 # new-session error paths: nothing is spawned
 : >"$T/calls"
 out=$("$T/bin/new-session" proj nowhere 2>&1)

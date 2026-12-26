@@ -6,7 +6,8 @@ Reads `crss ls --json`, $CRSS_STATE/NAME.env (model), session transcripts (idle 
 Runs asks-open to refresh a missing or stale ASKS_OPEN.json.
 Env: LAUNCHER_LEDGER (default ~/.sessions/launcher-ledger), CRSS_STATE (default ~/.local/state/crss),
 CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g. 2027-01-02T00:00Z),
-ROOK_REPORT_CLUSTERS (extra name prefixes, "Cluster=prefix,Cluster=prefix"; default none). A failed read prints
+ROOK_REPORT_CLUSTERS (groups for session names, "Cluster=prefix,Cluster=prefix", also read from crss.env;
+default none: every session is in Other). A failed read prints
 UNAVAILABLE for its section and the exit code is 1. Every item ends with its source file:line.
 """
 import hashlib, json, os, re, signal, subprocess, sys, time
@@ -32,25 +33,24 @@ FAILED = {}  # cmd -> "UNAVAILABLE: ..." text
 UTC = datetime.fromtimestamp(NOW, timezone.utc)
 STALE_DAYS, PARK_H = 3, 24
 
-CLUSTERS = [  # first match wins
-    ("PQ", ["ethpq-"]), ("SharedStake", ["sharedstake-"]), ("Wren", ["wren-"]),
-    ("Film", ["iris-", "flow-bench-", "price-speed-bench-"]),
-    ("Crypto", ["crypto-", "kestrel-", "mev-build-"]),
-    ("Sterling", ["sterling-"]),
-    ("Tooling", ["mcp-owner-", "self-improve-", "token-reduce-", "cleanup-enforce-", "eth2-pass-", "x-reach-", "meshproof-"]),
-    ("Orchestrators", ["co-orch-", "rook-"]),
-]
+def clusters():
+    """[(cluster, [prefix, ...])] from ROOK_REPORT_CLUSTERS: the environment, else crss.env (shell, so bash sources it, as crss does)."""
+    v = os.environ.get("ROOK_REPORT_CLUSTERS")
+    cfg = os.environ.get("CRSS_CONFIG") or f"{H}/.config/crss/crss.env"
+    if v is None and os.path.isfile(cfg):
+        try:
+            v = subprocess.run(["bash", "-c", '. "$0" >/dev/null 2>&1; printf %s "${ROOK_REPORT_CLUSTERS:-}"', cfg],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"rook-report: no clusters, {cfg} could not be read: {e}", file=sys.stderr)
+    out = {}
+    for kv in (v or "").split(","):
+        c, _, p = kv.strip().partition("=")
+        if p: out.setdefault(c, []).append(p)
+    return list(out.items())
 
-for _kv in filter(None, os.environ.get("ROOK_REPORT_CLUSTERS", "").split(",")):
-    _c, _, _p = _kv.partition("=")
-    if _p:
-        for _i, (_n, _ps) in enumerate(CLUSTERS):
-            if _n == _c:
-                CLUSTERS[_i] = (_n, _ps + [_p]); break
-        else:
-            CLUSTERS.insert(0, (_c, [_p]))
-
-WORDS = {"rook": "Orchestrators", "sterling": "Sterling", "wren": "Wren", "kestrel": "Crypto", "iris": "Film"}
+CLUSTERS = clusters()  # first match wins
+WORDS = {p.rstrip("-"): c for c, ps in reversed(CLUSTERS) for p in reversed(ps)}  # a bare "wren" in an owner cell counts as wren-
 
 def cluster(name):
     for c, ps in CLUSTERS:

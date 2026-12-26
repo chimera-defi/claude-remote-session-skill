@@ -47,6 +47,7 @@ crss pulse [--json] [--lane LANE] [--hours HOURS]   swarm pulse, read-only
 State in $CRSS_STATE/NAME.env; tmux session ah_NAME. Config: $CRSS_CONFIG (default
 ~/.config/crss/crss.env) may set CRSS_STATE, CRSS_DEFAULT_ARGS, CRSS_MODEL (spawn's model when none is named), CRSS_SPAWN_GAP (minimum seconds between local spawns; default 2). CRSS_NO_SYSTEMD=1 skips systemd-run.
 --code-mode: Claude Code's experimental Code Mode; no Remote Control, so not in the app, and a restart resumes it only with Code Mode on
+CRSS_REMOTE_CONTROL=0 (crss.env): sessions crss starts from then on run without Remote Control, so they are not in the Claude app
 CRSS_NAMES=auto|plain (spawn; default auto): Claude titles the session itself, or ah-NAME. Rename: crss send NAME "/rename T"
 H
 }
@@ -488,8 +489,9 @@ cmd_loop() {
       a=("${ARGS[@]}")
       # NAMES=auto: a bare --remote-control lets Claude title the session (-n would stop that). The
       # flag takes an optional value, so --resume or --session-id must follow it directly.
-      if [ -n "$CODE_MODE" ]; then # under --remote-control the session starts without Code Mode; -n names it instead
-        ENVS+=(CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1)
+      # Under --remote-control a session starts without Code Mode, so there -n names it instead.
+      if [ -n "$CODE_MODE" ]; then ENVS+=(CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1); fi
+      if [ -n "$CODE_MODE" ] || [ "${CRSS_REMOTE_CONTROL:-1}" != 1 ]; then
         if [ -n "$first" ] && [ -n "$TITLE" ]; then a+=(-n "$TITLE"); elif [ "$NAMES" != auto ]; then a+=(-n "ah-$n"); fi
       elif [ "$NAMES" != auto ]; then
         a+=(--remote-control "ah-$n" -n "ah-$n")
