@@ -1112,6 +1112,14 @@ mailbox_registered() { # NAME: a mailbox of this name is in the mailbox watcher'
   jq -e --arg n "$1" 'any(.mailboxes[]?; type == "object" and .mailbox == $n)' "$f" >/dev/null 2>&1
 }
 
+mailbox_successor() { # NAME: the successor named by the registry, if any (one entry, no chain)
+  local f=${CRSS_MAILBOX_OWNERS:-$HOME/.config/agent-host/mailbox-owners.json}
+  [ -r "$f" ] || return 1
+  jq -er --arg n "$1" '
+    (first(.mailboxes[]? | select(type == "object" and .mailbox? == $n) | (.successor? // .retired_to? // .replacement?) | select(type == "string" and length > 0))
+     // (.aliases[$n]? | select(type == "string" and length > 0)))' "$f" 2>/dev/null
+}
+
 # Only registered mailboxes can receive an open row for later delivery.
 bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
   local s out route=audit helper=${SELF%/*}/bus-audit
@@ -1150,6 +1158,13 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
   if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
+  if ! known "$n" 2>/dev/null || ! tm has-session -t "=ah_$n" 2>/dev/null; then
+    s=$(mailbox_successor "$n" || true)
+    if [ -n "$s" ] && known "$s" 2>/dev/null && tm has-session -t "=ah_$s" 2>/dev/null; then
+      echo "crss: $n is retired, sent to $s" >&2
+      n=$s
+    fi
+  fi
   known "$n" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
   tm has-session -t "=ah_$n" 2>/dev/null || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is down (crss up $n)" >&2; return 2; }
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
