@@ -175,6 +175,8 @@ def cmd_last(path):
     if cmd_ended(path):
         return 1
     msgs = [j for raw in tail(path) if real(j := obj(raw.decode(errors="replace")))]
+    if not msgs or not over(msgs[-1]):  # a new message came in since that check
+        return 1
     mid, out = sub(msgs[-1], "message").get("id"), []
     for j in reversed(msgs):  # one record per content block, all with the message's id
         m = sub(j, "message")

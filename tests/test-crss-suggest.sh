@@ -8,7 +8,7 @@ export CRSS_CONFIG=$T/cfg/crss.env
 has() { grep -qF -- "$1" <<<"$out"; }
 mkdir -p "$T/fake"; printf '#!/bin/sh\ncat >%s\nprintf '"'"'{"result":"Push it\\\\nShow the diff\\\\nRun it again","usage":{}}'"'"'\n' "$T/asked" >"$T/fake/claude"; chmod +x "$T/fake/claude"
 sug() { : >"$T/asked"; out=$(PATH=$T/fake:$PATH "$C" suggest "$@" 2>&1); rc=$?; }
-"$C" spawn s1 "$T/work" >/dev/null 2>&1 || bad "spawn s1"
+check "spawn s1" "$C" spawn s1 "$T/work"
 
 unset CRSS_SUGGEST; sug s1; check "off by default: exit 2, says how to turn it on" bash -c '[ "$1" = 2 ] && grep -qF "CRSS_SUGGEST=haiku" <<<"$2"' _ "$rc" "$out"
 sug --check; check "--check: 2 when off" [ "$rc" = 2 ]
