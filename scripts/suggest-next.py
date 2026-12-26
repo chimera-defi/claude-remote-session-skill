@@ -22,7 +22,7 @@ def haiku(system, message, cwd):
     out = run(cmd, message, cwd)
     d = json.loads(out)
     if d.get("is_error"):
-        sys.exit("suggest-next: " + str(d.get("result"))[:300])
+        sys.exit("suggest-next: " + " ".join(str(d.get("result")).split())[:300])
     u = d.get("usage", {})
     stats = {"in": u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
              "cached": u.get("cache_read_input_tokens", 0),
