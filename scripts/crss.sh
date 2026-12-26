@@ -56,7 +56,15 @@ valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,199}$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
 nosess_hint() { # " (did you mean: NAME?)" when real session names start with the typed name; else nothing
-  local f b out=""; for f in "$CRSS_STATE/$1"*.env; do [ -f "$f" ] && [ ! -L "$f" ] || continue; b=${f##*/}; out+=" ${b%.env}"; done
+  valid_name "$1" || return 0
+  local f b n out=""
+  for f in "$CRSS_STATE/$1"*.env; do [ -f "$f" ] && [ ! -L "$f" ] || continue; b=${f##*/}; out+=" ${b%.env}"; done
+  while IFS= read -r n; do # ah_* sessions without an env file are sessions too
+    n=${n#ah_}; valid_name "$n" || continue
+    case " $out " in *" $n "*) continue ;; esac
+    if [ -L "$(envf "$n")" ]; then continue; fi # a symlinked state file is no session
+    out+=" $n"
+  done < <(tm list-sessions -F '#S' 2>/dev/null | grep "^ah_$1")
   if [ -n "$out" ]; then printf ' (did you mean:%s?)' "$out"; fi
 }
 need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1$(nosess_hint "$1")"; }
@@ -941,7 +949,7 @@ cmd_ls() {
       [ "$d" = - ] || e+=", pid ${d/:/ }"; printf '%-16s %-5s %-10s %.8s %s %s [%s]\n' - "$b" "$c" "$a" "$f" "${g:--}" "$e"
     done <<<"$orows"
   fi
-  for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a" >&2; rc=2; }; done # a typo is not an empty fleet
+  for a in "${filt[@]}"; do { valid_name "$a" && env_ok "$a"; } || [[ $'\n'$rows == *$'\n'"$a"$'\t'* ]] || { echo "crss: no such session: $a$(nosess_hint "$a")" >&2; rc=2; }; done # a typo is not an empty fleet
   return "$rc"
 }
 cmd_peek() { # exit 2 when there is no such session
