@@ -1186,4 +1186,55 @@ grep -q "hello" "$D/ASKS.md" && { echo "FAIL refused post-write edit was left in
 eq "post-write refusal leaves DB" "$(sha256sum <"$D/db")" "$dw"
 [ ! -e "$D/db-render-pending.json" ] || { echo "FAIL journal left after post-write refusal"; fail=1; }
 
+# An editor writing mid-publish, mid-append-merge or mid-render is never clobbered.
+editor_phase() { # phase: publish | merge | render
+  OUT=$(ASKS_OPEN_BIN=$STUB python3 - "$A" "$D/db" "$D" "$1" 2>&1 <<'PY'
+import importlib.util, os, sys
+script, db, d, phase = sys.argv[1:5]
+p = os.path.join(d, "ASKS.md")
+def edit():
+    with open(p, "r+", encoding="utf-8") as fh:
+        text = fh.read().replace("plain open", "EDITOR WON")
+        fh.seek(0); fh.write(text); fh.truncate()
+spec = importlib.util.spec_from_file_location("asks_phase", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+if phase == "merge":
+    real = asks.import_appended
+    def sneak(con, name, base_text, suffix):
+        edit()
+        return real(con, name, base_text, suffix)
+    asks.import_appended = sneak
+elif phase == "publish":
+    real = asks.file_text
+    def sneak(con, name):
+        if name == "ASKS.md":
+            edit()
+        return real(con, name)
+    asks.file_text = sneak
+else:  # render: after the ASKS.md checks, before publish snapshots seen
+    real = asks.file_sha
+    fired = []
+    def sneak(path):
+        h = real(path)
+        if str(path).endswith("OPERATOR_TODO.md") and not fired:
+            fired.append(1); edit()
+        return h
+    asks.file_sha = sneak
+asks.main(["render", "--db", db, "--out", d])
+PY
+  ); RC=$?
+}
+for phase in publish merge render; do
+  fresh "p_$phase"
+  if [ "$phase" != render ]; then
+    printf '| 950 | 12-09 | appended | rook | us | OPEN | e | - |\n' >>"$D/ASKS.md"
+  fi
+  editor_phase "$phase"
+  if [ "$RC" = 0 ]; then
+    grep -qF "EDITOR WON" "$D/ASKS.md" || { echo "FAIL $phase: editor bytes lost from a successful render"; fail=1; }
+  else
+    grep -qF "EDITOR WON" "$D/ASKS.md" || { echo "FAIL $phase: refusal did not leave editor bytes in place"; fail=1; }
+  fi
+done
+
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi

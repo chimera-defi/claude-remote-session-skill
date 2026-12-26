@@ -822,23 +822,25 @@ def merge_appended(con, meta):
     """Import lines appended to ASKS.md after the last render as new ask rows.
 
     Only an exact append to the stored rendered (or built) bytes is merged; any other
-    source edit is left for publish's mismatch refusal. Returns the number of rows added.
+    source edit is left for publish's mismatch refusal. Returns (rows added, the source
+    bytes consumed or None) so publish pins its check to those bytes, not a fresh read.
     """
     name = "ASKS.md"
     if f"source_sha256:{name}" not in meta:
-        return 0
+        return 0, None
     source = Path(meta[f"source_path:{name}"])
     try:
         src_bytes = source.read_bytes()
     except OSError:
-        return 0
+        return 0, None
     base_text = meta.get(f"rendered_text:{name}", meta.get(f"source_text:{name}"))
     if base_text is None:
-        return 0
+        return 0, None
     suffix = appended_suffix(base_text, src_bytes)
     if suffix is None:
-        return 0
-    return import_appended(con, name, base_text, suffix)
+        return 0, None
+    count = import_appended(con, name, base_text, suffix)
+    return count, (src_bytes if count else None)
 
 
 def pending_path(db):
@@ -982,10 +984,13 @@ def publish(con, out, replaced, allow_append=False):
         if raw[n].is_symlink():  # resolve() below would write through it
             raise SystemExit(f"render: {raw[n]} is a symlink; nothing written")
     targets = {n: raw[n].resolve() for n in names}
-    merged = merge_appended(con, meta) if allow_append and "ASKS.md" in names else 0
+    merged, consumed = (0, None)
+    if allow_append and "ASKS.md" in names:
+        merged, consumed = merge_appended(con, meta)
     if merged:
         print(f"render: merged {merged} appended line(s) from ASKS.md")
     data = {n: file_text(con, n).encode("utf-8") for n in names}  # encode all before any write
+    seen = {}  # what the checks below approved, taken from the bytes they read
     for n in names:
         # What this DB renders (a half-finished render) or last wrote is ours to overwrite.
         built = meta[f"source_sha256:{n}"]  # never None: a missing file (file_sha None) must not match
@@ -993,17 +998,24 @@ def publish(con, out, replaced, allow_append=False):
         ok = (meta.get(f"rendered_sha256:{n}", built), hashlib.sha256(data[n]).hexdigest())
         source = Path(meta[f"source_path:{n}"])
         if merged and n == "ASKS.md":
-            pass  # the source is the last render plus appended lines, imported above
-        elif file_sha(source) not in ok:
-            raise SystemExit(f"render: source {n} changed since build; nothing written. "
-                             "Building again takes the file as it is and would lose this DB's edits that are not in it")
-        if targets[n] != source.resolve() and file_sha(targets[n]) not in (*ok, built):
-            if targets[n].exists():
+            src_now = file_sha(source)  # the source is the last render plus appended lines, imported above
+            approved = hashlib.sha256(consumed).hexdigest()
+            if src_now != approved:
+                raise SystemExit(f"render: source {n} changed since build; nothing written")
+        else:
+            approved = file_sha(source)
+            if approved not in ok:
+                raise SystemExit(f"render: source {n} changed since build; nothing written. "
+                                 "Building again takes the file as it is and would lose this DB's edits that are not in it")
+        if targets[n] != source.resolve():
+            tgt_now = file_sha(targets[n])
+            if tgt_now not in (*ok, built) and targets[n].exists():
                 raise SystemExit(f"render: {targets[n]} differs from what was built; nothing written")
-        if targets[n] == source.resolve() and not merged and targets[n].exists() \
-                and file_sha(targets[n]) not in ok:
-            raise SystemExit(f"render: {targets[n]} differs from what was built; nothing written")
-    seen = {n: file_sha(targets[n]) for n in names}  # what the checks above approved
+            seen[n] = tgt_now
+        else:
+            if not merged and targets[n].exists() and approved not in ok:
+                raise SystemExit(f"render: {targets[n]} differs from what was built; nothing written")
+            seen[n] = approved
     out.mkdir(parents=True, exist_ok=True)
     db = db_path_from_con(con)
     token = uuid.uuid4().hex
@@ -1016,7 +1028,6 @@ def publish(con, out, replaced, allow_append=False):
             con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
                         (f"rendered_text:{n}", data[n].decode("utf-8")))
         elif merged and n == "ASKS.md":
-            consumed = Path(meta[f"source_path:{n}"]).read_bytes()
             con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
                         (f"rendered_sha256:{n}", hashlib.sha256(consumed).hexdigest()))
             con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
