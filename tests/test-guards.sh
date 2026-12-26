@@ -33,6 +33,11 @@ run kill-pid allow pattern-kill-guard.py "$(jcmd 'kill 12345')"
 run pgrep-read allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo')"
 run pgrep-while block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do kill $p; done')"
 run pgrep-while-lines block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | sort -n | while IFS= read -r p\ndo\n  kill -9 $p\ndone')"
+run pgrep-while-eol block pattern-kill-guard.py "$(jcmd 'pgrep -f foo |\nwhile read -r p; do kill $p; done')"
+run pgrep-while-eol-blank block pattern-kill-guard.py "$(jcmd 'pgrep -f foo |\n\nwhile read -r p; do kill $p; done')"
+run kill0-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do kill -0 $p; done')"
+run killl-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do kill -l $p; done')"
+run kill0-then-kill block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do kill -0 $p; kill $p; done')"
 run pgrep-while-print allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do echo $p; done; kill $PID')"
 run pgrep-other-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | head; while read -r x; do kill $PID; done <pids')"
 run pgrep-or-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo || while sleep 1; do kill -0 $PID; done')"
@@ -100,7 +105,7 @@ if [ -f "$denylist" ]; then
   i=0
   while IFS= read -r term; do
     i=$((i + 1)); CRSS_LEAK_DENYLIST="$denylist" run "broker-denylist-$i" block broker-order-guard.py "$(jptool "$term")"
-  done < <(CRSS_LEAK_DENYLIST="$denylist" python3 -c 'import runpy, sys; sys.path.insert(0, sys.argv[1]); print(*(runpy.run_path(sys.argv[1] + "/broker-order-guard.py")["private_terms"]() or []), sep="\n")' "$G")
+  done < <(CRSS_LEAK_DENYLIST="$denylist" python3 -c 'import runpy, sys; sys.path.insert(0, sys.argv[1]); print(*(runpy.run_path(sys.argv[1] + "/broker-order-guard.py")["private_terms"]() or []), sep="\n")' "$G" </dev/null)
 fi
 
 # swarm-queue-guard
