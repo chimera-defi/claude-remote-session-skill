@@ -97,7 +97,7 @@ case ${1:-} in
   add) cat >"$FAKE_LOG.brief"; echo "queued ${4:-}";;
   notify) echo "watch ${3:-} -> ${5:-}";;
   wait) echo "{\"id\":\"${2:-}\",\"state\":\"ok\"}";;
-  ls) echo '[{"id":"sw9"}]';;
+  ls) echo '[{"id":"sw9","by":"wren-owner-1221"}]';;
   peek) echo "peek ${2:-}";;
   send) echo "sent ${2:-} ${*:3}";;
   reap) echo "reaped ${2:-}";;
@@ -115,6 +115,8 @@ uuid=0b9c1f2e-1111-4222-8333-944455556666; echo "SID=$uuid" >"$CRSS_STATE/orch9.
 CRSS_SWARM=$SWARM CLAUDE_CODE_SESSION_ID=$uuid "$C" spawn sw3 "$T/work" --via-swarm --brief "$T/brief-swarm" >/dev/null
 out=$(CRSS_SWARM=$SWARM "$C" reap sw9 --why 'operator: done')
 check "reap: a swarm job drops through swarm reap" bash -c '[[ $1 = "reaped sw9" ]] && grep -qx "reap sw9 --why operator: done" "$2"' _ "$out" "$FAKE_LOG.swarm"
+out=$(CRSS_SWARM=$SWARM "$C" ls wren-owner-1221 2>&1); rc=$?
+check "swarm_job: a name only in by is not a swarm job" bash -c '[ "$1" = 2 ] && grep -q "no such session" <<<"$2"' _ "$rc" "$out"
 check "spawn --via-swarm: a conversation id is registered as its session name" bash -c 'grep -qx "notify add sw3 --to orch9" "$1" && grep -qx "source: orch9" "$2"' _ "$FAKE_LOG.swarm" "$FAKE_LOG.brief"
 out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw4 "$T/work" --via-swarm -- inline task after --)
 check "spawn --via-swarm: task after -- becomes the brief body" bash -c '[[ $1 == queued* ]] && grep -qx "inline task after --" "$2" && ! grep -q "^source: $" "$2"' _ "$out" "$FAKE_LOG.brief"
