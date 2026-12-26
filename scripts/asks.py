@@ -1033,34 +1033,43 @@ def publish(con, out, replaced, allow_append=False):
              "new": base64.b64encode(data[n]).decode("ascii")}
             for n, target, old in olds])
     written = []
+    built_sha = {n: hashlib.sha256(data[n]).hexdigest() for n in names}
+
+    def restore(entries):
+        restored = True
+        for t, o in reversed(entries):
+            try:
+                if o is None:
+                    t.unlink(missing_ok=True)
+                else:
+                    _write_in_place(t, o)
+            except BaseException:
+                restored = False
+        return restored
+
+    def refuse(target, entries):
+        exc = SystemExit(f"render: {target} changed while it was being written; the edit was undone")
+        with contextlib.suppress(Exception):
+            setattr(exc, "asks_write_restored", restore(entries))
+        raise exc
+
     for n, target, old in olds:
         if file_sha(target) != seen[n]:  # a direct editor wrote between the checks and the write
-            for t, o in reversed(written):
-                try:
-                    if o is None:
-                        t.unlink(missing_ok=True)
-                    else:
-                        _write_in_place(t, o)
-                except BaseException:
-                    pass
-            raise SystemExit(f"render: {target} changed while it was being written; the edit was undone")
+            refuse(target, written)
         try:
             write_in_place(target, data[n])
         except BaseException as exc:
-            restored = True
-            for t, o in reversed([*written, (target, old)]):
-                try:
-                    if o is None:
-                        t.unlink(missing_ok=True)
-                    else:
-                        _write_in_place(t, o)
-                except BaseException:
-                    restored = False
+            restored = restore([*written, (target, old)])
             with contextlib.suppress(Exception):
                 setattr(exc, "asks_write_restored", restored)
             raise
         written.append((target, old))
         replaced.append((target, old))
+    changed = [(n, target) for n, target, old in olds if file_sha(target) != built_sha[n]]
+    if changed:  # a direct editor wrote over a file after it was written, before COMMIT
+        skip = {target for _, target in changed}
+        replaced[:] = [(t, o) for t, o in replaced if t not in skip]
+        refuse(changed[0][1], [(t, o) for t, o in written if t not in skip])
     return names
 
 
@@ -1104,7 +1113,7 @@ def cmd_render(args):
                     con.execute("ROLLBACK")
                 except sqlite3.Error:
                     rolled_back = False
-                if rolled_back and getattr(exc, "asks_write_restored", True):
+                if getattr(exc, "asks_write_restored", True):
                     clear_pending(args.db)
                 raise
             finally:
@@ -1161,7 +1170,7 @@ def edit_and_render(db, cmd, change):
                         con.execute("ROLLBACK")
                     except sqlite3.Error:
                         rolled_back = False
-                    if restored and rolled_back and getattr(exc, "asks_write_restored", True):
+                    if restored and getattr(exc, "asks_write_restored", True):
                         clear_pending(db)
                     raise
             clear_pending(db)
