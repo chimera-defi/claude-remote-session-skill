@@ -26,7 +26,7 @@ crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNV
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME|PATH [--force] [--why TEXT]   kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); a NAME that is no crss session drops the swarm job when it is a swarm job id (--why, default operator: crss reap); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
 crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; the crss-up unit retries sessions crss reap marked but kept)
-crss fable --uses [--since D] [--file F]   fable-ledger.md rows since D (MM-DD or YYYY-MM-DD)
+crss fable --uses [--since D] [--file F]   fable-usage.md rows since D (MM-DD or YYYY-MM-DD)
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
 crss asks --open [--owner X] [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
@@ -1635,7 +1635,10 @@ cmd_fable() {
     esac
   done
   [ $uses -eq 1 ] || die "fable: usage: crss fable --uses [--since D] [--file F]"
-  [ -n "$file" ] || file=$(dirname "$cfg")/fable-ledger.md
+  if [ -z "$file" ]; then # default fable-usage.md, else the only fable-*.md beside the config
+    file=$(dirname "$cfg")/fable-usage.md
+    if [ ! -f "$file" ]; then local -a alt=("$(dirname "$cfg")"/fable-*.md); [ "${#alt[@]}" -ne 1 ] || [ ! -f "${alt[0]}" ] || file=${alt[0]}; fi
+  fi
   [ -f "$file" ] || die "fable: no ledger at $file"
   CRSS_NOW="${CRSS_NOW:-}" python3 - "$file" "$since" <<'PY'
 import os, re, signal, sys

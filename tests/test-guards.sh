@@ -67,19 +67,19 @@ run repo-public block private-repo-guard.py "$(jcmd 'gh repo create --public org
 run repo-private allow private-repo-guard.py "$(jcmd 'gh repo create --private org/name')"
 run repo-view allow private-repo-guard.py "$(jcmd 'gh pr view 1')"
 
-# ibkr-order-guard
-run ibkr-submit block ibkr-order-guard.py "$(jcmd 'python broker.py place_order AAPL 1')"
-run ibkr-stage block ibkr-order-guard.py "$(jcmd 'python broker.py stage_order AAPL')"
-run ibkr-cancel block ibkr-order-guard.py "$(jcmd 'python broker.py cancel_order 7')"
-run ibkr-whatif block ibkr-order-guard.py "$(jcmd 'python broker.py what_if AAPL')"
-run ibkr-tool block ibkr-order-guard.py '{"tool_name":"mcp__ibkr__place_order","tool_input":{}}'
-run ibkr-approval block ibkr-order-guard.py "$(jcmd 'python trade.py --approval EXECUTION_APPROVED_HUMAN')"
-run ibkr-request-eq block ibkr-order-guard.py "$(jcmd 'curl --request=POST https://api.example/orders')"
-run ibkr-place-async block ibkr-order-guard.py "$(jcmd 'python broker.py place_order_async AAPL')"
-run ibkr-modify-id block ibkr-order-guard.py "$(jcmd 'python broker.py modify_order_by_id 7')"
-run ibkr-quote allow ibkr-order-guard.py "$(jcmd 'python broker.py quote AAPL')"
-run ibkr-status allow ibkr-order-guard.py "$(jcmd 'python broker.py account_status')"
-run ibkr-positions allow ibkr-order-guard.py "$(jcmd 'python broker.py positions')"
+# broker-order-guard
+run broker-submit block broker-order-guard.py "$(jcmd 'python broker.py place_order AAPL 1')"
+run broker-stage block broker-order-guard.py "$(jcmd 'python broker.py stage_order AAPL')"
+run broker-cancel block broker-order-guard.py "$(jcmd 'python broker.py cancel_order 7')"
+run broker-whatif block broker-order-guard.py "$(jcmd 'python broker.py what_if AAPL')"
+run broker-tool block broker-order-guard.py '{"tool_name":"mcp__broker__place_order","tool_input":{}}'
+run broker-approval block broker-order-guard.py "$(jcmd 'python trade.py --approval EXECUTION_APPROVED_HUMAN')"
+run broker-request-eq block broker-order-guard.py "$(jcmd 'curl --request=POST https://api.example/orders')"
+run broker-place-async block broker-order-guard.py "$(jcmd 'python broker.py place_order_async AAPL')"
+run broker-modify-id block broker-order-guard.py "$(jcmd 'python broker.py modify_order_by_id 7')"
+run broker-quote allow broker-order-guard.py "$(jcmd 'python broker.py quote AAPL')"
+run broker-status allow broker-order-guard.py "$(jcmd 'python broker.py account_status')"
+run broker-positions allow broker-order-guard.py "$(jcmd 'python broker.py positions')"
 
 # swarm-queue-guard
 run swarm-opencode block swarm-queue-guard.py "$(jcmd "opencode$(printf ' ')run brief.md")"

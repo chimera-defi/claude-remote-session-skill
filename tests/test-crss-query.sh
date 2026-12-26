@@ -25,7 +25,7 @@ Baseline 2026-12-01: prose is not a use row
 - 12-20 20:35Z beta task | beta reason | beta result |
 2026-12-20 21:00Z gamma task | gamma reason | gamma result |
 X
-cp "$T/fable.md" "$T/cfg/fable-ledger.md"
+cp "$T/fable.md" "$T/cfg/fable-usage.md"
 export CRSS_NOW=2026-12-21
 run "$C" fable --uses --since 12-19 --file "$T/fable.md"
 [ "$rc" = 0 ] || fail "fable since 12-19 exit $rc: $out"
@@ -43,6 +43,13 @@ lacks "fable alpha excluded" 'alpha task'
 run env CRSS_CONFIG="$T/cfg/crss.env" "$C" fable --uses --since 2026-12-20
 [ "$rc" = 0 ] || fail "fable default ledger exit $rc: $out"
 has "fable default ledger" 'beta task'
+mkdir -p "$T/alt"; cp "$T/cfg/crss.env" "$T/alt/crss.env"; cp "$T/fable.md" "$T/alt/fable-old.md"
+run env CRSS_CONFIG="$T/alt/crss.env" "$C" fable --uses --since 2026-12-20
+[ "$rc" = 0 ] || fail "fable renamed ledger exit $rc: $out"
+has "fable renamed ledger" 'fable-old.md:'
+cp "$T/fable.md" "$T/alt/fable-two.md"
+run env CRSS_CONFIG="$T/alt/crss.env" "$C" fable --uses --since 2026-12-20
+[ "$rc" = 1 ] || fail "fable two candidate ledgers exit $rc: $out"
 run "$C" fable --uses --since 12-99 --file "$T/fable.md"
 [ "$rc" = 2 ] || fail "fable bad date exit $rc"
 has "fable bad date msg" 'bad date'

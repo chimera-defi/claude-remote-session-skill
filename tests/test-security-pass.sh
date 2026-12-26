@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as d:
     assert rc("brief-format-lint.py", f'swarm add "{path}"') == 2
     assert rc("brief-format-lint.py", f'swarm add --id j1 "{path}"') == 2
 for cmd in ("python broker.py placeOrderAsync AAPL", "python broker.py placeOrderById 7"):
-    assert rc("ibkr-order-guard.py", cmd) == 2
+    assert rc("broker-order-guard.py", cmd) == 2
 for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\ill"):
     assert rc("pattern-kill-guard.py", cmd) == 2
 assert rc("commit-trailer-guard.py", "git --no-pager commit -m 'Claude-Session: abc'") == 2
