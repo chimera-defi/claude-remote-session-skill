@@ -78,7 +78,8 @@ known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }
 # session's state lock, and a lock or write failure is reported instead of being ignored.
 sed_env() { # NAME sed-args...: sed -i on NAME.env under its state lock
   local n=$1; shift
-  env_locked "$n" sed -i "$@" "$(envf "$n")"
+  env_locked "$n" sed -i "$@" "$(envf "$n")" || return 1
+  chmod 600 -- "$(envf "$n")" || true
 }
 rm_env() { # NAME file...: remove state files under the session's state lock
   local n=$1; shift
@@ -787,10 +788,10 @@ cmd_loop() {
       # resume once the conversation has a transcript; until then start it under SID, with the brief
       if [ -z "$first" ]; then
         a+=(--resume "$SID")
-        if [ -n "$BRIEF" ]; then sed_env "$n" '/^BRIEF=/d' || echo "crss: $n: could not clear BRIEF" >&2; rm -f "$BRIEF"; fi # brief is sent once
+        if [ -n "$BRIEF" ]; then sed_env "$n" '/^BRIEF=/d' || echo "crss: $n: could not clear BRIEF" >&2; rm -f -- "$BRIEF"; fi # brief is sent once
       else
         a+=(--session-id "$SID")
-        if [ -n "$BRIEF" ]; then a+=(-- "$(cat "$BRIEF")"); fi
+        if [ -n "$BRIEF" ]; then a+=(-- "$(cat -- "$BRIEF")"); fi
       fi
       # CRSS_CLAUDE may carry words
       rc=0
@@ -1145,7 +1146,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
   if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
-  if ! known "$n" 2>/dev/null || ! has_tmux "$n"; then
+  if valid_name "$n" && { ! known "$n" 2>/dev/null || ! has_tmux "$n"; }; then
     s=$(mailbox_successor "$n" || true)
     if [ -n "$s" ] && known "$s" 2>/dev/null && has_tmux "$s"; then
       echo "crss: $n is retired, sent to $s" >&2
