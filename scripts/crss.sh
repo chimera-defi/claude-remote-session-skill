@@ -719,7 +719,7 @@ suggest_push() {
   n=$(tm display-message -p -t "$TMUX_PANE" '#S'); n=${n#ah_}
   sid=$(jf "$in" session_id) # a claude -p started inside the session has its own id
   valid_name "$n" && [ -n "$sid" ] && [ "$sid" = "$(field "$n" sessionId)" ] || return 0
-  how=$(records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}") || { [ -f "$CRSS_PINNED" ] && pin_note "$n" >/dev/null; } || return 0
+  how=$(records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}") || { [ -f "$CRSS_PINNED" ] && [ -r "$CRSS_PINNED" ] && pin_note "$n" >/dev/null; } || return 0
   msg=$(records last "$f") && [ -n "$msg" ] || return 0
   [ "$(tail -n 15 <<<"$msg" | grep -cE '^[[:space:]>*_-]*[1-9][.)][[:space:]*_]')" -lt 2 ] || return 0 # it ends with its own choices
   stamp=$CRSS_STATE/$n.suggested; now=$(date +%s); h=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
