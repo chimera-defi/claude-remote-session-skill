@@ -1112,6 +1112,18 @@ def db_path_from_con(con):
     return Path(row[2]).resolve() if row and row[2] else None
 
 
+def remember_render(con, name, data):
+    digest = hashlib.sha256(data).hexdigest()
+    key = f"rendered_sha256:{name}"
+    previous = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    if previous and previous[0] != digest:
+        con.execute("INSERT OR IGNORE INTO meta VALUES (?,?)",
+                    (f"prior_render:{name}:{previous[0]}", "1"))
+    con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, digest))
+    con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
+                (f"rendered_text:{name}", data.decode("utf-8")))
+
+
 def publish(con, out, replaced, allow_append=False):
     """Write what con holds into out; call under render_locks.
 
@@ -1164,15 +1176,9 @@ def publish(con, out, replaced, allow_append=False):
     # Note what reached the source files, so a later build knows those edits are out.
     for n in names:
         if targets[n] == Path(meta[f"source_path:{n}"]).resolve():
-            con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
-                        (f"rendered_sha256:{n}", hashlib.sha256(data[n]).hexdigest()))
-            con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
-                        (f"rendered_text:{n}", data[n].decode("utf-8")))
+            remember_render(con, n, data[n])
         elif merged and n == "ASKS.md":
-            con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
-                        (f"rendered_sha256:{n}", hashlib.sha256(consumed).hexdigest()))
-            con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
-                        (f"rendered_text:{n}", consumed.decode("utf-8")))
+            remember_render(con, n, consumed)
     if db is not None:
         write_pending(db, token, [
             {"path": str(target),
@@ -1292,9 +1298,7 @@ def import_source_edits(con, name, meta):
     base_sha = meta.get(f"rendered_sha256:{name}", meta[f"source_sha256:{name}"])
     if digest == base_sha:
         return False
-    if (f"rendered_sha256:{name}" in meta
-            and meta[f"rendered_sha256:{name}"] != meta[f"source_sha256:{name}"]
-            and digest == meta[f"source_sha256:{name}"]):
+    if digest == meta[f"source_sha256:{name}"] or f"prior_render:{name}:{digest}" in meta:
         raise SystemExit(f"render: source {name} changed since build; nothing written. "
                          "Building again takes the file as it is and would lose this DB's edits that are not in it")
     base_text = meta.get(f"rendered_text:{name}", meta.get(f"source_text:{name}"))
@@ -1313,9 +1317,7 @@ def import_source_edits(con, name, meta):
     except UnicodeDecodeError:
         raise SystemExit(f"render: source {name} changed since build; it is not valid UTF-8")
     reimport_text(con, name, merged_text, meta)
-    con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"rendered_sha256:{name}", digest))
-    con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
-                (f"rendered_text:{name}", src.decode("utf-8")))
+    remember_render(con, name, src)
     return True
 
 
