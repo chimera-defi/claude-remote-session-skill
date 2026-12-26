@@ -60,7 +60,7 @@ snap() { (cd "$G" && stat -c '%n %a' -- *.py && cat -- *.py); }
 before=$(snap)
 if bash "$ROOT/scripts/install.sh" --check > "$TMP/g1" 2> "$TMP/g1.err"; then fail "check exits nonzero on guard changes"; fi
 grep -q '^same guards/_hook.py$' "$TMP/g1" || fail "same guard (check)"
-grep -q '^UPDATED guards/commit-trailer-guard.py (backup ' "$TMP/g1" || fail "drift prints UPDATED with backup path (check)"
+grep -q "^UPDATE guards/commit-trailer-guard.py (backup " "$TMP/g1" || fail "drift listed with its backup path (check)"
 grep -q '^EXTRA guards/live-only.py$' "$TMP/g1" || fail "live-only guard reported (check)"
 grep -q '^LIVE-PATCH guards/wide-search-guard.py$' "$TMP/g1" || fail "live patch reported (check)"
 [[ $(snap) == "$before" ]] || fail "check writes nothing"

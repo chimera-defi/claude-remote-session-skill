@@ -4,7 +4,7 @@
 #   scripts/install.sh            check: print same/UPDATE/NEW (+ diff), exit 1 if anything differs
 #   scripts/install.sh --apply    install what differs; units -> daemon-reload only
 # hooks/guards installs like any other deployable once tested, reviewed and merged: a live guard that
-# differs is backed up dated under the crss state folder and updated (UPDATED guards/NAME (backup PATH));
+# differs is backed up dated under the crss state folder and updated (UPDATE, or UPDATED once done, guards/NAME (backup PATH));
 # ABSENT (also needs a settings.json entry) and live-only EXTRA stay report-only; a live-only patch prints
 # LIVE-PATCH guards/NAME and exits 1 in both modes. Check mode writes nothing.
 # Overrides for tests: CRSS_BIN_DIR, CRSS_UNIT_DIR, CRSS_CLAUDE_DIR, CRSS_INSTALL_ANY_REF=1.
@@ -59,41 +59,32 @@ one() {  # source target mode
   fi
   return 0
 }
-report_guards() {  # safety hooks for every session: installed like any other deployable once the change is
-  # tested, reviewed and merged; a live-only patch is refused until it is landed in the repo
-  local src=$ROOT/hooks/guards dst=$CLAUDE_DIR/hooks/guards f n drift=0 livepatch=0
-  local state="${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}"
-  local base; base=$(git -C "$ROOT" rev-parse --verify -q origin/main 2>/dev/null) || base=$(git -C "$ROOT" rev-parse --verify -q main)
-  local bkroot; bkroot="$state/guards-backup/$(date +%Y%m%d-%H%M%S)"
+guards() {  # update a live guard only when its content is a version this repo had; anything else is somebody's own patch
+  local src=$ROOT/hooks/guards dst=$CLAUDE_DIR/hooks/guards f n base past bk verb=UPDATE
+  bk=${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}/guards-backup/$(date +%Y%m%d-%H%M%S)
+  (( ! apply )) || verb=UPDATED
+  base=$(git -C "$ROOT" rev-parse -q --verify origin/main) || base=HEAD
   for f in "$src"/*.py; do
     n=${f##*/}
-    if [[ ! -e $dst/$n ]]; then printf 'ABSENT guards/%s\n' "$n"; continue; fi  # report-only: also needs a settings.json entry, never installed here
+    if [[ ! -e $dst/$n ]]; then printf 'ABSENT guards/%s\n' "$n"; continue; fi
     if cmp -s -- "$f" "$dst/$n"; then printf 'same guards/%s\n' "$n"; continue; fi
-    local liveblob pastb c b
-    liveblob=$(git hash-object -- "$dst/$n" 2>/dev/null || true)
-    pastb=''
-    while read -r c; do b=$(git -C "$ROOT" rev-parse -q --verify "$c:hooks/guards/$n" 2>/dev/null) || continue; pastb+="$b"$'\n'; done < <(git -C "$ROOT" rev-list "$base" -- "hooks/guards/$n" 2>/dev/null)
-    if [[ -n $liveblob ]] && ! grep -qxF -- "$liveblob" <<<"$pastb"; then
-      printf 'LIVE-PATCH guards/%s\n' "$n"; livepatch=$((livepatch + 1)); continue
+    past=$(git -C "$ROOT" rev-list --objects "$base" -- "hooks/guards/$n")
+    if ! grep -q "^$(git hash-object --no-filters -- "$dst/$n") " <<<"$past"; then
+      printf 'LIVE-PATCH guards/%s\n' "$n"; diff -u -- "$dst/$n" "$f" || true; guards_refused=1; continue
     fi
-    local curmode mode; curmode=$(stat -c %a -- "$dst/$n" 2>/dev/null || true); mode=755
-    [[ $curmode == 755 || -z $curmode ]] || mode=$curmode
-    printf 'UPDATED guards/%s (backup %s/%s)\n' "$n" "$bkroot" "$n"
+    printf '%s guards/%s (backup %s)\n' "$verb" "$n" "$bk/$n"
     diff -u -- "$dst/$n" "$f" || true
-    drift=$((drift + 1)); differs=1
+    differs=1
     if (( apply )); then
-      mkdir -p -- "$bkroot"
-      cp -p -- "$dst/$n" "$bkroot/$n"
-      [[ -L $dst/$n ]] && rm -f -- "$dst/$n"
-      install -D -m "$mode" -- "$f" "$dst/$n"
+      mkdir -p -- "$bk"; cp -p -- "$dst/$n" "$bk/$n"
+      install -m "$(stat -Lc %a -- "$dst/$n")" -- "$f" "$dst/$n.new.$$"; mv -f -- "$dst/$n.new.$$" "$dst/$n"  # never half-written: every session runs it
     fi
   done
   for f in "$dst"/*.py; do
     n=${f##*/}
-    [[ -e $src/$n ]] || printf 'EXTRA guards/%s\n' "$n"  # report-only: live-only file, never installed or removed here
+    [[ ! -e $f || -e $src/$n ]] || printf 'EXTRA guards/%s\n' "$n"
   done
-  if (( drift )); then echo "hooks/guards: $drift live file(s) updated from the repo" >&2; fi
-  if (( livepatch )); then echo "hooks/guards: live-only patch above; land it in the repo first" >&2; guards_refused=1; fi
+  if (( guards_refused )); then echo "hooks/guards: LIVE-PATCH files have changes this repo never had and were left alone; land them in the repo first" >&2; fi
 }
 cmd_link() {  # .claude/commands/create-session.md symlink
   local dst=$CLAUDE_DIR/commands/create-session.md src=$ROOT/.claude/commands/create-session.md
@@ -142,7 +133,7 @@ shopt -s nullglob
 for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done
 for f in "$ROOT"/agents/*.md; do one "$f" "$CLAUDE_DIR/agents/${f##*/}" 644; done
 cmd_link
-report_guards
+guards
 if (( apply && units_changed )) && command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload
 fi
