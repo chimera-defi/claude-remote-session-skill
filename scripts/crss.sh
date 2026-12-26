@@ -691,7 +691,7 @@ cmd_peek() { # exit 2 when there is no such session
 # suggest NAME [N]: likely next replies, for sessions where Claude Code draws none itself (Haiku, Codex)
 cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
   local n=${1:-} k=${2:-3} f='' msg h
-  if [ "$*" = --push ]; then case ${CRSS_SUGGEST:-0} in haiku | codex) suggest_push >/dev/null 2>&1 || true ;; esac; return 0; fi
+  if [ "$*" = --push ]; then case ${CRSS_SUGGEST:-0} in haiku | codex) (suggest_push) >/dev/null 2>&1 || true ;; esac; return 0; fi
   case ${CRSS_SUGGEST:-0} in
     haiku | codex) ;;
     0) echo "crss: suggest is off: set CRSS_SUGGEST=haiku (or codex) in $cfg" >&2; return 2 ;;
@@ -715,16 +715,17 @@ cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
 suggest_push() {
   local in n sid f how msg h r stamp now
   [ -n "${CRSS_SUGGEST_PUSH:-}" ] && [ -n "${TMUX_PANE:-}" ] && in=$(cat) && f=$(jf "$in" transcript_path) && [ -f "$f" ] || return 0
+  sleep "${CRSS_SUGGEST_WAIT:-10}" # another Stop hook may send the turn on, or a reply may already be there
   n=$(tm display-message -p -t "$TMUX_PANE" '#S'); n=${n#ah_}
   sid=$(jf "$in" session_id) # a claude -p started inside the session has its own id
   valid_name "$n" && [ -n "$sid" ] && [ "$sid" = "$(field "$n" sessionId)" ] || return 0
-  how=$(records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}") || pin_note "$n" >/dev/null || return 0
-  sleep "${CRSS_SUGGEST_WAIT:-10}" # another Stop hook may send the turn on, or a reply may already be there
+  how=$(records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}") || { [ -f "$CRSS_PINNED" ] && pin_note "$n" >/dev/null; } || return 0
   msg=$(records last "$f") && [ -n "$msg" ] || return 0
   [ "$(tail -n 15 <<<"$msg" | grep -cE '^[[:space:]>*_-]*[1-9][.)][[:space:]*_]')" -lt 2 ] || return 0 # it ends with its own choices
-  stamp=$CRSS_STATE/$n.suggested; now=$(date +%s)
+  stamp=$CRSS_STATE/$n.suggested; now=$(date +%s); h=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
+  [ "$h" != "$(cat "$stamp" 2>/dev/null)" ] || return 0 # a turn that stopped twice
   [ "$how" = turn ] || [ $((now - $(stat -c %Y "$stamp" 2>/dev/null || echo 0))) -ge $((${CRSS_SUGGEST_GAP_MIN:-10} * 60)) ] || return 0
-  : >"$stamp"
+  echo "$h" >"$stamp"
   h=$(helper suggest-next); mapfile -t r < <(python3 "$h" --lane "$CRSS_SUGGEST" <<<"$msg")
   [ ${#r[@]} -ge 2 ] || return 0
   read -ra h <<<"$CRSS_SUGGEST_PUSH"

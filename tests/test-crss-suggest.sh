@@ -45,19 +45,24 @@ prompt typed "$now"; say p1 '"end_turn"' text text "Done, not pushed."
 push; check "--push: a session nobody opened: nothing" [ "$rc/$out/$got" = 0// ]
 prompt queued "$now" "$app"; say p2 '"end_turn"' text text "Done, not pushed."
 push; check "--push: his prompt from the app: three choices, no output" [ "$rc/$out/$got" = "0//$want" ]
-push; check "--push: again, his prompt started the turn: no gap" [ "$got" = "$want" ]
+push; check "--push: the same turn stopping twice: one send" [ "$rc/$got" = 0/ ]
+prompt queued "$now" "$app"; say p2b '"end_turn"' text text "Done, not pushed."
+push; check "--push: his next prompt: no gap" [ "$got" = "$want" ]
+say p2c '"end_turn"' text text "Done, not pushed."
 push other-id; check "--push: a claude -p inside the session: nothing" [ "$rc/$got" = 0/ ]
 CRSS_SUGGEST=0 push; check "--push: suggestions off: nothing" [ "$rc/$got" = 0/ ]
 CRSS_SUGGEST_PUSH='' push; check "--push: no command set: nothing" [ "$rc/$got" = 0/ ]
 prompt typed "$now"; say p3 '"end_turn"' text text "Done, not pushed."
-push; check "--push: open, another prompt since: held by the gap" [ "$got" = "" ]
+CRSS_SUGGEST_GAP_MIN=08 push; check "--push: open, another prompt since: held by the gap" [ "$rc/$got" = 0/ ]
 CRSS_SUGGEST_GAP_MIN=0 push; check "--push: and sent after it" [ "$got" = "$want" ]
 say p4 '"end_turn"' text text 'Which one?\n1. Push it\n2. Wait\n\ncleaned up: none'
 CRSS_SUGGEST_GAP_MIN=0 push; check "--push: the answer has its own choices: nothing" [ "$got" = "" ]
 prompt queued "$now" "$app"; push; check "--push: a new turn began: nothing" [ "$rc/$got" = 0/ ]
 prompt queued 2020-01-01T00:00:00.000Z "$app"; say p5 '"end_turn"' text text "Done, not pushed."
 CRSS_SUGGEST_GAP_MIN=0 push; check "--push: his prompt is old: nothing" [ "$got" = "" ]
+mkdir "$T/pins"; CRSS_PINNED=$T/pins CRSS_SUGGEST_GAP_MIN=0 push; check "--push: a pin file that cannot be read pins nothing here" [ "$got" = "" ]
 "$C" pin s1 >/dev/null; CRSS_SUGGEST_GAP_MIN=0 push; check "--push: pinned: sent" [ "$got" = "$want" ]
-printf '#!/bin/sh\nexit 1\n' >"$T/fake/push"; CRSS_SUGGEST_GAP_MIN=0 push; check "--push: a failing command still exits 0" [ "$rc/$out" = 0/ ]
+printf '#!/bin/sh\nexit 1\n' >"$T/fake/push"; say p6 '"end_turn"' text text "Done, not pushed."
+CRSS_SUGGEST_GAP_MIN=0 push; check "--push: a failing command still exits 0" [ "$rc/$out" = 0/ ]
 [ "$F" = 0 ] && echo "ALL PASS"
 exit "$F"
