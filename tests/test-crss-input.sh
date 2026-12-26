@@ -37,7 +37,7 @@ out=$(CRSS_BIN="$C" "$T/bin/new-session" work --alias 2>&1); check "new-session:
 out=$(CRSS_BIN="$C" "$T/bin/new-session" work --alias Foo --dry-run 2>&1); check "new-session: --alias with a value is still accepted" bash -c '[[ $1 == SESSION=ah_foo-* ]]' _ "$out"
 
 mkdir -p "$T/home2/.claude/sessions"
-printf '#!/bin/sh\ncase "$1" in has-session) exit 0 ;; display-message) printf "%%s\\n" "$FAKE_PANE_PID" ;; *) exit 0 ;; esac\n' >"$T/tm"
+printf '#!/bin/sh\ncase "$1" in has-session) exit 0 ;; list-sessions) echo ah_s ;; display-message) printf "%%s\\n" "$FAKE_PANE_PID" ;; *) exit 0 ;; esac\n' >"$T/tm"
 chmod +x "$T/tm"
 sleep 30 & PANE=$!
 printf 'DIR=%q\nSID=00000000-0000-4000-8000-000000000001\nARGS=()\nENVS=()\n' "$T" >"$T/state/s.env"

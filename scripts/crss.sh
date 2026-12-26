@@ -176,12 +176,6 @@ tpath_of() { # SID
   if [ -n "$TPIDX" ]; then printf '%s\n' "${TPATHS[$1]:-}"; return 0; fi
   transcript_of "$1"
 }
-title_for_sid() { # SID [fallback]
-  local t='' f=${2:-}
-  if [ -n "$1" ]; then t=${TTITLE[$1]:-}; fi
-  if [ -z "$t" ]; then t=${f//[[:cntrl:]]/ }; fi
-  printf '%s\n' "$t"
-}
 index_paths() { # SID...
   local k s v
   TPATHS=(); TTITLE=(); BYNAMES=(); TPIDX=1
@@ -349,15 +343,8 @@ title_file() { # FILE [FALLBACK]
 title_of() { # NAME [session id]; with or without an env file
   local SID='' TITLE='' f=''
   if [ -f "$(envf "$1")" ]; then load "$1"; else SID=${2-$(field "$1" sessionId)}; fi
-  if [ -n "$TPIDX" ]; then title_for_sid "$SID" "$TITLE"; return 0; fi
   [ -z "$SID" ] || f=$(tpath_of "$SID")
   title_file "$f" "$TITLE"
-}
-by_of() { # recorded caller: a crss session's NAME, else a transcript title, else the raw value
-  local t; [ -n "$1" ] || return 0
-  t=${BYNAMES[$1]:-}
-  if [ -n "$t" ]; then printf '%s\n' "$t"; return 0; fi
-  t=$(title_of - "$1"); printf '%s\n' "${t:-$1}"
 }
 flat() { printf '%s' "${1//[[:cntrl:]]/ }"; }
 paste_lock() { # NAME CMD [ARG...]: run CMD with the per-session paste lock held
@@ -909,7 +896,9 @@ cmd_ls() {
   row() { # NAME DIR BY TITLE MARK: one row, its transcript path and titles still to be looked up; uses st v x SID
     [ -z "${SID:-$x}" ] || qsids+=("${SID:-$x}")
     [ -z "$3" ] || qsids+=("$3")
-    pend+=("$1$US$(flat "$st")$US$(flat "${v:--}")$US$(flat "${SID:-${x:--}}")$US$(flat "$2")$US$(flat "$3")$US$(flat "$4")$US$5")
+    local f l=''
+    for f in "$1" "$st" "${v:--}" "${SID:-${x:--}}" "${@:2}"; do l+=${f//[[:cntrl:]]/ }$US; done
+    pend+=("$l")
   }
   live_row() { # NAME: st v x from its live record
     st='' v='' x=''; r=$(rec "$1")
@@ -936,7 +925,8 @@ cmd_ls() {
   for r in "${pend[@]}"; do
     IFS=$US read -r n st v x d by title mark <<<"$r"
     if [ "$st" = shell ]; then st=$(status_of "$n" '' "$st" "$x"); fi
-    rows+="$n	${st:-?}	$v	$x	$d	@$(flat "$(by_of "$by")")	$(flat "$(title_for_sid "$x" "$title")")	$mark"$'\n'
+    by=${BYNAMES[${by:--}]:-${TTITLE[${by:--}]:-$by}} # who spawned it: a crss session's NAME, else a transcript title, else the raw value
+    rows+="$n	${st:-?}	$v	$x	$d	@$by	${TTITLE[$x]:-$title}	$mark"$'\n'
   done
   [ -z "$all" ] || orows=$(others "$hrs" "$tmp" "$(cut -f4 <<<"$rows" | tr '\n' ' ')")
   if [ -n "$json" ]; then
