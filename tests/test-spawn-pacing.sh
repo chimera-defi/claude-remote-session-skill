@@ -39,9 +39,11 @@ timeout 2 env CRSS_SPAWN_GAP=0 "$C" spawn p6 "$T/work" >/dev/null 2>&1
 check "spawn: CRSS_SPAWN_GAP=0 does not wait" [ $? = 0 ]
 
 # A stamp from the future (the clock moved) or an unreadable number must not hold a spawn.
+i=0
 for stamp in $(($(ns) + 3600000000000)) 9999999999999999999 0000000000000000008; do
+  i=$((i + 1)) # not the stamp's last digits: the clock can end in the same ones
   printf '%s\n' "$stamp" >"$CRSS_STATE/.spawn-last"
-  timeout 10 env CRSS_SPAWN_GAP=1 "$C" spawn "f${stamp: -2}" "$T/work" >/dev/null 2>&1
+  timeout 10 env CRSS_SPAWN_GAP=1 "$C" spawn "f$i" "$T/work" >/dev/null 2>&1
   check "spawn: stamp $stamp does not hold the spawn" [ $? = 0 ]
 done
 
