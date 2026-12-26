@@ -427,13 +427,42 @@ run note 1 x --db "$D/absent"; chk "edit on a missing DB" 1 "no completed build"
 [ ! -e "$D/absent" ] || { echo "FAIL edit created a DB"; fail=1; }
 
 for name in ASKS.md OPERATOR_TODO.md; do
-  fresh e6; echo "appended elsewhere" >>"$D/$name"; before=$(state)
+  fresh e6; echo "appended elsewhere" >>"$D/$name"
   for c in "note 1 x" "close 1 --receipt bus:1" "add x"; do
     # shellcheck disable=SC2086
-    ed $c; chk "$c over a changed $name" 1 "changed since build"
+    ed $c
+    case "$c" in note*) want="noted 1";; close*) want="closed 1";; add*) want="940";; esac
+    chk "$c over a changed $name" 0 "$want"
   done
-  same "source changed ($name)"
+  grep -qF "appended elsewhere" "$D/$name" || { echo "FAIL direct append lost ($name)"; fail=1; }
+  grep -qF "[$TODAY: x]" "$D/ASKS.md" || { echo "FAIL note lost beside append ($name)"; fail=1; }
+  grep -qF "CLOSED RECEIPT: bus:1" "$D/ASKS.md" || { echo "FAIL close lost beside append ($name)"; fail=1; }
+  grep -qE "^\| 940 \|" "$D/ASKS.md" || { echo "FAIL add lost beside append ($name)"; fail=1; }
 done
+
+# A direct markdown edit is imported before each edit command, not refused or lost.
+fresh d1; sed -i 's/plain open/edited in markdown/' "$D/ASKS.md"
+ed note 100 "after direct edit"; chk "note after a direct row edit" 0 "noted 100"
+grep -q '^| 1 | 12-01 | edited in markdown |' "$D/ASKS.md" || { echo "FAIL direct row edit lost by note"; fail=1; }
+grep -qF "after direct edit" "$D/ASKS.md" || { echo "FAIL note lost after direct edit"; fail=1; }
+fresh d2; printf '| 102 | 12-02 | second open | rook | us | OPEN | e | - |\n' >>"$D/ASKS.md"
+run build --ledger "$D" --db "$D/db"; chk "build with second open row" 0 "asks 10"
+sed -i 's/^| 102 | 12-02 | second open | rook | us | OPEN |/| 102 | 12-02 | second open | rook | us | CLOSED RECEIPT: bus:5 |/' "$D/ASKS.md"
+ed close 1 --receipt bus:6; chk "close after a direct close edit" 0 "closed 1"
+grep -q '^| 102 |.*CLOSED RECEIPT: bus:5' "$D/ASKS.md" || { echo "FAIL direct close lost"; fail=1; }
+grep -q '^| 1 |.*CLOSED RECEIPT: bus:6' "$D/ASKS.md" || { echo "FAIL asks close lost"; fail=1; }
+fresh d3; printf '| 9999 | 12-09 | appended row | a | us | OPEN | e | - |\n' >>"$D/ASKS.md"
+ed add "added row"; chk "add after an appended row" 0 "10000"
+grep -q '^| 9999 | 12-09 | appended row |' "$D/ASKS.md" || { echo "FAIL appended row lost by add"; fail=1; }
+grep -q '^| 10000 |' "$D/ASKS.md" || { echo "FAIL added row missing after append"; fail=1; }
+eq "appended and added ids distinct" "$(grep -cE '^\| (9999|10000) \|' "$D/ASKS.md")" 2
+fresh d4; printf '\n- [ ] direct todo line\n' >>"$D/OPERATOR_TODO.md"
+printf '| 99 | 12-09 | direct repeats row | all | card | code | 01-02 | - | FIXED | none |\n' >>"$L/operator-repeats.md"
+cp "$L/operator-repeats.md" "$D/operator-repeats.md"
+run note 1 "after direct edits" --db "$D/db"; chk "note after todo and repeats edits" 0 "noted 1"
+grep -qF -- '- [ ] direct todo line' "$D/OPERATOR_TODO.md" || { echo "FAIL direct todo edit lost"; fail=1; }
+grep -qF 'direct repeats row' "$D/operator-repeats.md" || { echo "FAIL direct repeats edit lost"; fail=1; }
+grep -qF "[$TODAY: after direct edits]" "$D/ASKS.md" || { echo "FAIL note lost after direct edits"; fail=1; }
 
 # A missing source is a changed source, also on a DB that was never rendered.
 for name in ASKS.md OPERATOR_TODO.md; do
@@ -1074,21 +1103,20 @@ X
 }
 export RSI_LEDGER_LOCK_TIMEOUT=10
 
-# A DB repeats edit needs the lock: the row appended while note waits is not lost.
+# A DB repeats edit waits for the lock; the row appended while note waits merges, not lost.
 LR=$T/lr1; mkrep "$LR"; editrep "$LR/db" "pending lock edit"
-beforeasks=$(sum "$LR/led/ASKS.md")
 : >>"$RSI_LEDGER_LOCK"; exec 9>>"$RSI_LEDGER_LOCK"; flock 9
 ASKS_OPEN_BIN=$STUB timeout 60 python3 "$A" note 1 "locked out" --db "$LR/db" >"$LR/log" 2>&1 9<&- & pid=$!
 sleep 2
 echo "| 2 | other writer row. | 1 | all | card | code | 01-02 | - | FIXED | none |" >>"$LR/rep/operator-repeats.md"
 exec 9<&-
 wait "$pid"; RC=$?; OUT=$(cat "$LR/log")
-[ "$RC" != 0 ] || { echo "FAIL note over an edited repeats accepted the awaited write"; fail=1; }
-grep -qF "source operator-repeats.md changed since build" "$LR/log" || { echo "FAIL lost-row refusal: $OUT"; fail=1; }
+chk "note over an edited repeats merges the awaited write" 0 "noted 1"
+grep -qF "pending lock edit" "$LR/rep/operator-repeats.md" || { echo "FAIL DB repeats edit lost: $OUT"; fail=1; }
 grep -qF "other writer row" "$LR/rep/operator-repeats.md" || { echo "FAIL other writer row lost"; fail=1; }
-eq "refused edit leaves ASKS.md" "$(sum "$LR/led/ASKS.md")" "$beforeasks"
-eq "refused edit leaves DB" "$(q "$LR/db" "select count(*) from asks where words like '%locked out%'")" 0
-[ ! -e "$LR/db-render-pending.json" ] || { echo "FAIL lost-row refusal left a journal"; fail=1; }
+grep -qF "locked out" "$LR/led/ASKS.md" || { echo "FAIL note lost beside repeats merge"; fail=1; }
+eq "merged repeats edit kept in DB" "$(q "$LR/db" "select count(*) from asks where words like '%locked out%'")" 1
+[ ! -e "$LR/db-render-pending.json" ] || { echo "FAIL repeats merge left a journal"; fail=1; }
 
 # A plain note needs no repeats lock: it lands and the other writer's row stays.
 LR=$T/lr2; mkrep "$LR"

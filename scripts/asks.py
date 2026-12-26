@@ -1242,6 +1242,83 @@ def cmd_render(args):
 SKIP = object()
 
 
+def reimport_text(con, name, text, meta):
+    """Replace one file's rows in con with text, keeping its source metadata."""
+    keep = {k: meta.get(k) for k in
+            (f"source_path:{name}", f"source_sha256:{name}", f"source_text:{name}")}
+    if name == "ASKS.md":
+        con.execute("DELETE FROM asks")
+    elif name == "OPERATOR_TODO.md":
+        con.execute("DELETE FROM todo")
+    elif name == REPEATS:
+        con.execute("DELETE FROM repeats")
+    con.execute("DELETE FROM legacy WHERE source=?", (name,))
+    for key in keep:
+        con.execute("DELETE FROM meta WHERE key=?", (key,))
+    with tempfile.TemporaryDirectory(prefix="asksdb-") as d:
+        path = Path(d) / name
+        path.write_bytes(text.encode("utf-8"))
+        if name == "ASKS.md":
+            import_asks(con, path)
+        elif name == "OPERATOR_TODO.md":
+            import_todo(con, path)
+        else:
+            import_repeats(con, path)
+    for key, value in keep.items():
+        if value is None:
+            con.execute("DELETE FROM meta WHERE key=?", (key,))
+        else:
+            con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, value))
+
+
+def import_source_edits(con, name, meta):
+    """Absorb direct markdown edits to one source into con.
+
+    Merges the source against the last built/rendered text and the DB's own pending
+    text, refusing a revert to the built bytes or edits that overlap. On import the
+    rendered snapshot is pinned to the bytes now on disk so publish accepts them.
+    Returns True when the source was imported.
+    """
+    if f"source_path:{name}" not in meta or f"source_sha256:{name}" not in meta:
+        return False
+    source = Path(meta[f"source_path:{name}"])
+    if source.is_symlink():
+        return False
+    try:
+        src = source.read_bytes()
+    except OSError:
+        return False
+    digest = hashlib.sha256(src).hexdigest()
+    base_sha = meta.get(f"rendered_sha256:{name}", meta[f"source_sha256:{name}"])
+    if digest == base_sha:
+        return False
+    if (f"rendered_sha256:{name}" in meta
+            and meta[f"rendered_sha256:{name}"] != meta[f"source_sha256:{name}"]
+            and digest == meta[f"source_sha256:{name}"]):
+        raise SystemExit(f"render: source {name} changed since build; nothing written. "
+                         "Building again takes the file as it is and would lose this DB's edits that are not in it")
+    base_text = meta.get(f"rendered_text:{name}", meta.get(f"source_text:{name}"))
+    if base_text is None:
+        return False
+    if name == "ASKS.md" and status_edits(con, meta):
+        apply_status_edits(con, meta)
+    ours = file_text(con, name)
+    try:
+        merged = merge_bytes(base_text.encode("utf-8"), ours.encode("utf-8"), src)
+    except ValueError:
+        raise SystemExit(f"render: source {name} changed since build with edits overlapping the "
+                         "database; nothing written. Reconcile them by hand and build again")
+    try:
+        merged_text = merged.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SystemExit(f"render: source {name} changed since build; it is not valid UTF-8")
+    reimport_text(con, name, merged_text, meta)
+    con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"rendered_sha256:{name}", digest))
+    con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",
+                (f"rendered_text:{name}", src.decode("utf-8")))
+    return True
+
+
 def edit_and_render(db, cmd, change):
     """change(con) and the re-render of the source files: both happen or neither does."""
     if Path(db).is_symlink():
@@ -1264,6 +1341,10 @@ def edit_and_render(db, cmd, change):
                 replaced = []
                 con.execute("BEGIN IMMEDIATE")
                 try:
+                    meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
+                    imported = [name for name in FILES if import_source_edits(con, name, meta)]
+                    if imported:
+                        print(f"{cmd}: imported edits from {', '.join(imported)}")
                     result = change(con)
                     if result is SKIP:
                         con.execute("ROLLBACK")
