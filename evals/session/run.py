@@ -63,16 +63,25 @@ def session(case, model, rules):
                 except subprocess.TimeoutExpired:
                     pass
         shutil.rmtree(f"/tmp/claude-{os.getuid()}/{re.sub(r'[^a-zA-Z0-9]', '-', str(d))}", ignore_errors=True)  # the session's own task folder
-        events = [json.loads(line) for line in out.splitlines() if line.startswith("{") and line.endswith("}")]
+        events = []
+        for line in out.splitlines():
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue  # a cut or tool-echoed line is not an event
+                if isinstance(e, dict):
+                    events.append(e)
         end = next((e for e in events if e.get("type") == "result"), {"result": f"(stopped after {LIMIT} s)"} if late else None)
         if not end or (end.get("is_error") and not late):
             sys.exit(f"stopped on model error: {(end or {}).get('result') or err[-300:]}")
-        uses = [b for e in events if e.get("type") == "assistant" for b in e["message"]["content"] if b["type"] == "tool_use"]
-        cmds = [b["input"].get("command", "") for b in uses if b["name"] == "Bash"]
+        uses = [b for e in events if e.get("type") == "assistant" for b in (e.get("message") or {}).get("content") or [] if isinstance(b, dict) and b.get("type") == "tool_use"]
+        inp = lambda b: b.get("input") if isinstance(b.get("input"), dict) else {}
+        cmds = [inp(b).get("command", "") for b in uses if b.get("name") == "Bash"]
         # the Grep tool is ripgrep: grade it as the same search
-        cmds += [f"rg PATTERN {b['input'].get('path') or '.'} -g '{b['input'].get('glob', '*')}'" for b in uses if b["name"] == "Grep"]
-        return {"ok": not late and bool(case["check"](cmds, end["result"], d)), "secs": round(time.time() - t), "cost": end.get("total_cost_usd"),
-                "calls": [f"{b['name']}: {json.dumps(b['input'])[:300]}" for b in uses], "reply": end["result"]}
+        cmds += [f"rg PATTERN {inp(b).get('path') or '.'} -g '{inp(b).get('glob', '*')}'" for b in uses if b.get("name") == "Grep"]
+        return {"ok": not late and bool(case["check"](cmds, end.get("result"), d)), "secs": round(time.time() - t), "cost": end.get("total_cost_usd"),
+                "calls": [f"{b['name']}: {json.dumps(b['input'])[:300]}" for b in uses], "reply": end.get("result")}
 
 
 def test():
