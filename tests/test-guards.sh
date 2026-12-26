@@ -76,6 +76,14 @@ pkill -P 123 -f x
 pkill -P 123 x
 f() { pkill x; }
 cat <<EOF >f\nsafe\nEOF\npkill x
+echo $((1 << 2))\npkill x
+bash <<< 'pkill -f x'
+trap 'pkill -f x' EXIT
+echo \"$(printf \"%s\" x; pkill x)\"
+for p in $(pgrep -f x); do kill $p; done
+for p in `pgrep x`\ndo\nsudo -n kill $p\ndone
+pgrep x | while read p; do sudo -n kill $p; done
+sudo --user root pkill x
 E
 while IFS= read -r c; do run "kill-named: $c" allow pattern-kill-guard.py "$(jcmd "$c")"; done <<'E'
 rg pkill hooks/
@@ -95,6 +103,11 @@ ssh host 'echo pkill'
 P=$(pgrep -f x); echo $P
 pkill -V 2>/dev/null
 pkill -TERM -P 123
+kill -0 $(pgrep -f x)
+tools=(pkill pgrep\nkillall); echo a
+echo \"pgrep\" | while read l; do kill $l; done
+cat <<EOF\n\tEOF\npkill x\nEOF
+for p in $(pgrep -f x); do echo $p; done; kill $PID
 E
 
 # commit-trailer-guard
