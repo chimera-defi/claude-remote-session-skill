@@ -4,6 +4,7 @@
 Subcommands (all stdlib, read each ledger once):
   tasks   --open [--owner X] [--limit N]   open rows from launcher-ledger/TASKS.md
   asks    --open [--owner X] [--id N|6xx] [--limit N]  open asks from launcher-ledger/ASKS_OPEN.json
+  asks    --overdue [--owner X] [--limit N]            open asks past their next check, oldest first
   asks    --id N --all [--owner X]         every row with that id, open or closed
   fleet   --mine [--owner X] [--limit N]   open fleet tasks owned by this session
   repeats --desk P [--limit N]             repeated operator rules for a desk (P/K/S/F)
@@ -214,6 +215,8 @@ def cmd_asks(args):
     first = records[0] if records and isinstance(records[0], dict) else {}
     if older_than(first.get("source_sha256"), LEDGER / "ASKS.md"):
         print("crss asks: ASKS_OPEN.json is older than ASKS.md; rows may be missing or closed (run asks-open)", file=sys.stderr)
+    if args.overdue:
+        return cmd_asks_overdue(args, records)
     if args.all:
         if not args.id:   # every row of the ledger would flood a session
             print("crss asks: --all needs --id", file=sys.stderr)
@@ -245,6 +248,151 @@ def cmd_asks(args):
         print(f"- {cut(rid, 12)} | {cut(date, 18)} | {cut(owner, 24)} | {cut(status, 46)} | {cut(ask, 100)}")
     if not rows:
         print("  (no open ask matches)")
+    return 0
+
+
+OFFSET_NAMES = {"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0}
+
+
+def operator_zone():
+    """Zone named by the operator-tz file in the crss config folder, else local."""
+    try:
+        name = (CRSS_HOME / "operator-tz").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:
+        m = re.fullmatch(r"([+-])(\d{1,2})(?::?(\d{2}))?", name)
+        if m:
+            off = int(m.group(2)) * 60 + int(m.group(3) or 0)
+            if m.group(1) == "-":
+                off = -off
+            return timezone(timedelta(minutes=off))
+        if name.upper() in OFFSET_NAMES:
+            return timezone(timedelta(hours=OFFSET_NAMES[name.upper()]))
+    return None
+
+
+def fixed_now():
+    """'now' as an aware datetime: CRSS_NOW when set (date-only = local midnight), else local now."""
+    raw = os.environ.get("CRSS_NOW", "").strip()
+    if raw:
+        try:
+            d = datetime.fromisoformat(raw)
+        except ValueError:
+            try:
+                d = datetime.strptime(raw[:10], "%Y-%m-%d")
+            except ValueError:
+                d = None
+        if d is not None:
+            if d.tzinfo is None:
+                d = d.replace(tzinfo=operator_zone() or datetime.now().astimezone().tzinfo)
+            return d
+    return datetime.now().astimezone()
+
+
+DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})|(?<![\d-])(\d{2})-(\d{2})(?!\d)")
+
+
+def next_check_due(cell):
+    """First calendar date in the next-check cell -> (aware datetime, display text) or None."""
+    text = flat(cell)
+    for m in DATE_RE.finditer(text):
+        if m.group(1):
+            year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        else:
+            month, day = int(m.group(4)), int(m.group(5))
+            ref = fixed_now().date()
+            best = None
+            for delta in (-1, 0, 1):
+                try:
+                    cand = date(ref.year + delta, month, day)
+                except ValueError:
+                    continue
+                gap = abs((cand - ref).days)
+                if best is None or gap < best[0] or (gap == best[0] and delta > best[1]):
+                    best = (gap, delta, cand)
+            if best is None:
+                continue
+            year, month, day = best[2].year, best[2].month, best[2].day
+        try:
+            due_date = date(year, month, day)
+        except ValueError:
+            continue
+        rest = text[m.end():]
+        tm = re.match(r"\s+(\d{1,2}):(\d{2})", rest)
+        hour = minute = None
+        tail = rest
+        if tm:
+            hour, minute = int(tm.group(1)), int(tm.group(2))
+            tail = rest[tm.end():]
+        off = re.match(r"\s*(?:([+-])(\d{1,2})(?::?(\d{2}))?|([A-Za-z]{1,5}))", tail)
+        zone = operator_zone() or datetime.now().astimezone().tzinfo
+        if off:
+            tok = off.group(0).strip()
+            if off.group(1):
+                offmin = int(off.group(2)) * 60 + int(off.group(3) or 0)
+                if off.group(1) == "-":
+                    offmin = -offmin
+                zone = timezone(timedelta(minutes=offmin))
+            elif tok.upper() in OFFSET_NAMES:
+                zone = timezone(timedelta(hours=OFFSET_NAMES[tok.upper()]))
+        if hour is None:
+            hour, minute, second = 23, 59, 59
+        else:
+            second = 0
+        try:
+            naive = datetime.combine(due_date, datetime.min.time().replace(hour=hour, minute=minute or 0, second=second))
+        except ValueError:
+            continue
+        due = naive.replace(tzinfo=zone)
+        show = due_date.isoformat() + (f" {hour:02d}:{minute:02d}" if tm else "")
+        return due, show
+    return None
+
+
+def cmd_asks_overdue(args, records):
+    rows = []
+    nodate = []
+    for r in records:
+        cells = ask_cells(r)
+        if cells is None or not r.get("open_status"):
+            continue
+        if not owner_match(cells[3], args.owner):
+            continue
+        due = next_check_due(cells[7] if len(cells) > 7 else "")
+        rid = cells[0]
+        if due is None:
+            nodate.append(rid)
+            continue
+        due_at, show = due
+        now = fixed_now()
+        if now <= due_at:
+            continue
+        late = now - due_at
+        secs = late.total_seconds()
+        if secs >= 86400:
+            late_s = f"{int(secs // 86400)}d"
+        else:
+            late_s = f"{max(1, int(secs / 3600 + 0.5))}h"
+        rows.append((due_at, rid, show, late_s, cells[3], cells[2]))
+    rows.sort(key=lambda r: (r[0], r[1]))
+    limit = args.limit if args.limit is not None else 0
+    shown = rows[: limit or None]
+    print(f"{len(rows)} overdue open asks" + (f" (showing {len(shown)})" if limit and len(rows) > len(shown) else ""))
+    counts = {}
+    for _, rid, show, late_s, owner, ask in rows:
+        counts[flat(owner) or "-"] = counts.get(flat(owner) or "-", 0) + 1
+    for owner in sorted(counts, key=str.lower):
+        print(f"{owner}: {counts[owner]}")
+    for _, rid, show, late_s, owner, ask in shown:
+        print(f"- {cut(rid, 12)} | {show} | {late_s} late | {cut(owner, 24)} | {flat(ask)[:80]}")
+    if nodate:
+        print("no date: " + " ".join(nodate))
     return 0
 
 
@@ -545,6 +693,7 @@ def main(argv=None):
 
     a = sub.add_parser("asks", help="open asks from ASKS_OPEN.json")
     a.add_argument("--open", action="store_true", help="only open asks (ASKS_OPEN.json open_status)")
+    a.add_argument("--overdue", action="store_true", help="open asks past their next check, oldest first")
     a.add_argument("--owner", help="match asks assigned to this owner")
     a.add_argument("--id", help="ask id, comma list, or prefix wildcard like 6xx")
     a.add_argument("--all", action="store_true", help="with --id: also closed rows; one block per row, open or closed")
