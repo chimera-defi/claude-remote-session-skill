@@ -717,7 +717,7 @@ suggest_push() {
   [ -n "${CRSS_SUGGEST_PUSH:-}" ] && [ -n "${TMUX_PANE:-}" ] && in=$(cat) && f=$(jf "$in" transcript_path) && [ -f "$f" ] || return 0
   sleep "${CRSS_SUGGEST_WAIT:-10}" # another Stop hook may send the turn on, or a reply may already be there
   n=$(tm display-message -p -t "$TMUX_PANE" '#S'); n=${n#ah_}
-  sid=$(jf "$in" session_id) # a claude -p started inside the session has its own id
+  sid=$(jf "$in" session_id) # a one-shot claude started inside the session has its own id
   valid_name "$n" && [ -n "$sid" ] && [ "$sid" = "$(field "$n" sessionId)" ] || return 0
   how=$(records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}") || { [ -f "$CRSS_PINNED" ] && [ -r "$CRSS_PINNED" ] && pin_note "$n" >/dev/null; } || return 0
   msg=$(records last "$f") && [ -n "$msg" ] || return 0
