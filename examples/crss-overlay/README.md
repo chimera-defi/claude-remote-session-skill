@@ -87,7 +87,7 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `COORD_DB` | bus database (`$CRSS_AUDIT_BUS_DIR/state/state.sqlite` when that is set, else `$CRSS_HOME/state.sqlite`) |
 | `LAUNCHER_LEDGER` | ledger folder with `ASKS_OPEN.json` (`~/.sessions/launcher-ledger`) |
 | `COSTATE_STATE_ROOT` | folder with `MAILBOX/bus.seq` files (`~/.sessions`) |
-| `COSTATE_LAND_READY` | script that prints the READY rows (`$LAUNCHER_LEDGER/swarm/land_ready.py`) |
+| `COSTATE_LAND_READY` | script that prints the READY rows (`$LAUNCHER_LEDGER/swarm/current/land_ready.py` when present, else `$LAUNCHER_LEDGER/swarm/land_ready.py`) |
 
 ## Swarm routing (`$CRSS_HOME/routing.json`)
 
