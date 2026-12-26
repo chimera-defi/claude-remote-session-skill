@@ -307,7 +307,7 @@ def undim(line, dim):
 def cmd_pane():
     """The suggested reply is dim text in the input box: the last line that starts with ❯, down to the box's rule when it wraps."""
     raw = sys.stdin.buffer.read().decode(errors="replace")
-    raw = re.sub(r"\x1b\[7m([^\x1b\n])\x1b\[(0;|27;)?2m", r"\x1b[2m\1".replace(r"\x1b", "\x1b"), raw)  # the cursor sits on its first letter
+    raw = re.sub(r"\x1b\[7m([^\x1b\n])\x1b\[(0;|27;)?2m", "\x1b[2m\\1", raw)  # the cursor sits on its first letter
     lines, dim = [], False
     for line in raw.split("\n"):
         whole, kept, dim = undim(line, dim)
