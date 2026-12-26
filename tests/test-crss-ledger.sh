@@ -120,6 +120,42 @@ chk "asks owner lists rook ask" 0 "late open ask"
 no "asks owner hides alpha ask" "first open ask"
 run asks --open --owner nobody
 chk "asks no owner exits 0" 0 "0 matching"
+
+# --- asks --id N --all: open and closed rows with that id, duplicates both printed ---
+mkdir -p "$T/all"; long=$(printf 'x%.0s' {1..300})
+cat >"$T/all/ASKS_OPEN.json" <<X
+[
+ {"line":1,"cells":["599","12-01","closed ask","alpha","us","CLOSED 12-01","","12-09"],"open_status":null},
+ {"line":2,"cells":["600","12-02","first open ask","alpha","bravo","OPEN","","12-10"],"open_status":"OPEN"},
+ {"line":3,"cells":["600","12-03","dup closed ask","rook","","DONE 12-03","",""],"open_status":null},
+ {"line":4,"cells":["602","12-04","$long","alpha","us","OPEN","",""],"open_status":"OPEN"}
+]
+X
+LAUNCHER_LEDGER=$T/all run asks --id 599 --all
+chk "asks --all closed row exits 0" 0 "status: closed (CLOSED 12-01)"
+chk "asks --all closed row ask" 0 "ask: closed ask"
+chk "asks --all closed row due" 0 "due: 12-09"
+no "asks --all closed row not open" "status: open"
+LAUNCHER_LEDGER=$T/all run asks --id 600 --all
+chk "asks --all prints open dup" 0 "ask: first open ask"
+chk "asks --all prints closed dup" 0 "ask: dup closed ask"
+chk "asks --all dup open status" 0 "status: open (OPEN)"
+chk "asks --all dup closed status" 0 "status: closed (DONE 12-03)"
+chk "asks --all waiting-on" 0 "waiting-on: bravo"
+chk "asks --all dash for empty due" 0 "due: -"
+LAUNCHER_LEDGER=$T/all run asks --id 600
+chk "asks --id without --all keeps open only" 0 "1 matching of 2 open"
+no "asks --id without --all hides closed dup" "dup closed ask"
+LAUNCHER_LEDGER=$T/all run asks --id 999 --all
+chk "asks --all unknown id exits 1" 1 "no ask with id 999"
+LAUNCHER_LEDGER=$T/all run asks --id 602 --all
+chk "asks --all cuts long ask" 0 "ask: $(printf 'x%.0s' {1..199})…"
+no "asks --all long ask not full" "$long"
+LAUNCHER_LEDGER=$T/all run asks --id 600 --all --owner rook
+chk "asks --all honours owner" 0 "ask: dup closed ask"
+no "asks --all owner hides other" "first open ask"
+LAUNCHER_LEDGER=$T/all run asks --all
+chk "asks --all without --id is refused" 2 "--all needs --id"
 mv "$T/led/ASKS_OPEN.json" "$T/led/ASKS_OPEN.good"
 run asks --open
 chk "asks missing snapshot exits 1" 1 "run asks-open"

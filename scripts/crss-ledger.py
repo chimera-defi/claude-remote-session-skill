@@ -4,6 +4,7 @@
 Subcommands (all stdlib, read each ledger once):
   tasks   --open [--owner X] [--limit N]   open rows from launcher-ledger/TASKS.md
   asks    --open [--owner X] [--id N|6xx] [--limit N]  open asks from launcher-ledger/ASKS_OPEN.json
+  asks    --id N --all [--owner X]         every row with that id, open or closed
   fleet   --mine [--owner X] [--limit N]   open fleet tasks owned by this session
   repeats --desk P [--limit N]             repeated operator rules for a desk (P/K/S/F)
   tool    NAME                             rows of tool-index.md matching NAME
@@ -161,6 +162,35 @@ def older_than(digest, source):
         return False
 
 
+def ask_cells(r):
+    cells = r.get("cells") if isinstance(r, dict) else None
+    if not isinstance(cells, list) or not cells:
+        return None
+    return [flat(c) for c in cells] + [""] * 8
+
+
+def show_all(args, records):
+    """--all: every row with the id, open or closed, one block each; unknown id exits 1."""
+    hits = []
+    for r in records:
+        cells = ask_cells(r)
+        if cells is None or not id_match(cells[0], args.id) or not owner_match(cells[3], args.owner):
+            continue
+        hits.append((bool(r.get("open_status")), cells))
+    if not hits:
+        owner = f" matching owner {cut(args.owner, 40)}" if args.owner else ""
+        print(f"crss asks: no ask with id {cut(args.id, 40)}{owner} in ASKS_OPEN.json (open or closed)", file=sys.stderr)
+        return 1
+    for i, (is_open, c) in enumerate(hits):
+        if i:
+            print()
+        state = "open" if is_open else "closed"
+        for label, val, n in (("id", c[0], 12), ("date", c[1], 18), ("ask", c[2], 200), ("owner", c[3], 40),
+                              ("waiting-on", c[4], 40), ("status", f"{state} ({c[5]})" if c[5] else state, 60), ("due", c[7], 40)):
+            print(f"{label}: {cut(val, n) or '-'}")
+    return 0
+
+
 def cmd_asks(args):
     path = LEDGER / "ASKS_OPEN.json"
     try:
@@ -180,14 +210,16 @@ def cmd_asks(args):
     first = records[0] if records and isinstance(records[0], dict) else {}
     if older_than(first.get("source_sha256"), LEDGER / "ASKS.md"):
         print("crss asks: ASKS_OPEN.json is older than ASKS.md; rows may be missing or closed (run asks-open)", file=sys.stderr)
+    if args.all:
+        if not args.id:   # every row of the ledger would flood a session
+            print("crss asks: --all needs --id", file=sys.stderr)
+            return 2
+        return show_all(args, records)
     rows = []
     for r in records:
-        if not isinstance(r, dict) or not r.get("open_status"):
+        cells = ask_cells(r)
+        if cells is None or not r.get("open_status"):
             continue
-        cells = r.get("cells")
-        if not isinstance(cells, list) or not cells:
-            continue
-        cells = [flat(c) for c in cells] + [""] * 8
         rid = cells[0]
         if args.id and not id_match(rid, args.id):
             continue
@@ -410,6 +442,7 @@ def main(argv=None):
     a.add_argument("--open", action="store_true", help="only open asks (ASKS_OPEN.json open_status)")
     a.add_argument("--owner", help="match asks assigned to this owner")
     a.add_argument("--id", help="ask id, comma list, or prefix wildcard like 6xx")
+    a.add_argument("--all", action="store_true", help="with --id: also closed rows; one block per row, open or closed")
     a.add_argument("--limit", type=int, help="max rows (default 15; 0 = all)")
     a.set_defaults(fn=cmd_asks)
 
