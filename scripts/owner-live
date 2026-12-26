@@ -40,14 +40,18 @@ def resolve(base, live):
 
     today = os.environ.get("OWNER_LIVE_TODAY")
     today = datetime.date.fromisoformat(today) if today else datetime.date.today()
-    tomorrow = int((today + datetime.timedelta(days=1)).strftime("%m%d"))
+    today_doy = today.timetuple().tm_yday - 1
+    offsets = (0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335)  # leap-year month starts
 
     def key(n):
         parts = n[len(base) + 1 :].split("-")
-        day = next((int(t) for t in parts if mmdd.fullmatch(t)), 0)
+        token = next((t for t in parts if mmdd.fullmatch(t)), None)
         order = tuple((1, int(t)) if t.isdigit() else (0, t) for t in parts)
-        # a date later than tomorrow is last year's; undated names rank below dated ones
-        return bool(day), day <= tomorrow, day, order
+        if token is None:
+            return False, 0, order
+        doy = offsets[int(token[:2]) - 1] + int(token[2:]) - 1
+        # a date later than tomorrow wraps around as last year's; undated names rank below dated ones
+        return True, -((today_doy - doy) % 366), order
     return max(hits, key=key)
 
 
