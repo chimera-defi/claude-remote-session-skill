@@ -81,6 +81,8 @@ def mirror(name, outcome, body, sender, registered=False, path="", via="crss sen
                 unacked = ": bus row not acked"  # the remaining parts are still posted
     if not registered and not unacked:
         return None  # an audit copy says nothing: callers read stderr
+    if registered and outcome not in ("delivered", "queued") and body != "body withheld":
+        return f"{receipt}: left unread in {name}'s mailbox; no need to send again"
     return receipt + unacked
 
 

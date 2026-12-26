@@ -28,7 +28,8 @@ crss ls/peek/wait/send/reap NAME  # a NAME that is no crss session passes throug
 crss restart NAME... | --all [--wait-idle]
 crss up [NAME...]                # start what should be running and isn't
 crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it)
-crss reap NAME [--force] [--why TEXT]
+crss reap NAME [--force] [--unpin] [--why TEXT]
+crss pin NAME|'PREFIX*' [--why TEXT] | crss unpin NAME   # a pinned session is left alone by reap, gc, restart --all and sweeps
 crss gc [--reap --days N]        # list down sessions with transcript age and worktree state; --reap removes only those idle over N days (dirty or unpushed worktrees kept)
 crss review BRANCH               # queue a swarm review brief for a branch checked out in a worktree and ahead of its base
 crss fable --uses [--since D] [--file F]  # fable-usage.md rows since D (MM-DD or YYYY-MM-DD)
@@ -141,6 +142,7 @@ From the checkout root, add `~/.local/bin` to your PATH and install the files.
 export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc so new shells find crss
 mkdir -p ~/.local/bin ~/.config/systemd/user
 install -m 755 scripts/crss.sh ~/.local/bin/crss
+install -m 755 scripts/crss-records.py ~/.local/bin/crss-records   # session records and transcripts; crss needs it
 install -m 755 scripts/crss-ledger.py ~/.local/bin/crss-ledger   # for crss tasks/asks/fleet/repeats/tool/lanes/fable/handoff
 install -m 755 scripts/cf2.py ~/.local/bin/cf2
 install -m 755 scripts/owner-live ~/.local/bin/owner-live
