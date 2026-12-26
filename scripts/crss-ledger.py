@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""crss ledger queries: print the few rows a session needs, not a whole ledger.
+"""crss ledger and file queries: print the few rows a session needs, not a whole file.
 
 Subcommands (all stdlib, read each ledger once):
   tasks   --open [--owner X] [--limit N]   open rows from launcher-ledger/TASKS.md
@@ -8,8 +8,12 @@ Subcommands (all stdlib, read each ledger once):
   fleet   --mine [--owner X] [--limit N]   open fleet tasks owned by this session
   repeats --desk P [--limit N]             repeated operator rules for a desk (P/K/S/F)
   tool    NAME                             rows of tool-index.md matching NAME
+  lanes                                    swarm lanes with cap and meters (routing.json, METERS.md)
+  fable   --uses [--since D] [--file F]    dated rows of the fable-usage.md beside crss.env
+  handoff show --section S [FILE]          one section of a HANDOFF.md
 
-Env: LAUNCHER_LEDGER, CRSS_HOME, CRSS_TOOL_INDEX, CRSS_REPEATS, CRSS_STATE, CRSS_NAME, CRSS_NOW.
+Env: LAUNCHER_LEDGER, CRSS_HOME, CRSS_CONFIG, CRSS_TOOL_INDEX, CRSS_REPEATS, CRSS_STATE, CRSS_NAME, CRSS_NOW,
+CRSS_ROUTING (or SWARM_ROUTING), CRSS_METERS.
 """
 import argparse, hashlib, json, os, re, signal, subprocess, sys
 from datetime import date, datetime, timedelta, timezone
@@ -337,26 +341,23 @@ def cmd_fleet(args):
     return 0
 
 
+DATE = r"(?:(\d{4})-)?(\d{1,2})-(\d{1,2})"
+
+
 def parse_date(s):
-    m = re.match(r"(?:(\d{4})-)?(\d\d)-(\d\d)", s.strip())
+    """The date s starts with (YYYY-MM-DD, or MM-DD: its latest past one), or None."""
+    m = re.match(DATE, s.strip())
     if not m:
         return None
-    month, day = int(m.group(2)), int(m.group(3))
-    if m.group(1):
-        year = int(m.group(1))
-    else:
-        now_s = os.environ.get("CRSS_NOW", "")
-        try:
-            ref = date.fromisoformat(now_s[:10]) if now_s else datetime.now(timezone.utc).date()
-        except ValueError:
-            ref = datetime.now(timezone.utc).date()
-        year = ref.year
-        try:
-            if date(year, month, day) > ref + timedelta(days=1):
-                year -= 1
-        except ValueError:
-            pass
-    return (year, month, day)
+    try:
+        ref = date.fromisoformat(os.environ.get("CRSS_NOW", "")[:10])
+    except ValueError:
+        ref = datetime.now(timezone.utc).date()
+    try:
+        d = date(int(m.group(1) or ref.year), int(m.group(2)), int(m.group(3)))
+        return d.replace(year=d.year - 1) if not m.group(1) and d > ref + timedelta(days=1) else d
+    except ValueError:
+        return None
 
 
 def cmd_repeats(args):
@@ -428,6 +429,110 @@ def cmd_tool(args):
     return 0
 
 
+def fail(msg, rc=1):
+    print(f"crss: {msg}", file=sys.stderr)
+    return rc
+
+
+def cmd_lanes(args):
+    xdg = os.environ.get("XDG_CONFIG_HOME") or f"{H}/.config"
+    routing = os.environ.get("CRSS_ROUTING") or os.environ.get("SWARM_ROUTING") or f"{xdg}/crss/routing.json"
+    if not os.access(routing, os.R_OK):
+        return fail(f"lanes: no routing file at {routing}")
+    try:
+        lanes = json.loads(Path(routing).read_text(encoding="utf-8"))
+        lanes = lanes.get("lanes", {}) if isinstance(lanes, dict) else None
+        if not isinstance(lanes, dict):
+            raise ValueError("lanes is not an object")
+    except (OSError, ValueError, RecursionError) as e:
+        return fail(f"lanes: cannot read {routing}: {e}")
+    latest = {}
+    try:
+        meters = Path(os.environ.get("CRSS_METERS") or LEDGER / "swarm/METERS.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        meters = ""
+    for line in meters.splitlines():
+        lane, _, rest = line.strip().partition(" ")
+        if lane and not lane.startswith("#"):
+            latest[lane] = rest.strip() or "-"
+    for name, cfg in lanes.items():
+        cap = cfg.get("cap", "-") if isinstance(cfg, dict) else "-"
+        print(f"{name:<14} cap={str(cap):<3} meters={latest.get(name, '-')}")
+    return 0
+
+
+def cmd_fable(args):
+    if not args.uses:
+        return fail("fable: usage: crss fable --uses [--since D] [--file F]")
+    now = os.environ.get("CRSS_NOW", "")
+    try:
+        date.fromisoformat(now[:10] or "2000-01-01")
+    except ValueError:
+        return fail(f"fable: bad CRSS_NOW: {now}", 2)
+    since = None
+    if args.since:
+        since = parse_date(args.since) if re.fullmatch(DATE, args.since.strip()) else None
+        if since is None:
+            return fail(f"fable: bad date (want MM-DD or YYYY-MM-DD): {args.since}", 2)
+    if args.file:
+        path = Path(args.file)
+    else:  # fable-usage.md beside crss.env, else the only fable-*.md there
+        home = Path(os.environ.get("CRSS_CONFIG") or f"{H}/.config/crss/crss.env").parent
+        path = home / "fable-usage.md"
+        if not path.is_file():
+            found = list(home.glob("fable-*.md"))
+            path = found[0] if len(found) == 1 else path
+    if not path.is_file():
+        return fail(f"fable: no ledger at {path}")
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as e:
+        return fail(f"fable: cannot read {path}: {e.strerror or e}")
+    for n, line in enumerate(lines, 1):
+        body = re.sub(r"^[-*]\s+", "", line.strip())  # "- 12-20 what | why", "| 12-20 | what | why |" or bare
+        m = re.match(rf"(?:\|\s*)?({DATE})(?=$|[T\s|])", body)
+        d = parse_date(m.group(1)) if m else None
+        if d is None or (since and d < since):
+            continue
+        if body.startswith("|"):
+            rest = " | ".join(c.strip() for c in body.strip("|").split("|")[1:])
+        else:
+            rest = body.partition(" ")[2].lstrip().lstrip("|").lstrip()
+        print(f"{path.name}:{n}\t{d.isoformat()}\t{rest}")
+    return 0
+
+
+def cmd_handoff(args):
+    path = Path(args.file)
+    if not path.is_file():
+        return fail(f"handoff: no such file: {path}")
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as e:
+        return fail(f"handoff: cannot read {path}: {e.strerror or e}")
+
+    def norm(s):
+        return " ".join(re.sub(r"^#+\s*", "", s.strip()).lower().split())
+
+    heads, fence = [], False
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        elif not fence and (m := re.match(r"(#{1,6})\s+(.*?)\s*#*\s*$", line)):
+            heads.append((i, len(m.group(1)), m.group(2).strip()))
+    want = norm(args.section)
+    hit = next((h for h in heads if norm(h[2]) == want), None) or next((h for h in heads if want in norm(h[2])), None)
+    if hit is None:
+        fail(f"handoff: no section matching {args.section!r} in {path}")
+        if heads:
+            print("sections: " + ", ".join(h[2] for h in heads), file=sys.stderr)
+        return 1
+    start, level, _ = hit
+    end = next((h[0] for h in heads if h[0] > start and h[1] <= level), len(lines))
+    print("\n".join(lines[start:end]).rstrip())
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="crss", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -460,6 +565,21 @@ def main(argv=None):
     o = sub.add_parser("tool", help="rows of tool-index.md matching NAME")
     o.add_argument("name", nargs="+")
     o.set_defaults(fn=cmd_tool)
+
+    n = sub.add_parser("lanes", help="swarm lanes with cap and meters")
+    n.set_defaults(fn=cmd_lanes)
+
+    u = sub.add_parser("fable", help="dated rows of fable-usage.md")
+    u.add_argument("--uses", action="store_true", help="print the use rows (required)")
+    u.add_argument("--since", help="only rows from this day on (MM-DD or YYYY-MM-DD)")
+    u.add_argument("--file", help="ledger to read (default fable-usage.md beside crss.env)")
+    u.set_defaults(fn=cmd_fable)
+
+    h = sub.add_parser("handoff", help="one section of a HANDOFF.md")
+    h = h.add_subparsers(required=True, metavar="show").add_parser("show", help="print the section")
+    h.add_argument("--section", required=True, help="heading to print, or part of one")
+    h.add_argument("file", nargs="?", default="HANDOFF.md", help="file or session name (default ./HANDOFF.md)")
+    h.set_defaults(fn=cmd_handoff)
 
     args = p.parse_args(argv)
     for key in ("limit",):

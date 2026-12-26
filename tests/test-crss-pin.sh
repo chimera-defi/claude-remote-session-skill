@@ -29,8 +29,15 @@ check "reap --force: still refused, still running" bash -c '[ "$1" != 0 ] && $CR
 mv "$P" "$P.x"; mkdir "$P"; out=$("$C" reap keep1 2>&1); rc=$?; rmdir "$P"; mv "$P.x" "$P"
 check "reap: an unreadable pin file refuses" bash -c '[ "$1" != 0 ] && grep -q "cannot read" <<<"$2"' _ "$rc" "$out"
 out=$("$C" send keep1 /clear 2>&1); rc=$?
-check "send /clear: refused" bash -c '[ "$1" = 2 ] && grep -q "not sent: pinned by" <<<"$2"' _ "$rc" "$out"
-out=$("$C" send keep1 "clear words" 2>&1); check "send: other text still goes" has delivered
+check "send /clear: refused" bash -c '[ "$1" = 2 ] && grep -q "/clear not sent: pinned by" <<<"$2"' _ "$rc" "$out"
+export CRSS_PRECOMPACT_IDLE=0 CRSS_PRECOMPACT_TOKENS=0 CRSS_PRECOMPACT_WAIT=1
+for n in keep1 free1; do
+  mkdir -p "$HOME/.claude/projects/p"; f=$HOME/.claude/projects/p/$("$C" ls --json | jq -r --arg n "$n" '.[] | select(.name == $n) | .sid').jsonl
+  echo '{"type":"assistant","timestamp":"2026-01-01T00:00:00.000Z","message":{"model":"m","usage":{"input_tokens":5,"cache_read_input_tokens":200000}}}' >>"$f"
+done
+out=$("$C" send keep1 "clear words" 2>&1); check "send: other text still goes, without a compaction first" bash -c '! grep -q "compacting first" <<<"$1" && grep -q delivered <<<"$1"' _ "$out"
+out=$("$C" send free1 "a task" 2>&1); check "send: an unpinned one still is" has "compacting first"
+unset CRSS_PRECOMPACT_IDLE CRSS_PRECOMPACT_TOKENS CRSS_PRECOMPACT_WAIT
 
 old=22222222-2222-4222-8222-222222222222; mkdir -p "$HOME/.claude/projects/p"
 echo '{"type":"assistant"}' >"$HOME/.claude/projects/p/$old.jsonl"; touch -d '30 days ago' "$HOME/.claude/projects/p/$old.jsonl"
@@ -47,6 +54,10 @@ out=$("$C" unpin tutor-old 2>&1); rc=$?
 check "unpin NAME under a prefix pin: says it is still pinned" bash -c '[ "$1" = 1 ] && grep -qF "still pinned by" <<<"$2"' _ "$rc" "$out"
 "$C" unpin 'tutor-*' >/dev/null 2>&1; check "unpin PREFIX*: row gone" bash -c '! grep -q "^tutor" "$1"' _ "$P"
 out=$("$C" unpin free1 2>&1); rc=$?; check "unpin: a name with no pin fails" [ "$rc" != 0 ]
+git init -q "$T/repo"; git -C "$T/repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x
+"$C" spawn wt1 "$T/repo" --worktree >/dev/null 2>&1; "$C" pin wt1 >/dev/null 2>&1
+echo x >"$(. "$CRSS_STATE/wt1.env"; echo "$WT")/untracked"
+"$C" reap wt1 --unpin --force >/dev/null 2>&1; check "reap --unpin: a kept worktree keeps its pin" grep -q '^wt1' "$P"
 out=$("$C" reap keep1 --unpin --force 2>&1); rc=$?
 check "reap --unpin: reaps and drops the row" bash -c '[ "$1" = 0 ] && ! grep -q "^keep1" "$2" && ! $CRSS_TMUX has-session -t =ah_keep1 2>/dev/null' _ "$rc" "$P"
 "$C" reap free1 --force >/dev/null 2>&1
