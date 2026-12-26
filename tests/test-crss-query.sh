@@ -53,6 +53,9 @@ run env CRSS_CONFIG="$T/alt/crss.env" "$C" fable --uses --since 2026-12-20
 run "$C" fable --uses --since 12-99 --file "$T/fable.md"
 [ "$rc" = 2 ] || fail "fable bad date exit $rc"
 has "fable bad date msg" 'bad date'
+run env CRSS_NOW=junk "$C" fable --uses --file "$T/fable.md"
+[ "$rc" = 2 ] || fail "fable bad CRSS_NOW exit $rc"
+has "fable bad CRSS_NOW msg" 'bad CRSS_NOW: junk'
 run "$C" fable --uses --file "$T/nope.md"
 [ "$rc" = 1 ] || fail "fable missing exit $rc"
 run "$C" fable
@@ -92,8 +95,16 @@ printf 'DIR=%s\n' "$T/proj" >"$T/state/demo.env"
 run env CRSS_STATE="$T/state" "$C" handoff show --section state demo
 [ "$rc" = 0 ] || fail "handoff session exit $rc: $out"
 has "handoff session" '^- one$'
+run env CRSS_STATE="$T/state" "$C" handoff show demo --section state
+[ "$rc" = 0 ] || fail "handoff session first exit $rc: $out"
+has "handoff session first" '^- one$'
 run "$C" handoff
-[ "$rc" = 1 ] || fail "handoff no show exit $rc"
+[ "$rc" = 2 ] || fail "handoff no show exit $rc"
+# settings made in crss.env, not exported, reach the helper
+printf '{"lanes": {"alpha": {"cap": 7}}}\n' >"$T/routing.json"
+printf 'CRSS_ROUTING=%s\n' "$T/routing.json" >"$T/cfg/crss.env"
+run env -u CRSS_ROUTING CRSS_CONFIG="$T/cfg/crss.env" "$C" lanes
+has "lanes: CRSS_ROUTING from crss.env" '^alpha *cap=7'
 
 # cf2 now --claims
 {

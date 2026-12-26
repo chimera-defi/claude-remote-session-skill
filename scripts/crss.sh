@@ -1565,36 +1565,6 @@ cmd_review() {
   printf '%s\n' "$rid"
 }
 
-cmd_lanes() {
-  local routing=${CRSS_ROUTING:-${SWARM_ROUTING:-${XDG_CONFIG_HOME:-$HOME/.config}/crss/routing.json}}
-  local meters=${CRSS_METERS:-$HOME/.sessions/launcher-ledger/swarm/METERS.md}
-  [ $# -eq 0 ] || die "lanes: unexpected argument: $1"
-  [ -r "$routing" ] || die "lanes: no routing file at $routing"
-  python3 - "$routing" "$meters" <<'PY'
-import json, sys
-routing, meters = sys.argv[1], sys.argv[2]
-try:
-    lanes = json.load(open(routing))
-    lanes = lanes.get("lanes", {}) if isinstance(lanes, dict) else None
-    if not isinstance(lanes, dict): raise ValueError("lanes is not an object")
-except (OSError, ValueError, RecursionError) as e:
-    print(f"crss: lanes: cannot read {routing}: {e}", file=sys.stderr); sys.exit(1)
-latest = {}
-try:
-    lines = open(meters, encoding="utf-8", errors="replace").read().splitlines()
-except OSError:
-    lines = []
-for line in lines:
-    s = line.strip()
-    if not s or s.startswith("#"):
-        continue
-    lane, _, rest = s.partition(" ")
-    latest[lane] = rest.strip() or "-"
-for name, cfg in lanes.items():
-    cap = cfg.get("cap", "-") if isinstance(cfg, dict) else "-"
-    print(f"{name:<14} cap={str(cap):<3} meters={latest.get(name, '-')}")
-PY
-}
 cmd_lint_brief() {
   local f=${1:-} cl rc=0
   [ $# -eq 1 ] || die "lint-brief: usage: crss lint-brief FILE"
@@ -1608,159 +1578,6 @@ cmd_lint_brief() {
     if [ -x "$cl" ]; then "$cl" --limits "$f" || rc=1; else python3 "$cl" --limits "$f" || rc=1; fi
   else echo "crss: lint-brief: card-lint not found (set CRSS_CARD_LINT)" >&2; fi
   return "$rc"
-}
-cmd_fable() {
-  local uses=0 since='' file=''
-  while [ $# -gt 0 ]; do
-    case $1 in
-      --uses) uses=1; shift ;;
-      --since) [ $# -ge 2 ] || die "fable: --since needs a date"; since=$2; shift 2 ;;
-      --since=*) since=${1#*=}; shift ;;
-      --file) [ $# -ge 2 ] || die "fable: --file needs a path"; file=$2; shift 2 ;;
-      --file=*) file=${1#*=}; shift ;;
-      -h | --help) usage; return 0 ;;
-      *) die "fable: unknown argument: $1" ;;
-    esac
-  done
-  [ $uses -eq 1 ] || die "fable: usage: crss fable --uses [--since D] [--file F]"
-  if [ -z "$file" ]; then # default fable-usage.md, else the only fable-*.md beside the config
-    file=$(dirname "$cfg")/fable-usage.md
-    if [ ! -f "$file" ]; then local -a alt=("$(dirname "$cfg")"/fable-*.md); [ "${#alt[@]}" -ne 1 ] || [ ! -f "${alt[0]}" ] || file=${alt[0]}; fi
-  fi
-  [ -f "$file" ] || die "fable: no ledger at $file"
-  CRSS_NOW="${CRSS_NOW:-}" python3 - "$file" "$since" <<'PY'
-import os, re, signal, sys
-from datetime import date, datetime, timedelta, timezone
-signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-path, since_s = sys.argv[1], sys.argv[2]
-ref_s = os.environ.get("CRSS_NOW", "")
-try:
-    ref = date.fromisoformat(ref_s[:10]) if ref_s else datetime.now(timezone.utc).date()
-except ValueError:
-    print(f"crss: fable: bad CRSS_NOW: {ref_s}", file=sys.stderr)
-    sys.exit(2)
-def year_date(y, m, d):
-    try:
-        return date(y, m, d)
-    except ValueError:
-        return None
-def infer(m, d):
-    dt = year_date(ref.year, m, d)
-    if dt is None:
-        return None
-    if dt > ref + timedelta(days=1):
-        dt = year_date(ref.year - 1, m, d)
-    return dt
-def parse_since(s):
-    if not s:
-        return None
-    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s.strip())
-    if m:
-        dt = year_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-    else:
-        m = re.fullmatch(r"(\d{1,2})-(\d{1,2})", s.strip())
-        dt = infer(int(m.group(1)), int(m.group(2))) if m else None
-    if dt is None:
-        print(f"crss: fable: bad date (want MM-DD or YYYY-MM-DD): {s}", file=sys.stderr)
-        sys.exit(2)
-    return dt
-since = parse_since(since_s)
-row_re = re.compile(r"^(?:\|\s*|[-*]\s+)?(?:(\d{4})-)?(\d{1,2})-(\d{1,2})(?=$|[T\s|])")
-try:
-    with open(path, encoding="utf-8", errors="replace") as f:
-        lines = f.read().splitlines()
-except OSError as e:
-    print(f"crss: fable: cannot read {path}: {e.strerror or e}", file=sys.stderr)
-    sys.exit(1)
-base = os.path.basename(path)
-for n, raw in enumerate(lines, 1):
-    line = raw.strip()
-    if not line:
-        continue
-    m = row_re.match(line)
-    if not m:
-        continue
-    if m.group(1):
-        dt = year_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-    else:
-        dt = infer(int(m.group(2)), int(m.group(3)))
-    if dt is None or (since and dt < since):
-        continue
-    body = line
-    if body.startswith(("- ", "* ")):
-        body = body[2:].lstrip()
-    if body.startswith("|"):
-        cells = [c.strip() for c in body.strip("|").split("|")]
-        rest = " | ".join(cells[1:]) if len(cells) > 1 else ""
-    else:
-        _, _, rest = body.partition(" ")
-        rest = rest.lstrip()
-        if rest.startswith("|"):
-            rest = rest.lstrip("|").lstrip()
-    print(f"{base}:{n}\t{dt.isoformat()}\t{rest}")
-PY
-}
-
-cmd_handoff() {
-  [ "${1:-}" = show ] || die "handoff: usage: crss handoff show --section S [FILE]"
-  shift
-  local section='' file='' n=0 d=''
-  while [ $# -gt 0 ]; do
-    case $1 in
-      --section) [ $# -ge 2 ] || die "handoff: --section needs a value"; section=$2; shift 2 ;;
-      --section=*) section=${1#*=}; shift ;;
-      -h | --help) usage; return 0 ;;
-      -*) die "handoff: unknown option: $1" ;;
-      *) [ $n -eq 0 ] || die "handoff: unexpected argument: $1"; file=$1; n=1; shift ;;
-    esac
-  done
-  [ -n "$section" ] || die "handoff: usage: crss handoff show --section S [FILE]"
-  [ -n "$file" ] || file=HANDOFF.md
-  if [ ! -f "$file" ] && valid_name "$file" && env_ok "$file"; then
-    load "$file"; d=$DIR
-    [ -z "$d" ] || [ ! -f "$d/HANDOFF.md" ] || file="$d/HANDOFF.md"
-  fi
-  [ -f "$file" ] || die "handoff: no such file: $file"
-  python3 - "$file" "$section" <<'PY'
-import re, signal, sys
-signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-path, want = sys.argv[1], sys.argv[2]
-def norm(s):
-    s = re.sub(r"^#+\s*", "", s.strip())
-    return " ".join(s.lower().split())
-target = norm(want)
-try:
-    with open(path, encoding="utf-8", errors="replace") as f:
-        lines = f.read().splitlines()
-except OSError as e:
-    print(f"crss: handoff: cannot read {path}: {e.strerror or e}", file=sys.stderr)
-    sys.exit(1)
-heads = []
-fence = False
-for i, line in enumerate(lines):
-    if line.lstrip().startswith("```"):
-        fence = not fence
-        continue
-    if fence:
-        continue
-    m = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
-    if m:
-        heads.append((i, len(m.group(1)), m.group(2).strip()))
-hit = next((h for h in heads if norm(h[2]) == target), None)
-if hit is None:
-    hit = next((h for h in heads if target in norm(h[2])), None)
-if hit is None:
-    print(f"crss: handoff: no section matching {want!r} in {path}", file=sys.stderr)
-    if heads:
-        print("sections: " + ", ".join(h[2] for h in heads), file=sys.stderr)
-    sys.exit(1)
-start, level, _ = hit
-end = next((h[0] for h in heads if h[0] > start and h[1] <= level), len(lines))
-out = lines[start:end]
-while out and not out[-1].strip():
-    out.pop()
-print("\n".join(out))
-PY
 }
 
 c=${1:-help}; [ $# -gt 0 ] && shift
@@ -1786,14 +1603,21 @@ case $c in
   restart) cmd_restart "$@" ;;
   reap) cmd_reap "$@" ;;
   gc) cmd_gc "$@" ;;
-  fable) cmd_fable "$@" ;;
   review) cmd_review "$@" ;;
-  lanes) cmd_lanes "$@" ;;
   lint-brief) cmd_lint_brief "$@" ;;
   notify | pulse) need_swarm "$c"; swarm_cli "$c" "$@" ;;
-  handoff) cmd_handoff "$@" ;;
-  tasks | asks | fleet | repeats | tool)
+  tasks | asks | fleet | repeats | tool | lanes | fable | handoff)
     lhp=$(ledger_helper) || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"
+    # handoff show: a session name, before or after --section S, stands for the HANDOFF.md in its folder
+    if [ "$c" = handoff ]; then
+      for ((i = 2; i <= $#; i++)); do
+        a=${!i}
+        if [ "$a" = --section ]; then i=$((i + 1)); continue; fi
+        if [ -f "$a" ] || ! valid_name "$a" || ! env_ok "$a"; then continue; fi
+        load "$a"; [ -z "$DIR" ] || [ ! -f "$DIR/HANDOFF.md" ] || set -- "${@:1:i-1}" "$DIR/HANDOFF.md" "${@:i+1}"
+      done
+    fi
+    CRSS_CONFIG=$cfg; export "${!CRSS_@}" "${!SWARM_@}" # settings made in crss.env reach the helper too
     exec python3 "$lhp" "$c" "$@"
     ;;
   help | -h | --help) usage ;;
