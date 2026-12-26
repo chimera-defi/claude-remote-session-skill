@@ -50,7 +50,7 @@ check "sync_sid: a malformed session id is not written to the sourced env file" 
 printf '{"pid":%s,"sessionId":"00000000-0000-4000-8000-000000000001","status":"idle","version":"v1\\tFAKE\\tX"}\n' "$PANE" >"$T/home2/.claude/sessions/$PANE.json"
 out=$(HOME=$T/home2 CRSS_TMUX=$T/tm FAKE_PANE_PID=$PANE "$C" ls --json)
 got=$(jq -c '[.[] | select(.name == "s")]' <<<"$out")
-want='[{"name":"s","status":"idle","version":"v1 FAKE X","sid":"00000000-0000-4000-8000-000000000001","dir":"'"$T"'","by":"","title":""}]'
+want='[{"name":"s","status":"idle","version":"v1 FAKE X","sid":"00000000-0000-4000-8000-000000000001","dir":"'"$T"'","by":"","title":"","pinned":false}]'
 check "ls --json: a tab in a record field stays in its column" [ "$got" = "$want" ]
 printf '#!/bin/sh\ncase "$1" in list-sessions) printf "%%s\\n" "ah_bad;touch%stouch";; has-session) exit 0 ;; display-message) printf "%%s\\n" "$FAKE_PANE_PID" ;; *) exit 0 ;; esac\n' "$T/pwn" >"$T/tm2"
 chmod +x "$T/tm2"

@@ -1444,7 +1444,7 @@ pin_edit() { # NAME [ROW]: under one lock, drop NAME's own row and add ROW; 1 wh
   ( flock -w 10 9 || die "pin: $CRSS_PINNED is locked"
     had=1; t=$(mktemp "$CRSS_PINNED.XXXXXX") || exit 2
     [ ! -e "$CRSS_PINNED" ] || awk -F'\t' -v n="$1" '$1 != n' "$CRSS_PINNED" >"$t" || { rm -f -- "$t"; exit 2; }
-    ! cut -f1 "$CRSS_PINNED" 2>/dev/null | grep -qxF -- "$1" || had=0
+    [ ! -e "$CRSS_PINNED" ] || cmp -s -- "$t" "$CRSS_PINNED" || had=0
     [ -z "${2:-}" ] || printf '%s\n' "$2" >>"$t"
     mv -f -- "$t" "$CRSS_PINNED" || exit 2
     exit $had ) 9>"$CRSS_STATE/.pinned.lock"

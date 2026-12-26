@@ -19,7 +19,7 @@ check "pin: an unknown name is refused" [ "$rc" = 2 ]
 "$C" pin 'tutor-*' >/dev/null 2>&1; check "pin: PREFIX* needs no session" grep -q '^tutor-\*' "$P"
 out=$("$C" pin '*' 2>&1); rc=$?; check "pin: a bare * is refused" [ "$rc" != 0 ]
 out=$("$C" ls 2>&1)
-check "ls: marks the pinned session only" bash -c 'grep "^keep1 " <<<"$1" | grep -qF "[pinned]" && ! grep "^free1 " <<<"$1" | grep -qF "[pinned]"' _ "$out"
+check "ls: marks the pinned session only" bash -c 'grep -q "^keep1 .*\[pinned\]" <<<"$1" && ! grep -q "^free1 .*\[pinned\]" <<<"$1"' _ "$out"
 check "ls --json: pinned field" [ "$("$C" ls --json | jq -r 'sort_by(.name) | map(select(.name == "keep1" or .name == "free1") | .pinned) | join(",")')" = "false,true" ]
 
 out=$("$C" reap keep1 2>&1); rc=$?
@@ -35,7 +35,7 @@ out=$("$C" send keep1 "clear words" 2>&1); check "send: other text still goes" h
 old=22222222-2222-4222-8222-222222222222; mkdir -p "$HOME/.claude/projects/p"
 echo '{"type":"assistant"}' >"$HOME/.claude/projects/p/$old.jsonl"; touch -d '30 days ago' "$HOME/.claude/projects/p/$old.jsonl"
 for n in tutor-old gone-old; do printf 'DIR=%s\nSID=%s\n' "$T/work" "$old" >"$CRSS_STATE/$n.env"; done
-out=$("$C" gc 2>&1); check "gc: marks a pinned down session" bash -c 'grep "^tutor-old " <<<"$1" | grep -qF "[pinned]"' _ "$out"
+out=$("$C" gc 2>&1); check "gc: marks a pinned down session" bash -c 'grep -q "^tutor-old .*\[pinned\]" <<<"$1"' _ "$out"
 out=$("$C" gc --reap --days 7 2>&1)
 check "gc --reap: keeps it, says why, removes the unpinned one" bash -c '[ -e "$1" ] && [ ! -e "${1/tutor/gone}" ] && grep -q "^tutor-old: kept (pinned by" <<<"$2"' _ "$CRSS_STATE/tutor-old.env" "$out"
 out=$("$C" restart --all 2>&1); check "restart --all: skips it" has "keep1: skipped, pinned by"
