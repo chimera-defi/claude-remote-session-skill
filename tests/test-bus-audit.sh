@@ -97,4 +97,39 @@ STUB
 : >"$BUSLOG"
 "$audit" audit peer delivered '' 2>"$T/err" < <(head -c 9000 /dev/zero | tr '\0' x)
 [[ $(grep -c '^post$' "$BUSLOG") == 3 && $(cat "$T/err") == 'bus #4: bus row not acked' ]]
+# hook names the sending tmux session when CRSS_NAME is unset
+cat >"$T/bin/bus" <<'STUB'
+#!/bin/sh
+case $1 in
+  post) echo "BUS|post|$2|$3|$4|$BUS_SENDER" >>"$BUSLOG"
+        echo '{"message_id":"msg-test19","sequence":19}' ;;
+  ack) echo "BUS|ack|$2|$3" >>"$BUSLOG" ;;
+esac
+STUB
+cat >"$T/bin/tmux" <<'STUB'
+#!/bin/sh
+[ "$1" = display-message ] && [ "$2" = -p ] && [ "$3" = -t ] && [ "$4" = "$FAKE_PANE" ] || exit 1
+echo "$FAKE_SESSION"
+STUB
+chmod +x "$T/bin/tmux"
+unset CRSS_NAME
+: >"$BUSLOG"
+FAKE_PANE=%7 FAKE_SESSION=ah_swarm-map-lead-1226 TMUX_PANE=%7 PATH="$T/bin:$PATH" hook <<<'{"tool_name":"SendMessage","session_id":"abc","tool_input":{"to":"peer","message":"hi"},"tool_response":{"success":true}}'
+[[ $(cat "$BUSLOG") == 'BUS|post|audit|to=peer outcome=delivered hi|note|swarm-map-lead-1226
+BUS|ack|audit|msg-test19' ]]
+# no pane: keep the session id
+: >"$BUSLOG"
+env -u TMUX_PANE PATH="$T/bin:$PATH" "$audit" --hook >"$T/out" 2>"$T/err" <<<'{"tool_name":"SendMessage","session_id":"abc","tool_input":{"to":"peer","message":"hi"},"tool_response":{"success":true}}'
+[[ $(cat "$BUSLOG") == 'BUS|post|audit|to=peer outcome=delivered hi|note|abc
+BUS|ack|audit|msg-test19' ]]
+# tmux failing: keep the session id and do not fail the call
+cat >"$T/bin/tmux" <<'STUB'
+#!/bin/sh
+exit 1
+STUB
+chmod +x "$T/bin/tmux"
+: >"$BUSLOG"
+FAKE_PANE=%7 TMUX_PANE=%7 PATH="$T/bin:$PATH" hook <<<'{"tool_name":"SendMessage","session_id":"abc","tool_input":{"to":"peer","message":"hi"},"tool_response":{"success":true}}'
+[[ $(cat "$BUSLOG") == 'BUS|post|audit|to=peer outcome=delivered hi|note|abc
+BUS|ack|audit|msg-test19' ]]
 echo "PASS: bus audit"
