@@ -62,7 +62,10 @@ def run(cmd, stdin, cwd):
 def parse(text, n):
     lines = [" ".join("".join(c if c.isprintable() else " " for c in l).split()) for l in text.splitlines()]  # no terminal codes
     lines = [re.sub(r"^\s*(?:[-*]|\d[.)])\s+", "", l).strip().strip('"') for l in lines]
-    return list(dict.fromkeys(l for l in lines if l and l.rstrip(".").upper() != "NONE"))[:n]
+    lines = [l for l in lines if l]
+    if lines and lines[0].rstrip(".").upper() == "NONE":  # nothing to suggest, whatever follows
+        return []
+    return list(dict.fromkeys(l for l in lines if l.rstrip(".").upper() != "NONE"))[:n]
 
 
 def main():
@@ -78,10 +81,16 @@ def main():
     message = "<message>\n%s\n</message>" % message
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as cwd:
-        text, stats = {"haiku": haiku, "codex": codex}[a.lane](PROMPT.format(n=a.n), message, cwd)
+        try:
+            text, stats = {"haiku": haiku, "codex": codex}[a.lane](PROMPT.format(n=a.n), message, cwd)
+            replies = parse(text, a.n)
+        except subprocess.TimeoutExpired:
+            sys.exit("suggest-next: no answer from %s in 90 s" % a.lane)
+        except (ValueError, AttributeError, TypeError) as e:
+            sys.exit("suggest-next: unexpected output from %s: %s" % (a.lane, e))
     if a.stats:
         print(json.dumps({"seconds": round(time.monotonic() - start, 2), **stats}), file=sys.stderr)
-    for line in parse(text, a.n):
+    for line in replies:
         print(line)
 
 

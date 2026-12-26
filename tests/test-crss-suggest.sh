@@ -27,6 +27,10 @@ sug s1 1; check "N limits the list" [ "$out" = "Push it" ]
 echo '{"type":"user","message":{"content":"more"}}' >>"$f"
 sug s1; check "mid-turn: exit 1, no call" [ "$rc/$(wc -c <"$T/asked")" = 1/0 ]
 
+say m3 '"end_turn"' text text "Answer without an env file."; mv "$CRSS_STATE/s1.env" "$T/s1.env"
+check "a Claude session without an env file: its last answer" wait_for 10 'sug s1; grep -qx "Answer without an env file." "$T/asked"'
+mv "$T/s1.env" "$CRSS_STATE/s1.env"
+
 tmux -L "$SOCK" new-session -d -s ah_cdx -x 80 -y 20 "echo codex-says-done; sleep 600"
 check "no transcript: the pane text is used" wait_for 10 'sug cdx; grep -q codex-says-done "$T/asked" && [ "$rc" = 0 ]'
 [ "$F" = 0 ] && echo "ALL PASS"

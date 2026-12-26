@@ -19,6 +19,13 @@ got=$(FAKE_REPLY='go\n1.\u00a0go\n\u001b]52;c;eA==\u0007stop' run "done" -n 2)
 [ "$got" = "$(printf 'go\n]52;c;eA== stop')" ] || { echo "FAIL repeats or terminal codes: $got"; exit 1; }
 got=$(FAKE_REPLY='NONE.' run "done")
 [ -z "$got" ] || { echo "FAIL none: $got"; exit 1; }
+got=$(FAKE_REPLY='NONE\nThe work is finished.' run "done")
+[ -z "$got" ] || { echo "FAIL none, then a remark: $got"; exit 1; }
+printf '#!/bin/sh\ncat >/dev/null\nprintf "%%s" "$FAKE_RAW"\n' >"$tmp/raw"; chmod +x "$tmp/raw"; mkdir "$tmp/r"; mv "$tmp/raw" "$tmp/r/claude"
+for raw in '"Push it"' 'oops' '{"result": {"text": "x"}}'; do
+  rc=0; got=$(printf x | FAKE_RAW=$raw PATH="$tmp/r:$PATH" python3 "$here/scripts/suggest-next.py" 2>&1) || rc=$?
+  [[ $rc = 1 && $got == "suggest-next: unexpected output"* && $got != *Traceback* ]] || { echo "FAIL odd output $raw: rc=$rc $got"; exit 1; }
+done
 got=$(FAKE_REPLY='should not appear' run "")
 [ -z "$got" ] || { echo "FAIL empty input: $got"; exit 1; }
 echo "ok suggest-next"

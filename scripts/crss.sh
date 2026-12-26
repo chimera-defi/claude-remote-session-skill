@@ -695,11 +695,12 @@ cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
     0) echo "crss: suggest is off: set CRSS_SUGGEST=haiku (or codex) in $cfg" >&2; return 2 ;;
     *) echo "crss: bad CRSS_SUGGEST: $CRSS_SUGGEST (haiku, codex or 0)" >&2; return 2 ;;
   esac
+  h=$(helper suggest-next); [ -n "$h" ] || die "suggest-next not found beside $SELF: run scripts/install.sh --apply"
   [ "$*" != --check ] || return 0
   [[ $# -ge 1 && $# -le 2 && $k =~ ^[123]$ ]] || { echo "crss: usage: crss suggest NAME [1|2|3] | --check" >&2; return 2; }
   known "$n" || return 2
-  h=$(helper suggest-next); [ -n "$h" ] || die "suggest-next not found beside $SELF: run scripts/install.sh --apply"
-  if env_ok "$n"; then load "$n"; f=$(transcript_of "$SID"); fi
+  if env_ok "$n"; then load "$n"; else SID=$(field "$n" sessionId); fi
+  f=$(transcript_of "$SID")
   if [ -n "$f" ]; then
     msg=$(records last "$f") || { echo "crss: $n is in the middle of a turn" >&2; return 1; }
   else # no Claude transcript (Codex, or a session another tool started): what its screen shows
