@@ -4,7 +4,7 @@
 Prints one row per bold-lead claim: NOW.md:line, section path, claim label and a short gist.
 Env: CF2_NOW (explicit NOW.md path) or CF2_ROOT (claudefolio-2 checkout, default ~/workspace/claudefolio-2).
 """
-import os, re, signal, sys
+import os, re, signal, stat, sys
 
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
@@ -78,6 +78,14 @@ def main(argv):
         path = os.path.join(root, "NOW.md")
         if not os.path.exists(path) and os.path.exists("NOW.md"):
             path = "NOW.md"
+    try:
+        st = os.stat(path)
+    except OSError as e:
+        print(f"cf2: cannot read {path}: {e.strerror or e}", file=sys.stderr)
+        return 1
+    if not stat.S_ISREG(st.st_mode):
+        print(f"cf2: not a regular file: {path}", file=sys.stderr)
+        return 1
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
