@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
-"""Stop hook: block once if the session left Chrome tabs open (interactive and `claude -p --chrome`).
-Open = tabs_create_mcp calls exceed tabs_close_mcp calls, or a tab-touching chrome call came after the last close.
-Also blocks once while this session still owns servers/render workers/Chrome (env CLAUDE_CODE_SESSION_ID tag in /proc/PID/environ;
-root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped.
-Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spawning Bash, background Agent) must end with a line starting
-"cleaned up:", "kept running:" or "waiting on operator". It also names this turn's leftovers: untracked scratch files it wrote
-(rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -d X; -d refuses unmerged work). All reasons go in one block; stop_hook_active ends it."""
+"""Stop hook: block once if the session left Chrome tabs open (interactive and `claude -p --chrome`). Open = tabs_create_mcp calls exceed tabs_close_mcp calls, or a tab-touching chrome call came after the last close. Also blocks once while this session still owns servers/render workers/Chrome (env CLAUDE_CODE_SESSION_ID tag in /proc/PID/environ; root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped.
+Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spawning Bash, background Agent) must end with a line starting "cleaned up:", "kept running:" or "waiting on operator". It also names this turn's leftovers: untracked scratch files it wrote (rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -d X; -d refuses unmerged work). All reasons go in one block; stop_hook_active ends it."""
 import json, os, re, shlex, subprocess, sys
-WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b"
-                  r"|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)"
-                  r"|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
+WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 KEEP_NEG = re.compile(r"\b(?:no|not|nothing|never)\b[^.!?;\n,:]{0,80}\b(?:kept running|keep(?:s|ing)? (?:it |them )?running|running in the background|will be notified|until it (?:finishes|exits|completes))\b", re.I)
 DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?(operator|user))", re.I)
@@ -23,12 +16,9 @@ CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell", "chrome-he
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")
 MSG = "close your Chrome tabs (tabs_context_mcp, tabs_close_mcp) before you finish"
 P = "mcp__claude-in-chrome__"
-TOUCH = {"tabs_create_mcp", "navigate", "computer", "form_input", "javascript_tool", "find",
-         "get_page_text", "read_page", "gif_creator", "resize_window",
-         "upload_image", "file_upload", "read_console_messages", "read_network_requests", "shortcuts_execute"}
+TOUCH = {"tabs_create_mcp", "navigate", "computer", "form_input", "javascript_tool", "find", "get_page_text", "read_page", "gif_creator", "resize_window", "upload_image", "file_upload", "read_console_messages", "read_network_requests", "shortcuts_execute"}
 
 def chrome_actions(block):
-    """Yield Chrome action names in order, including actions inside a batch."""
     name = block.get("name")
     if not isinstance(name, str) or not name.startswith(P):
         return
@@ -50,28 +40,25 @@ def chrome_actions(block):
 
 GONE = re.compile(r"is not in Claude's tab group|tab group no longer exists")
 
-def errors(path):
-    """Error text by tool_use id, for every failed call in the transcript."""
+def errors(lines):
     out = {}
-    with open(path, "rb", buffering=1 << 20) as f:
-        for line in f:
-            if b'"is_error"' not in line:
-                continue
-            try:
-                content = (json.loads(line).get("message") or {}).get("content")
-            except (ValueError, AttributeError):
-                continue
-            for b in content if isinstance(content, list) else []:
-                if isinstance(b, dict) and b.get("is_error") is True and isinstance(b.get("tool_use_id"), str):
-                    c = b.get("content")
-                    if isinstance(c, list):
-                        c = " ".join(str(x.get("text", "")) for x in c if isinstance(x, dict))
-                    out[b["tool_use_id"]] = str(c)
+    for line in lines:
+        if b'"is_error"' not in line:
+            continue
+        try:
+            content = (json.loads(line).get("message") or {}).get("content")
+        except (ValueError, AttributeError):
+            continue
+        for b in content if isinstance(content, list) else []:
+            if isinstance(b, dict) and b.get("is_error") is True and isinstance(b.get("tool_use_id"), str):
+                c = b.get("content")
+                if isinstance(c, list):
+                    c = " ".join(str(x.get("text", "")) for x in c if isinstance(x, dict))
+                out[b["tool_use_id"]] = str(c)
     return out
 
 def no_effect(block, failed):
-    """A failed call changed no tab. A batch may have run some actions; a lost reply may have run anything;
-    closing a tab that is already gone still counts as closed."""
+    """A failed call changed no tab. A batch may have run some actions; a lost reply may have run anything; closing a tab that is already gone still counts as closed."""
     err = failed.get(block.get("id"))
     name = str(block.get("name"))
     if err is None or name == P + "browser_batch":
@@ -81,57 +68,58 @@ def no_effect(block, failed):
     return "may have happened" not in err
 
 def tabs(h):
-    """Ask for cleanup if tabs are open and no sign-in wait is pending."""
     balance = 0
     touched = waiting = False
     prefix = P.encode()
     try:
-        failed = errors(h["transcript_path"])
         with open(h["transcript_path"], "rb", buffering=1 << 20) as f:
-            for line in f:
-                if prefix not in line or b'"tool_use"' not in line:
-                    # Only a Chrome action can end a wait or reopen closed tabs.
-                    if waiting or (balance <= 0 and not touched):
-                        continue
-                    if b'"assistant"' not in line or b'"text"' not in line:
-                        continue
-                try:
-                    row = json.loads(line)
-                    content = (row.get("message") or {}).get("content")
-                except (ValueError, AttributeError):
+            lines = list(f)
+        failed = errors(lines)
+        for line in lines:
+            if prefix not in line or b'"tool_use"' not in line:
+                if waiting or (balance <= 0 and not touched):
                     continue
-                if not isinstance(content, list):
+                if b'"assistant"' not in line or b'"text"' not in line:
                     continue
-                for block in content:
-                    if not isinstance(block, dict):
-                        continue
-                    if block.get("type") == "text" and row.get("type") == "assistant":
-                        text = block.get("text")
-                        if isinstance(text, str) and (WAIT.search(text) or OPWAIT.search(text)):
-                            waiting = True
-                    if block.get("type") != "tool_use" or no_effect(block, failed):
-                        continue
-                    for name in chrome_actions(block):
-                        if name == "tabs_close_mcp":
-                            balance -= 1
-                            touched = waiting = False
-                        elif name in TOUCH:
-                            if name == "tabs_create_mcp":
-                                balance += 1
-                            touched = True
-                            waiting = False
+            try:
+                row = json.loads(line)
+                content = (row.get("message") or {}).get("content")
+            except (ValueError, AttributeError):
+                continue
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text" and row.get("type") == "assistant":
+                    text = block.get("text")
+                    if isinstance(text, str) and (WAIT.search(text) or OPWAIT.search(text)):
+                        waiting = True
+                if block.get("type") != "tool_use" or no_effect(block, failed):
+                    continue
+                for name in chrome_actions(block):
+                    if name == "tabs_close_mcp":
+                        balance -= 1
+                        touched = waiting = False
+                    elif name in TOUCH:
+                        if name == "tabs_create_mcp":
+                            balance += 1
+                        touched = True
+                        waiting = False
         return (balance > 0 or touched) and not waiting
     except Exception:
         return False
 
+def read_tail(path, n):
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        f.seek(max(0, f.tell() - n))
+        return f.read()
+
 def turn(h, tail=1 << 20):
-    """Assistant text since the last user prompt or tool call, from the transcript's last 1 MB (split replies)."""
     try:
         t = ""
-        with open(h["transcript_path"], "rb") as f:
-            f.seek(0, 2)
-            f.seek(max(0, f.tell() - tail))
-            for line in f.read().decode(errors="ignore").splitlines():
+        for line in read_tail(h["transcript_path"], tail).decode(errors="ignore").splitlines():
                 try:
                     row = json.loads(line)
                     c = (row.get("message") or {}).get("content")
@@ -151,11 +139,7 @@ def turn(h, tail=1 << 20):
         return ""
 
 def turn_uses(h, tail=4 << 20):
-    """Tool uses, failed call IDs and IDs of Writes that created a new file, since the last real user message, from the last 4 MB."""
-    with open(h["transcript_path"], "rb") as f:
-        f.seek(0, 2)
-        f.seek(max(0, f.tell() - tail))
-        lines = f.read().splitlines()
+    lines = read_tail(h["transcript_path"], tail).splitlines()
     uses = []
     failed, created = set(), set()
     for line in reversed(lines):
@@ -167,9 +151,7 @@ def turn_uses(h, tail=4 << 20):
             continue
         c = (e.get("message") or {}).get("content")
         if e.get("type") == "user":
-            if not isinstance(c, list) or not c or not all(
-                isinstance(b, dict) and b.get("type") == "tool_result" for b in c
-            ):
+            if not isinstance(c, list) or not c or not all(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
                 break
         for b in c if isinstance(c, list) else []:
             if not isinstance(b, dict):
@@ -185,24 +167,15 @@ def turn_uses(h, tail=4 << 20):
     return uses, failed, created
 
 def git(d, *a):
-    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-                           "-c", "log.showSignature=false", "-C", d] + list(a),
-                          capture_output=True, text=True, errors="replace", timeout=2).stdout.strip()
+    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", "-C", d] + list(a), capture_output=True, text=True, errors="replace", timeout=2).stdout.strip()
 
 def contract(h, msg):
-    """Reasons from this turn's work: missing end line, scratch files, tmp branches."""
     try:
         uses, failed, created = turn_uses(h)
         why, left = [], []
         cmd = lambda b: (b.get("input") or {}).get("command") or ""
         bg = lambda b: (b.get("input") or {}).get("run_in_background")
-        work = any(
-            b.get("name") in ("Edit", "Write", "NotebookEdit")
-            or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(QUOTED.sub(" ", cmd(b)))))
-            or (b.get("name") == "Agent" and bg(b))
-            for b in uses
-            if b.get("id") not in failed
-        )
+        work = any(b.get("name") in ("Edit", "Write", "NotebookEdit") or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(QUOTED.sub(" ", cmd(b))))) or (b.get("name") == "Agent" and bg(b)) for b in uses if b.get("id") not in failed)
         last_line = msg.rstrip().rsplit("\n", 1)[-1]
         if work and not DONE.match(last_line):
             why.append("end the turn with a 'cleaned up: <what you removed>' line (or 'kept running: <pid, reason>' / 'waiting on operator')")
@@ -211,12 +184,10 @@ def contract(h, msg):
             try:
                 if b.get("id") in failed:
                     continue
-                if (b.get("name") == "Write" and b.get("id") in created and fp.startswith("/") and not fp.startswith("/tmp/claude-") and SCRATCH.search(os.path.basename(fp))
-                        and os.path.exists(fp) and git(os.path.dirname(fp), "ls-files", "--others", "--exclude-standard", "--", fp)):
+                if (b.get("name") == "Write" and b.get("id") in created and fp.startswith("/") and not fp.startswith("/tmp/claude-") and SCRATCH.search(os.path.basename(fp)) and os.path.exists(fp) and git(os.path.dirname(fp), "ls-files", "--others", "--exclude-standard", "--", fp)):
                     left.append("rm " + shlex.quote(fp))
                 if b.get("name") != "Bash":
                     continue
-                # Keep quoted arguments in place so a start point cannot become the branch name.
                 for d, n in BRANCH.findall(QUOTED.sub("Q", cmd(b))):
                     d = os.path.abspath(os.path.join(h.get("cwd") or "/", d))
                     if TMPB.search(n) and git(d, "rev-parse", "--verify", "-q", "refs/heads/" + n):
@@ -234,77 +205,73 @@ def contract(h, msg):
         return []
 
 def rd(root, pid, n):
-    with open("%s/%s/%s" % (root, pid, n), "rb") as f:
-        return f.read()
+    return open("%s/%s/%s" % (root, pid, n), "rb").read()
 
 def procs(sid):
     try:
-        return _procs(sid)
+        root, pp, av, tag = os.environ.get("CRSS_PROC_ROOT", "/proc"), {}, {}, set()
+        for d in os.listdir(root):
+            if not d.isdigit():
+                continue
+            try:
+                pp[d] = rd(root, d, "stat").decode(errors="ignore").rsplit(")", 1)[1].split()[1]
+                av[d] = [x.decode(errors="ignore") for x in rd(root, d, "cmdline").split(b"\0") if x]
+                if len(av[d]) == 1 and " " in av[d][0]:
+                    av[d] = av[d][0].split()  # Chrome rewrites its argv into one space-joined string
+                if b"CLAUDE_CODE_SESSION_ID=" + sid.encode() in rd(root, d, "environ").split(b"\0"):
+                    tag.add(d)
+            except Exception:
+                pass  # gone, or another user's process
+        def up(p):
+            seen = set()
+            while p in pp and p != "1" and p not in seen:
+                seen.add(p)
+                yield p
+                p = pp[p]
+        def comm(p):
+            try:
+                return rd(root, p, "comm").strip()
+            except OSError:
+                return b""
+        me, claude = str(os.getpid()), os.environ.get("CLAUDE_PID")
+        anc = set(up(me))
+        skip = set()
+        for p in up(me):
+            if claude is None and comm(p) == b"claude":
+                claude = p
+        def match(a):
+            b = [os.path.basename(x) for x in a[:3]]
+            if not b:
+                return False
+            if b[0] in CHROME:
+                return not any(x.startswith("--type=") for x in a)
+            if b[0].startswith("python") and a[1:3] == ["-m", "http.server"] or "http-server" in b[:2] or "vite" in b[:2]:
+                return True
+            if b[0] in ("node", "nodejs"):
+                sc = next((x for x in b[1:] if not x.startswith("-")), "")
+                return bool(SCRIPT.match(sc)) or "--serve" in a
+            return False
+        for p in pp:  # direct non-shell children are MCP servers, but not a server exec'd by a Bash tool
+            if pp[p] == claude and comm(p) not in (b"bash", b"sh", b"zsh", b"dash") and not match(av.get(p, [])):
+                skip.add(p)
+        skipped = lambda p: p in anc or any(q in skip for q in up(p))
+        kids = {}
+        for p in pp:
+            kids.setdefault(pp[p], []).append(p)
+        hit = set()
+        for p in pp:
+            if p in tag and match(av.get(p, [])) and not skipped(p):
+                hit.add(p)
+            elif p not in tag and av.get(p) and os.path.basename(av[p][0]) in CHROME and match(av[p]):
+                t = next((q for q in up(p) if q in tag), None)  # Chrome hides its tag: charge the tagged parent
+                if t is None and any(c in tag for c in kids.get(p, ())):
+                    t = p  # `google-chrome ... &`: the shell is gone, but Chrome's helper children keep the tag
+                if t and not skipped(t):
+                    hit.add(t)
+        roots = [p for p in sorted(hit, key=int) if not any(q in hit for q in list(up(p))[1:])]
+        return [(p, " ".join(av.get(p, []))[:60]) for p in roots]
     except Exception:
         return []  # no /proc (macOS) or a race: never cost the tab check
-
-def _procs(sid):
-    root, pp, av, tag = os.environ.get("CRSS_PROC_ROOT", "/proc"), {}, {}, set()
-    for d in os.listdir(root):
-        if not d.isdigit():
-            continue
-        try:
-            pp[d] = rd(root, d, "stat").decode(errors="ignore").rsplit(")", 1)[1].split()[1]
-            av[d] = [x.decode(errors="ignore") for x in rd(root, d, "cmdline").split(b"\0") if x]
-            if len(av[d]) == 1 and " " in av[d][0]:
-                av[d] = av[d][0].split()  # Chrome rewrites its argv into one space-joined string
-            if b"CLAUDE_CODE_SESSION_ID=" + sid.encode() in rd(root, d, "environ").split(b"\0"):
-                tag.add(d)
-        except Exception:
-            pass  # gone, or another user's process
-    def up(p):
-        seen = set()
-        while p in pp and p != "1" and p not in seen:
-            seen.add(p)
-            yield p
-            p = pp[p]
-    def comm(p):
-        try:
-            return rd(root, p, "comm").strip()
-        except OSError:
-            return b""
-    me, claude = str(os.getpid()), os.environ.get("CLAUDE_PID")
-    anc = set(up(me))
-    skip = set()
-    for p in up(me):
-        if claude is None and comm(p) == b"claude":
-            claude = p
-    def match(a):
-        b = [os.path.basename(x) for x in a[:3]]
-        if not b:
-            return False
-        if b[0] in CHROME:
-            return not any(x.startswith("--type=") for x in a)
-        if b[0].startswith("python") and a[1:3] == ["-m", "http.server"] or "http-server" in b[:2] or "vite" in b[:2]:
-            return True
-        if b[0] in ("node", "nodejs"):
-            sc = next((x for x in b[1:] if not x.startswith("-")), "")
-            return bool(SCRIPT.match(sc)) or "--serve" in a
-        return False
-    for p in pp:  # direct non-shell children are MCP servers, but not a server exec'd by a Bash tool
-        if pp[p] == claude and comm(p) not in (b"bash", b"sh", b"zsh", b"dash") and not match(av.get(p, [])):
-            skip.add(p)
-    skipped = lambda p: p in anc or any(q in skip for q in up(p))
-    kids = {}
-    for p in pp:
-        kids.setdefault(pp[p], []).append(p)
-    hit = set()
-    for p in pp:
-        if p in tag and match(av.get(p, [])) and not skipped(p):
-            hit.add(p)
-        elif p not in tag and av.get(p) and os.path.basename(av[p][0]) in CHROME and match(av[p]):
-            t = next((q for q in up(p) if q in tag), None)  # Chrome hides its tag: charge the tagged parent
-            if t is None and any(c in tag for c in kids.get(p, ())):
-                t = p  # `google-chrome ... &`: the shell is gone, but Chrome's helper children keep the tag
-            if t and not skipped(t):
-                hit.add(t)
-    roots = [p for p in sorted(hit, key=int) if not any(q in hit for q in list(up(p))[1:])]
-    return [(p, " ".join(av.get(p, []))[:60]) for p in roots]
 
 def main():
     try:
@@ -318,8 +285,7 @@ def main():
         why += contract(h, h.get("last_assistant_message") or "")
         ps = procs(h["session_id"]) if h.get("session_id") and not (KEEP.search(msg) and not KEEP_NEG.search(msg)) else []
         if ps:
-            why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay"
-                       % ("; ".join("%s %s" % x for x in ps[:8]), " ".join(p for p, _ in ps[:8])))
+            why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay" % ("; ".join("%s %s" % x for x in ps[:8]), " ".join(p for p, _ in ps[:8])))
         if why:
             print(json.dumps({"decision": "block", "reason": "; and ".join(why)}))
     except Exception:
