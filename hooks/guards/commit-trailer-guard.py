@@ -61,6 +61,26 @@ def main():
         v = args.get(key)
         if isinstance(v, str):
             texts.append(v)
+    fp = args.get("file_path")
+    if not isinstance(fp, str):
+        fp = args.get("path") or args.get("filePath")
+    if isinstance(fp, str) and os.path.basename(fp) in ("COMMIT_EDITMSG", "MERGE_MSG", "SQUASH_MSG"):
+        if name.lower() == "write":
+            v = args.get("content")
+            if isinstance(v, str):
+                texts.append(v)
+        elif name.lower() == "edit":
+            for key in ("new_string", "newString"):
+                v = args.get(key)
+                if isinstance(v, str):
+                    texts.append(v)
+        elif name.lower() == "multiedit":
+            for e in args.get("edits") or []:
+                if isinstance(e, dict):
+                    for key in ("new_string", "newString"):
+                        v = e.get(key)
+                        if isinstance(v, str):
+                            texts.append(v)
     if any(BAD.search(t) for t in texts):
         deny(MSG)
 
