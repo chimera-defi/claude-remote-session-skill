@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Stop hook: block once if the session left Chrome tabs open (interactive and `claude -p --chrome`). Open = tabs_create_mcp calls exceed tabs_close_mcp calls, or a tab-touching chrome call came after the last close. Also blocks once while this session still owns servers/render workers/Chrome (env CLAUDE_CODE_SESSION_ID tag in /proc/PID/environ; root override CRSS_PROC_ROOT). Excused by a "kept running" line in the last message; MCP servers and the hook's ancestors are skipped.
-Turn contract: a turn that did work (Edit/Write/NotebookEdit, background or spawning Bash, background Agent) must end with a line starting "cleaned up:", "kept running:" or "waiting on operator". It also names this turn's leftovers: untracked scratch files it wrote (rm /abs/path) and tmp/wip branches it created that still exist (git -C dir branch -d X; -d refuses unmerged work). All reasons go in one block; stop_hook_active ends it."""
-import json, os, re, shlex, subprocess, sys
+"""end-turn, the one Stop hook: at most one block per turn, listing every fix at once, so one retry satisfies it (stop_hook_active ends it). A failing part is skipped; any other error lets the turn end.
+Cleanup: Chrome tabs left open (more tabs_create_mcp than tabs_close_mcp calls, or a tab touched after the last close); servers/render workers/Chrome this session still owns (env CLAUDE_CODE_SESSION_ID in /proc/PID/environ, root override CRSS_PROC_ROOT; excused by a "kept running" line; MCP servers and the hook's ancestors are skipped); a turn that did work must end with "cleaned up:" or "kept running:", and its untracked scratch files and tmp/wip branches are named. A block for these adds paste-ready footer lines from this session's own processes and the crss sessions it started.
+Settings come from env or a JSON object at END_TURN_CONFIG (default ~/.config/crss/end-turn.json); a missing one skips its part. END_TURN_LINT: command fed the same stdin, printing a Stop block JSON (run with END_TURN_UNCHANGED=1 when the turn changed nothing and asked nothing). END_TURN_ROWS: command printing one open row per line, id first, that this session can move now; pushed once per distinct id set. END_TURN_STATE: state dir. END_TURN_SESSION: session name, else tmux.
+A block already happening also asks for numbered reply options when the message asks something without them."""
+import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 KEEP_NEG = re.compile(r"\b(?:no|not|nothing|never)\b[^.!?;\n,:]{0,80}\b(?:kept running|keep(?:s|ing)? (?:it |them )?running|running in the background|will be notified|until it (?:finishes|exits|completes))\b", re.I)
@@ -14,6 +16,10 @@ TMPB = re.compile(r"(?<![a-z])(tmp|temp|scratch|wip|throwaway)(?![a-z])", re.I)
 SCRATCH = re.compile(r"^(tmp|temp|scratch)[-_.]|\.(tmp|temp|bak|orig|rej|swp)$|~$", re.I)  # prefix or suffix only: review 12-14 found word matches on real notes
 CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell", "chrome-headless-shell"}
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")
+KEYS = ("END_TURN_LINT", "END_TURN_ROWS", "END_TURN_STATE", "END_TURN_SESSION")
+ENDQ = re.compile(r"""\?[\s*_"')\]]*$""", re.M)
+NUMBERED = re.compile(r"^\s*(?:\*\*)?\(?\d[.)]\s", re.M)
+FENCED = re.compile(r"(```|~~~).*?(\1|\Z)", re.S)
 MSG = "close your Chrome tabs (tabs_context_mcp, tabs_close_mcp) before you finish"
 P = "mcp__claude-in-chrome__"
 TOUCH = {"tabs_create_mcp", "navigate", "computer", "form_input", "javascript_tool", "find", "get_page_text", "read_page", "gif_creator", "resize_window", "upload_image", "file_upload", "read_console_messages", "read_network_requests", "shortcuts_execute"}
@@ -116,7 +122,7 @@ def read_tail(path, n):
         f.seek(max(0, f.tell() - n))
         return f.read()
 
-def turn(h, tail=1 << 20):
+def last_said(h, tail=1 << 20):
     try:
         t = ""
         for line in read_tail(h["transcript_path"], tail).decode(errors="ignore").splitlines():
@@ -141,7 +147,7 @@ def turn(h, tail=1 << 20):
 def turn_uses(h, tail=4 << 20):
     lines = read_tail(h["transcript_path"], tail).splitlines()
     uses = []
-    failed, created = set(), set()
+    failed, created, whole = set(), set(), False
     for line in reversed(lines):
         try:
             e = json.loads(line)
@@ -152,6 +158,7 @@ def turn_uses(h, tail=4 << 20):
         c = (e.get("message") or {}).get("content")
         if e.get("type") == "user":
             if not isinstance(c, list) or not c or not all(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
+                whole = True  # a Codex rollout never gets here, so its turn counts as changed
                 break
         for b in c if isinstance(c, list) else []:
             if not isinstance(b, dict):
@@ -164,21 +171,26 @@ def turn_uses(h, tail=4 << 20):
                 r = e.get("toolUseResult")
                 if isinstance(r, dict) and r.get("type") == "create":  # "update" means the file was there before this turn
                     created.add(b["tool_use_id"])
-    return uses, failed, created
+    return uses, failed, created, whole
+
+def command(b):
+    return (b.get("input") or {}).get("command") or ""
+
+def worked(uses, failed):
+    bg = lambda b: (b.get("input") or {}).get("run_in_background")
+    return any(b.get("name") in ("Edit", "Write", "NotebookEdit") or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(QUOTED.sub(" ", command(b))))) or (b.get("name") == "Agent" and bg(b)) for b in uses if b.get("id") not in failed)
 
 def git(d, *a):
     return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", "-C", d] + list(a), capture_output=True, text=True, errors="replace", timeout=2).stdout.strip()
 
-def contract(h, msg):
+def contract(h, msg, turn):
     try:
-        uses, failed, created = turn_uses(h)
+        uses, failed, created, _ = turn
         why, left = [], []
-        cmd = lambda b: (b.get("input") or {}).get("command") or ""
-        bg = lambda b: (b.get("input") or {}).get("run_in_background")
-        work = any(b.get("name") in ("Edit", "Write", "NotebookEdit") or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(QUOTED.sub(" ", cmd(b))))) or (b.get("name") == "Agent" and bg(b)) for b in uses if b.get("id") not in failed)
+        work = worked(uses, failed)
         last_line = msg.rstrip().rsplit("\n", 1)[-1]
         if work and not DONE.match(last_line):
-            why.append("end the turn with a 'cleaned up: <what you removed>' line (or 'kept running: <pid, reason>' / 'waiting on operator')")
+            why.append("end the turn with a 'cleaned up: <what you removed>' line (or 'kept running: <pid, reason>')")
         for b in uses:
             fp = (b.get("input") or {}).get("file_path") or ""
             try:
@@ -188,7 +200,7 @@ def contract(h, msg):
                     left.append("rm " + shlex.quote(fp))
                 if b.get("name") != "Bash":
                     continue
-                for d, n in BRANCH.findall(QUOTED.sub("Q", cmd(b))):
+                for d, n in BRANCH.findall(QUOTED.sub("Q", command(b))):
                     d = os.path.abspath(os.path.join(h.get("cwd") or "/", d))
                     if TMPB.search(n) and git(d, "rev-parse", "--verify", "-q", "refs/heads/" + n):
                         k = git(d, "rev-list", "--count", n, "--not", "--remotes")
@@ -273,21 +285,113 @@ def procs(sid):
     except Exception:
         return []  # no /proc (macOS) or a race: never cost the tab check
 
+def part(f, default=None):
+    try:
+        return f()
+    except Exception:
+        return default
+
+def config():
+    path = os.environ.get("END_TURN_CONFIG") or os.path.expanduser("~/.config/crss/end-turn.json")
+    def load():
+        with open(path) as f:
+            return {k: v for k, v in json.load(f).items() if k in KEYS and isinstance(v, str)}
+    cfg = part(load, {})
+    cfg.update((k, os.environ[k]) for k in KEYS if k in os.environ)
+    return cfg
+
+def run(cmd, timeout, data="", **env):
+    """stdout of a command, "" unless it exits 0; a str runs in a shell, in its own group so a timeout kills all of it."""
+    p = subprocess.Popen(cmd, shell=isinstance(cmd, str), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         text=True, errors="replace", start_new_session=True, env={**os.environ, **env})
+    try:
+        out = p.communicate(data, timeout=timeout)[0]
+    except BaseException:
+        part(lambda: os.killpg(p.pid, signal.SIGKILL))
+        raise
+    return out if p.returncode == 0 else ""
+
+def session(cfg):
+    name = cfg.get("END_TURN_SESSION", os.environ.get("AH_SESSION"))
+    if name is None and os.environ.get("TMUX"):
+        pane = os.environ.get("TMUX_PANE")
+        name = run(["tmux", "display-message", "-p"] + (["-t", pane] if pane else []) + ["#S"], 1).strip()
+    name = name or ""
+    return name[3:] if name.startswith("ah_") else name
+
+def lint(cfg, raw, unchanged):
+    if not cfg.get("END_TURN_LINT"):
+        return []
+    out = run(cfg["END_TURN_LINT"], 2, raw, END_TURN_UNCHANGED="1" if unchanged else "")
+    d = json.loads(out) if out.strip() else {}
+    return [d["reason"]] if d.get("decision") == "block" and d.get("reason") else []
+
+def keep_going(cfg, sess, sid):
+    if not cfg.get("END_TURN_ROWS") or not sess:
+        return []
+    rows = [r.strip() for r in run(cfg["END_TURN_ROWS"], 2, END_TURN_SESSION=sess).splitlines() if r.strip()]
+    if not rows:
+        return []
+    state = cfg.get("END_TURN_STATE") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "end-turn")
+    mark = hashlib.sha1("\n".join(sorted({r.split()[0] for r in rows})).encode()).hexdigest()[:16]
+    path = os.path.join(state, "rows-" + re.sub(r"[^\w.-]", "_", sid or sess)[:120])
+    if mark in part(lambda: open(path).read().split(), []):
+        return []
+    os.makedirs(state, exist_ok=True)
+    with open(path, "a") as f:  # unwritable state raises: no push rather than a push on every turn
+        f.write(mark + "\n")
+    more = " (and %d more)" % (len(rows) - 8) if len(rows) > 8 else ""
+    return ["keep going: these open rows can move now, take the next step on each before you end: " + " | ".join(r[:140] for r in rows[:8]) + more]
+
+def children(sess):
+    crss = shutil.which("crss") or os.path.expanduser("~/.local/bin/crss")
+    rows = json.loads(run([crss, "ls", "--json"], 3) or "[]")
+    return [(r["name"], r.get("status")) for r in rows if r.get("by") == sess and r.get("status") != "down"]
+
+def paste_ready(sess, ps):
+    kids = part(lambda: children(sess), []) if sess else []
+    keep = ["%s <why %s stays>" % x for x in ps[:8]] + ["%s <%s: why it stays>" % k for k in kids[:8]]
+    out = "\npaste-ready last line once the above is done:\ncleaned up: <what you removed%s>" % ("" if keep else ", or nothing left behind")
+    return out + ("\nor: kept running: " + "; ".join(keep) if keep else "")
+
+def asks(msg):
+    text = FENCED.sub(" ", msg)
+    return bool(ENDQ.search(text) or WAIT.search(text) or OPWAIT.search(text))
+
 def main():
     try:
-        h = json.load(sys.stdin)
+        signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
+        signal.alarm(12)
+        raw = sys.stdin.read()
+        h = json.loads(raw)
         if h.get("stop_hook_active"):
             return
-        msg = (h.get("last_assistant_message") or "")[-1500:]
-        if WAIT.search(msg) or WAIT.search(turn(h)[-1500:]):
-            return  # mid-task, waiting on the operator (also across split text blocks): keep the tabs open
-        why = [MSG] if tabs(h) and not OPWAIT.search(msg) else []
-        why += contract(h, h.get("last_assistant_message") or "")
-        ps = procs(h["session_id"]) if h.get("session_id") and not (KEEP.search(msg) and not KEEP_NEG.search(msg)) else []
-        if ps:
-            why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay" % ("; ".join("%s %s" % x for x in ps[:8]), " ".join(p for p, _ in ps[:8])))
+        full = h.get("last_assistant_message") or ""
+        msg = full[-1500:]
+        turn = part(lambda: turn_uses(h))
+        cfg = part(config, {})
+        sess = part(lambda: session(cfg), "")
+        why, ps, footer = [], [], False
+        # mid-task, waiting on the operator (also across split text blocks): keep the tabs and processes
+        if not (WAIT.search(msg) or WAIT.search(last_said(h)[-1500:])):
+            why = [MSG] if tabs(h) and not OPWAIT.search(msg) else []
+            left = contract(h, full, turn) if turn else []
+            why += left
+            footer = bool(left)
+            ps = procs(h["session_id"]) if h.get("session_id") and not (KEEP.search(msg) and not KEEP_NEG.search(msg)) else []
+            if ps:
+                why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay" % ("; ".join("%s %s" % x for x in ps[:8]), " ".join(p for p, _ in ps[:8])))
+        final = full or last_said(h)
+        unchanged = bool(turn and turn[3] and not worked(turn[0], turn[1]) and final and not asks(final))
+        why += part(lambda: lint(cfg, raw, unchanged), [])
+        why += part(lambda: keep_going(cfg, sess, h.get("session_id")), [])
         if why:
-            print(json.dumps({"decision": "block", "reason": "; and ".join(why)}))
+            reason = "; and ".join(why)
+            if final and asks(final) and len(NUMBERED.findall(final)) < 2:
+                reason += "; and your message asks something: if you already know the best answer, do it and report it; otherwise give numbered reply options, recommended first"
+            if footer or ps:
+                reason += part(lambda: paste_ready(sess, ps), "")
+            print(json.dumps({"decision": "block", "reason": reason}), flush=True)
     except Exception:
         pass  # never break a session's stop
 

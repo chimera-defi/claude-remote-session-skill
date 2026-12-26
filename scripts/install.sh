@@ -66,6 +66,7 @@ guards() {  # update a live guard only when its content is a version this repo h
   base=$(git -C "$ROOT" rev-parse -q --verify origin/main) || base=HEAD
   for f in "$src"/*.py; do
     n=${f##*/}
+    [[ $n != end-turn.py ]] || continue  # a Stop hook with its own folder, installed above
     if [[ ! -e $dst/$n ]]; then printf 'ABSENT guards/%s\n' "$n"; continue; fi
     if cmp -s -- "$f" "$dst/$n"; then printf 'same guards/%s\n' "$n"; continue; fi
     past=$(git -C "$ROOT" rev-list --objects "$base" -- "hooks/guards/$n")
@@ -132,7 +133,7 @@ one "$ROOT/scripts/rook-report.py" "$BIN/rook-report" 755
 one "$ROOT/scripts/cf2.py" "$BIN/cf2" 755
 one "$ROOT/scripts/owner-live" "$BIN/owner-live" 755
 one "$ROOT/scripts/asks.py" "$BIN/asks" 755
-one "$ROOT/hooks/chrome-tabs-stop.py" "$CLAUDE_DIR/hooks/chrome-tabs-stop/stop.py" 755
+one "$ROOT/hooks/guards/end-turn.py" "$CLAUDE_DIR/hooks/end-turn/end-turn.py" 755  # the one Stop hook
 shopt -s nullglob
 for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done
 for f in "$ROOT"/agents/*.md; do one "$f" "$CLAUDE_DIR/agents/${f##*/}" 644; done

@@ -3,7 +3,8 @@
 set -u
 # shellcheck disable=SC1090,SC1091
 . "$(dirname "$0")/lib/no-live-model.sh"
-H="$(cd "$(dirname "$0")/.." && pwd)/hooks/chrome-tabs-stop.py"
+H="$(cd "$(dirname "$0")/.." && pwd)/hooks/guards/end-turn.py"
+export END_TURN_CONFIG=/dev/null END_TURN_SESSION=
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CRSS_PROC_ROOT="$T/proc" CLAUDE_PID=10; mkdir -p "$T/proc"
 mk() { # pid ppid comm tag(me|other|-) argv...

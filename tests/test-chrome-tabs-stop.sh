@@ -3,7 +3,8 @@
 set -u
 # shellcheck disable=SC1090,SC1091
 . "$(dirname "$0")/lib/no-live-model.sh"
-H="$(cd "$(dirname "$0")/.." && pwd)/hooks/chrome-tabs-stop.py"
+H="$(cd "$(dirname "$0")/.." && pwd)/hooks/guards/end-turn.py"
+export END_TURN_CONFIG=/dev/null END_TURN_SESSION=
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 use() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__%s"}]}}\n' "$1"; }
 batch() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude-in-chrome__browser_batch","input":{"actions":%s}}]}}\n' "$1"; }

@@ -109,7 +109,7 @@ After merge, run `scripts/install.sh` (check only: diffs each file and agent it 
 | `scripts/crss-compat.sh` | `~/.local/bin/crss-compat`, plus symlinks `new-session`, `session-send`, `session-handoff`, `session-doctor`, `session-preserve` → `crss-compat` | `diff` first, then `install -m 755` |
 | `scripts/asks.py` | `~/.local/bin/asks` | `diff` first, then `install -m 755` |
 | `systemd/crss-up.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload` |
-| `hooks/chrome-tabs-stop.py` | `~/.claude/hooks/chrome-tabs-stop/stop.py`, registered as a `Stop` hook in `~/.claude/settings.json` (back it up first) | `diff` first, then `install -m 755` |
+| `hooks/guards/end-turn.py` | `~/.claude/hooks/end-turn/end-turn.py`, registered as the `Stop` hook in `~/.claude/settings.json` (back it up first) | `diff` first, then `install -m 755` |
 | `hooks/guards/*.py` | `~/.claude/hooks/guards/` | `diff` first; on `--apply` a live guard that differs is copied to a dated backup folder under the crss state folder and installed (live mode kept), printed `UPDATED guards/NAME (backup PATH)`; `ABSENT` (also needs a `settings.json` entry) and live-only `EXTRA` stay report-only; a live-only patch prints `LIVE-PATCH guards/NAME` and exits 1 |
 | `scripts/workspace-audit.py` | `~/.local/bin/crss-workspace-audit` | `diff` first, then `install -m 755` |
 | `systemd/workspace-audit{,-procs}.{service,timer}` | `~/.config/systemd/user/` | `diff` first, `install -m 644`, `systemctl --user daemon-reload`; enable a new timer with `systemctl --user enable --now` |

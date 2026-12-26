@@ -2,7 +2,8 @@
 # Stop hook, turn contract: edit turns need a "cleaned up:" line; scratch files and tmp branches are named (fixture transcripts).
 set -u
 shopt -s lastpipe  # chk must set fail in this shell
-H="$(cd "$(dirname "$0")/.." && pwd)/hooks/chrome-tabs-stop.py"
+H="$(cd "$(dirname "$0")/.." && pwd)/hooks/guards/end-turn.py"
+export END_TURN_CONFIG=/dev/null END_TURN_SESSION=
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CRSS_PROC_ROOT="$T/proc" CLAUDE_PID=10; mkdir -p "$T/proc/10"
 echo "10 (claude) S 1 0" >"$T/proc/10/stat"; echo claude >"$T/proc/10/comm"; printf 'claude\0' >"$T/proc/10/cmdline"; : >"$T/proc/10/environ"
