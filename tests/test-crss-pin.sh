@@ -54,7 +54,7 @@ out=$("$C" unpin tutor-old 2>&1); rc=$?
 check "unpin NAME under a prefix pin: says it is still pinned" bash -c '[ "$1" = 1 ] && grep -qF "still pinned by" <<<"$2"' _ "$rc" "$out"
 "$C" unpin 'tutor-*' >/dev/null 2>&1; check "unpin PREFIX*: row gone" bash -c '! grep -q "^tutor" "$1"' _ "$P"
 out=$("$C" unpin free1 2>&1); rc=$?; check "unpin: a name with no pin fails" [ "$rc" != 0 ]
-git init -q "$T/repo"; git -C "$T/repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x
+git init -q "$T/repo"; git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
 "$C" spawn wt1 "$T/repo" --worktree >/dev/null 2>&1; "$C" pin wt1 >/dev/null 2>&1
 echo x >"$(. "$CRSS_STATE/wt1.env"; echo "$WT")/untracked"
 "$C" reap wt1 --unpin --force >/dev/null 2>&1; check "reap --unpin: a kept worktree keeps its pin" grep -q '^wt1' "$P"
