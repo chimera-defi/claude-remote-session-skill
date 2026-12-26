@@ -30,6 +30,7 @@ crss fable --uses [--since D] [--file F]   fable-usage.md rows since D (MM-DD or
 crss handoff show --section S [FILE]       print one section of a HANDOFF.md (default ./HANDOFF.md)
 crss tasks --open [--owner X] [--limit N]   open rows from the launcher ledger TASKS.md
 crss asks --open [--owner X] [--id N|6xx] [--limit N]   open asks from ASKS_OPEN.json
+crss asks --id N --all [--owner X]          every row with that id, open or closed
 crss fleet --mine [--owner X] [--limit N]   open fleet tasks assigned to this session
 crss repeats --desk P [--limit N]           repeated operator rules for a desk (P/K/S/F)
 crss tool NAME                              rows of tool-index.md matching NAME
