@@ -11,7 +11,8 @@ trap cleanup EXIT
 export HOME=$T/home CRSS_STATE=$T/state CRSS_CONFIG=$T/none CRSS_TMUX=true CRSS_NO_SYSTEMD=1
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/p" "$CRSS_STATE" "$T/work"
 F=0
-check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/check.sh"
 
 # A malformed pid in a session record must be skipped like any other bad record, not crash the scan.
 SID=00000000-0000-4000-8000-000000000001

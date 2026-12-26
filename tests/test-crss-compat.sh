@@ -25,7 +25,8 @@ for x in new-session session-send session-handoff session-doctor session-preserv
   ln -s "$ROOT/scripts/crss-compat.sh" "$T/bin/$x"
 done
 F=0
-check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/check.sh"
 last_call() { tail -n1 "$T/calls"; }
 
 # session-handoff: every status maps to SAFE or a reason; both name forms resolve

@@ -6,7 +6,8 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 F=0
-check() { if "${@:2}"; then echo "PASS: $1"; else echo "FAIL: $1"; F=1; fi; }
+# shellcheck disable=SC1090,SC1091
+. "$(dirname "$0")/lib/check.sh"
 export HOME=$T/home CRSS_STATE=$T/state CRSS_CONFIG=$T/none CRSS_TMUX=true CRSS_NO_SYSTEMD=1
 mkdir -p "$HOME/.claude/sessions" "$CRSS_STATE"
 R=$T/repo; git init -q -b main "$R"
