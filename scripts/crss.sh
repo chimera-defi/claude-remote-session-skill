@@ -45,6 +45,10 @@ CRSS_NAMES=auto|plain (spawn; default auto): Claude titles the session itself, o
 H
 }
 die() { echo "crss: $*" >&2; exit 1; }
+fifo_open() { # FILE: a named pipe that would block its reader open forever without a writer; already-open fds pass
+  case $1 in /dev/stdin | /dev/fd/* | /proc/self/fd/*) return 1 ;; esac
+  [ -p "$1" ]
+}
 tm() { $CRSS_TMUX "$@"; }
 # showUntrackedFiles: with "no" in any config, status and worktree remove see new files as clean and delete them
 git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false -c status.showUntrackedFiles=normal "$@"; } # never run repo config hooks/helpers while scanning
@@ -526,13 +530,14 @@ cmd_spawn() {
   while [ $# -gt 0 ]; do
     case $1 in --model | --effort | --title | --brief | --lane) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
     case $1 in --model | --effort | --brief | --lane) [[ $2 != -* ]] || die "$1 needs a value" ;; esac
+    case $1 in --model | --effort | --title | --lane) [ -n "$2" ] || die "$1 needs a value" ;; esac
     case $1 in
       --model) model=$2; shift 2 ;;
       --effort) effort=$2; shift 2 ;;
       --title) title=$2; shift 2 ;;
       --worktree) wt=1; shift ;;
       --code-mode) cm=1; shift ;;
-      --brief) brief=$2; { [ -r "$brief" ] && [ ! -d "$brief" ]; } || die "cannot read $brief"; shift 2 ;;
+      --brief) brief=$2; { [ -r "$brief" ] && [ ! -d "$brief" ] && ! fifo_open "$brief"; } || die "cannot read $brief"; shift 2 ;;
       --via-swarm) via=1; shift ;;
       --wait) vwait=1; shift ;;
       --lane) lane=$2; shift 2 ;;
@@ -1125,7 +1130,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   done
   [ -n "$f" ] || [ $# -gt 0 ] || { echo "crss: usage: crss send NAME (TEXT... | --file F)" >&2; return 2; }
   [ -z "$f" ] || [ $# -eq 0 ] || { echo "crss: send: --file takes no TEXT" >&2; return 2; }
-  [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ]; } || { echo "crss: cannot read $f" >&2; return 2; }
+  [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ] && ! fifo_open "$f"; } || { echo "crss: cannot read $f" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
   if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
@@ -1583,7 +1588,7 @@ PY
 cmd_lint_brief() {
   local f=${1:-} cl rc=0
   [ $# -eq 1 ] || die "lint-brief: usage: crss lint-brief FILE"
-  [ -r "$f" ] && [ ! -d "$f" ] || die "lint-brief: cannot read $f"
+  [ -r "$f" ] && [ ! -d "$f" ] && ! fifo_open "$f" || die "lint-brief: cannot read $f"
   command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "lint-brief: swarm CLI not found (set CRSS_SWARM)"
   swarm_cli lint-brief "$f" || rc=$?
   if [ -n "${CRSS_CARD_LINT:-}" ]; then cl=$CRSS_CARD_LINT

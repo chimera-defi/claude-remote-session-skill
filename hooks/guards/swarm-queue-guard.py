@@ -3,7 +3,7 @@
 import os
 import re
 import shlex
-from _hook import HEREDOC, command, deny, payload, tool
+from _hook import HEREDOC, deny, payload, shell_cmd, tool
 
 QUEUE = re.compile(
     r"(?:\.sessions/launcher-ledger/swarm/queue|(?:^|[\s'\"=:/])swarm/queue)(?:/|\b)"
@@ -127,9 +127,9 @@ def main():
         if isinstance(fp, str) and QUEUE.search(fp):
             deny(MSG)
         return
-    if name and name not in ("Bash", "bash", "Shell"):
+    cmd = shell_cmd(p)
+    if cmd is None:
         return
-    cmd = command(args)
     if runs_opencode(cmd):
         deny(MSG)
     if (QUEUE.search(cmd) or ATTACHED_QUEUE.search(cmd)) and writes_queue(cmd):

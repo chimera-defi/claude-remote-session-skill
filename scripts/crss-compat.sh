@@ -44,6 +44,8 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
     esac
   done
   [ -n "$folder" ] || die "usage: new-session FOLDER [workspace|sessions|auto] [--alias A] [--task-file F]"
+  fifo_open() { case $1 in /dev/stdin | /dev/fd/* | /proc/self/fd/*) return 1 ;; esac; [ -p "$1" ]; }
+  [ -z "$brief" ] || { [ -r "$brief" ] && [ ! -d "$brief" ] && ! fifo_open "$brief"; } || die "--task-file cannot be read: $brief"
   case "/$folder/" in *"/../"*|*"/./"*) die "folder escapes its root: $folder" ;; esac
   [[ $folder != /* ]] || die "folder escapes its root: $folder"
   local ws=${CRSS_WORKSPACE:-$HOME/workspace}/$folder ss=$HOME/.sessions/$folder base

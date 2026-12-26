@@ -2,7 +2,7 @@
 """PreToolUse Bash guard: `gh repo create` must pass --private; other gh commands pass through."""
 import re
 import shlex
-from _hook import command, deny, payload, tool
+from _hook import deny, payload, shell_cmd
 
 MSG = "gh repo create needs --private; new GitHub repos start private (only the operator publicizes after leak scan and review)"
 CREATE_VALUE_FLAGS = {"-d", "--description", "-g", "--gitignore", "-h", "--homepage",
@@ -44,11 +44,9 @@ def visibility_flags(tokens):
 
 
 def main():
-    p = payload()
-    name, args = tool(p)
-    if name and name not in ("Bash", "bash", "Shell"):
+    cmd = shell_cmd(payload())
+    if cmd is None:
         return
-    cmd = command(args)
     for rest in create_arg_list(cmd):
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
