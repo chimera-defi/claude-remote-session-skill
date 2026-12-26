@@ -241,16 +241,19 @@ def changes(old, new):
     return out, keep, merged, unavailable
 
 def digest_text(lines):
-    """(text, lines used): join lines, cut on a line boundary under DIGEST_MAX, append '+N more' for the unsent rest."""
-    if len("\n".join(lines)) <= DIGEST_MAX: return "\n".join(lines), len(lines)
+    """(text, lines used, cut-inside remainder): join lines, cut on a line boundary under DIGEST_MAX, append '+N more' for the unsent rest."""
+    if len("\n".join(lines)) <= DIGEST_MAX: return "\n".join(lines), len(lines), ""
     out, used = [], 0
     for i, l in enumerate(lines):
         tail = f"\n+{len(lines) - i} more"
         if used + len(l) + 1 + len(tail) > DIGEST_MAX: break
         out.append(l); used += len(l) + 1
     n = len(lines) - len(out)
-    if not out: out = [lines[0][:DIGEST_MAX - 20]]; n -= 1  # one line alone is too long: cut inside it
-    return "\n".join(out) + (f"\n+{n} more" if n else ""), len(lines) - n
+    extra = ""
+    if not out:  # one line alone is too long: cut inside it, carry the rest
+        cut = lines[0][:DIGEST_MAX - 20]
+        out = [cut]; n -= 1; extra = lines[0][DIGEST_MAX - 20:]
+    return "\n".join(out) + (f"\n+{n} more" if n else ""), len(lines) - n, extra
 
 def main():
     try:
@@ -325,9 +328,9 @@ def main():
     os.environ.setdefault("BUS_SENDER", "pr-watch")
     rest, digest_failed = lines, False
     if lines:
-        text, used = digest_text(lines)
+        text, used, extra = digest_text(lines)
         digest_failed = not send(DIGEST, text)
-        if not digest_failed: rest = lines[used:]  # lines cut at the boundary wait for the next run
+        if not digest_failed: rest = ([extra] if extra else []) + lines[used:]  # lines cut at the boundary wait for the next run
     if len(rest) > PENDING_MAX:
         def dropped(line):
             m = DROPPED.match(line)
