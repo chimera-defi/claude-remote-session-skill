@@ -252,7 +252,8 @@ def cmd_asks(args):
 
 
 ZONES = {"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0}
-DUE = re.compile(r"(?<![\d-])(?:(\d{4})-)?(\d\d)-(\d\d)(?![\d-])(?:[ T]+(\d{1,2}):(\d\d))?\s*(?:([+-]\d\d)(?::?(\d\d))?(?![\d-])|(CEST|CET|UTC|GMT|Z)\b)?")
+DUE = re.compile(r"(?<![\d-])(?:(\d{4})-)?(\d\d)-(\d\d)(?![\d-])(?:[ T]+(\d{1,2}):(\d\d))?"
+                 r"(?:\s*(CEST|CET|UTC|GMT|Z)(?![A-Za-z])(?:([+-][01]?\d)(?!\d))?|(?:\s+([+-][01]\d)(?::?(\d\d))?|([+-][01]\d))(?![\d:-]))?")  # 09:00-17:00 is a range, not an offset
 
 
 def operator_zone():
@@ -267,12 +268,12 @@ def operator_zone():
 def next_check_due(cell, now):
     """(when, text) of the first date in a next-check cell, else None. No year: the nearest one; no time: the end of that day."""
     for m in DUE.finditer(flat(cell)):
-        year, month, day, hour, minute, off, offmin, name = m.groups()
-        zone = now.tzinfo
+        year, month, day, hour, minute, name, plus, off, offmin, glued = m.groups()
+        zone, off = now.tzinfo, off or glued
         if off:
             zone = timezone(timedelta(hours=int(off), minutes=int(off[0] + (offmin or "0"))))
         elif name:
-            zone = timezone(timedelta(hours=ZONES[name]))
+            zone = timezone(timedelta(hours=ZONES[name] + int(plus or 0)))
         found = []
         for y in [int(year)] if year else [now.year - 1, now.year, now.year + 1]:
             try:
@@ -622,7 +623,7 @@ def main(argv=None):
     a.add_argument("--owner", help="match asks assigned to this owner")
     a.add_argument("--id", help="ask id, comma list, or prefix wildcard like 6xx")
     a.add_argument("--all", action="store_true", help="with --id: also closed rows; one block per row, open or closed")
-    a.add_argument("--limit", type=int, help="max rows (default 15; 0 = all)")
+    a.add_argument("--limit", type=int, help="max rows (default 15, all with --overdue; 0 = all)")
     a.set_defaults(fn=cmd_asks)
 
     f = sub.add_parser("fleet", help="open fleet tasks for this session or an owner")
