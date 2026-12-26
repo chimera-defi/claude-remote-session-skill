@@ -33,8 +33,11 @@ def run(args, cwd=None, timeout=1800):
         return subprocess.CompletedProcess(args, 127, "", str(e))
 
 
+GIT_SAFE = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false")
+
+
 def git(repo, *args, check=True):
-    r = run(["git", "-C", str(repo), *args])
+    r = run(["git", "-C", str(repo), *GIT_SAFE, *args])
     if check and r.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {(r.stdout + r.stderr).strip()[-300:]}")
     return r
@@ -44,7 +47,7 @@ def resolve_repo(arg):
     if not arg or not arg.strip():
         raise SystemExit(f"coland: not a git repo: {arg}")
     for c in (Path(arg).expanduser(), Path.home() / "workspace" / arg, Path.home() / ".sessions" / arg):
-        if c.is_dir() and run(["git", "-C", str(c), "rev-parse", "--git-dir"]).returncode == 0:
+        if c.is_dir() and run(["git", "-C", str(c), *GIT_SAFE, "rev-parse", "--git-dir"]).returncode == 0:
             return c.resolve()
     raise SystemExit(f"coland: not a git repo: {arg}")
 
@@ -247,7 +250,7 @@ def main(argv=None):
     finally:
         if ok:
             remove_worktree(repo, wt)
-            run(["git", "-C", str(repo), "worktree", "prune"])
+            run(["git", "-C", str(repo), *GIT_SAFE, "worktree", "prune"])
 
 
 if __name__ == "__main__":
