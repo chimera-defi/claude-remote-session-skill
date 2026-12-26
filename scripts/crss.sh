@@ -28,7 +28,7 @@ crss ls --all [--hours N] [--tmp]   also transcripts no crss session has (Deskto
 crss adopt SID NAME [DIR]         run such a transcript as crss session NAME (SID or its first 8+ characters); refused while a running claude has it or it was written to under 2 minutes ago
 crss peek NAME [LINES]            header line (NAME STATUS TITLE) + last LINES (30) non-blank pane lines
 crss suggest NAME [1|2|3] | --check | --push   up to three likely next replies, one per line (nothing is sent), from its last answer, or its screen when it has no Claude transcript; one small model call; off unless CRSS_SUGGEST=haiku or codex; --check: exit 0 when on
-                                  --push: for an async Stop hook, sends the choices with $CRSS_SUGGEST_PUSH when a pinned session, or one you are talking to from the Claude app, ends a turn without its own numbered choices
+                                  --push: for an async Stop hook, sends the choices with $CRSS_SUGGEST_PUSH when a session you are talking to from the Claude app ends a turn; with no replies when there is nothing to answer
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
@@ -710,26 +710,23 @@ cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
   fi
   python3 "$h" -n "$k" --lane "$CRSS_SUGGEST" <<<"$msg"
 }
-# suggest --push: a Stop hook (async) that sends reply choices for a pinned session or one the operator is
+# suggest --push: a Stop hook (async) that sends reply choices for a session the operator is
 # talking to from the Claude app, which draws no suggestion. Prints nothing and exits 0 whatever happens.
 suggest_push() {
-  local in n sid f how msg h r stamp now
+  local in n sid f msg h r=() stamp
   [ -n "${CRSS_SUGGEST_PUSH:-}" ] && [ -n "${TMUX_PANE:-}" ] && in=$(cat) && f=$(jf "$in" transcript_path) && [ -f "$f" ] || return 0
   sleep "${CRSS_SUGGEST_WAIT:-10}" # another Stop hook may send the turn on, or a reply may already be there
   n=$(tm display-message -p -t "$TMUX_PANE" '#S'); n=${n#ah_}
   sid=$(jf "$in" session_id) # a one-shot claude started inside the session has its own id
   valid_name "$n" && [ -n "$sid" ] && [ "$sid" = "$(field "$n" sessionId)" ] || return 0
-  how=$(records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}") || { [ -f "$CRSS_PINNED" ] && [ -r "$CRSS_PINNED" ] && pin_note "$n" >/dev/null; } || return 0
+  records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}" || return 0
   msg=$(records last "$f") && [ -n "$msg" ] || return 0
-  [ "$(tail -n 15 <<<"$msg" | grep -cE '^[[:space:]>*_-]*[1-9][.)][[:space:]*_]')" -lt 2 ] || return 0 # it ends with its own choices
-  stamp=$CRSS_STATE/$n.suggested; now=$(date +%s); h=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
+  stamp=$CRSS_STATE/$n.suggested; h=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
   [ "$h" != "$(cat "$stamp" 2>/dev/null)" ] || return 0 # a turn that stopped twice
-  [ "$how" = turn ] || [ $((now - $(stat -c %Y "$stamp" 2>/dev/null || echo 0))) -ge $((${CRSS_SUGGEST_GAP_MIN:-10} * 60)) ] || return 0
   echo "$h" >"$stamp"
   h=$(helper suggest-next); mapfile -t r < <(python3 "$h" --lane "$CRSS_SUGGEST" <<<"$msg")
-  [ ${#r[@]} -ge 2 ] || return 0
   read -ra h <<<"$CRSS_SUGGEST_PUSH"
-  "${h[@]}" "$n" "${r[@]}"
+  "${h[@]}" "$n" "${r[@]}" # no replies: the command clears what it showed for the last turn
 }
 cmd_wait() {
   local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2} notify=''

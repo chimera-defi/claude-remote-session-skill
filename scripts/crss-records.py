@@ -9,7 +9,7 @@
   title FILE               latest custom title, else latest AI title
   ended FILE               exit 0 when the turn is over: the last real message is an assistant one with stop_reason end_turn
   last FILE                text of the answer that ended the turn; exit 1 while the turn is not over
-  open FILE MINUTES        "turn" when the last prompt came from the Claude app in the last MINUTES, "open" when an earlier one did, else exit 1
+  open FILE MINUTES        exit 0 when a prompt came from the Claude app in the last MINUTES, else 1
   usage FILE               TIME TOKENS TTL (tabs): last real message, context of the last answer, its cache life
   pane                     a captured pane (tmux -p -e, on stdin) as plain text, without the reply Claude suggests in its input box
   trust DIR                accept the folder-trust dialog for DIR in ~/.claude.json
@@ -191,7 +191,6 @@ def cmd_last(path):
 
 
 def cmd_open(path, minutes):
-    first = True
     for raw in reversed(tail(path, 4000)):
         if b'"promptSource"' not in raw:
             continue
@@ -201,9 +200,7 @@ def cmd_open(path, minutes):
         if time.time() - when(j) > int(minutes) * 60:
             break
         if "queueSkipSlashCommands" in j:  # CLI 2.1.354 writes this key on prompts sent from the app only
-            print("turn" if first else "open")
             return 0
-        first = False
     return 1
 
 

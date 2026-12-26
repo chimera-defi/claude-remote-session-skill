@@ -123,8 +123,8 @@ app, `crss reap` doesn't touch it.
   `--prompt-suggestions` (print mode only). `CRSS_DEFAULT_ARGS` is copied into a session's `ARGS=` at
   spawn: for an existing session edit `ARGS=` in `NAME.env` under `CRSS_STATE`, then `crss restart NAME`.
 
-- **On a phone:** the app draws no suggestion. `crss suggest --push` as a Stop hook sends two or three
-  choices through `$CRSS_SUGGEST_PUSH` instead (settings: [Env knobs](../examples/crss-overlay/README.md#env-knobs)):
+- **On a phone:** the app draws no suggestion. `crss suggest --push` as a Stop hook hands up to three
+  replies for each session you are talking to from the app to `$CRSS_SUGGEST_PUSH` (settings: [Env knobs](../examples/crss-overlay/README.md#env-knobs)):
   `{"type": "command", "command": "crss suggest --push", "async": true, "timeout": 120}`. `async`
   keeps it from holding up the turn; it prints nothing and never blocks.
 
