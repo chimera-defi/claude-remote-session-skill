@@ -1,31 +1,146 @@
 #!/usr/bin/env python3
-"""PreToolUse Bash guard: no pattern kills (pkill -f, killall, pgrep ... | xargs kill, pgrep ... | while read p; do kill)."""
+"""PreToolUse Bash guard: no pattern kills (pkill, killall, pgrep piped into kill or into a while-read loop that kills,
+kill $(pgrep ...)). Only words the shell would run count, also inside $(...), bash -c, eval, ssh and a heredoc fed to
+a shell; a mention in a search, an echo, a message or a brief passes."""
 import re
 from _hook import deny, payload, shell_cmd
 
-PKILL = re.compile(r"\bpkill\b")
-KILLALL = re.compile(r"\bkillall\b")
-PIPE = re.compile(r"\bpgrep\b[^\n;]*\|\s*[^\n;]*\bxargs\b[^\n;]*\bkill\b")
-SUBST = re.compile(r"\bkill\b[^\n;]*(?:\$\(|`)\s*pgrep\b")
 MSG = "pattern-kill blocked: record the PID at start and kill only that PID (no pkill -f, killall, or pgrep | xargs kill)"
-
-
-TOKEN = re.compile(r"\d*[<>]&\d*|&>|\|\||&&|\|&?|[;&\n(){}]|[^\s|;&(){}<>]+|[<>]")
-ENDS = {";", "&", "&&", "||", "\n"}
-OPENS = ENDS | {"|", "|&", "(", "{", "!", "if", "then", "else", "elif", "do", "while", "until", "sudo", "command"}
+LEX = re.compile(r"""(?P<sp>[ \t\r]+)|(?P<op>\d*[<>]&[\d-]*|&>>?|<<<|<<-?|\d*>>|\|\||&&|\|&|;;|\d*[<>]|[;&|\n()])"""
+                 r"""|'(?P<sq>[^']*)'?|"(?P<dq>(?:\\.|[^"\\])*)"?|`(?P<bq>[^`]*)`?|\\(?P<esc>.)"""
+                 r"""|(?P<w>(?:\$\{[^}\n]*\}|\{\}|[^\s'"`\\;&|(){}<>\d]|\d(?!\d*[<>]))+|\d+)|(?P<brace>[{}])|.""", re.S)
+ENDS = {";", ";;", "&", "&&", "||", "\n"}
+PIPES = {"|", "|&"}
+KEYWORDS = {"!", "if", "then", "else", "elif", "do", "while", "until", "{", "}"}
+OPENS = ENDS | PIPES | KEYWORDS | {"(", "sudo", "command"}
 LOOPS = {"while", "until", "for", "select"}
+WRAPPERS = {"sudo", "doas", "command", "builtin", "exec", "env", "nohup", "setsid", "time", "timeout", "nice", "ionice",
+            "stdbuf", "xargs", "watch", "rtk", "proxy"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+ASSIGN = re.compile(r"\w+\+?=")
+NUMBER = re.compile(r"[\d.]+[smhd]?$")
 
 
-def loop_kill(cmd):
+def substitutions(s):
+    """The command texts inside $(...) and backquotes of a double-quoted string or a heredoc."""
+    out, i = [], 0
+    while (m := re.compile(r"\\.|\$\(|`[^`]*", re.S).search(s, i)):
+        i = m.end()
+        if m[0][0] == "`":
+            out.append(m[0][1:])
+            i += 1
+        elif m[0] == "$(":
+            depth = 1
+            for p in re.compile(r"[()]").finditer(s, i):
+                depth += 1 if p[0] == "(" else -1
+                if not depth:
+                    break
+            end = p.start() if not depth else len(s)
+            out.append(s[i:end])
+            i = end
+    return out
+
+
+def lex(cmd):
+    """[(kind, text, inner)]: kind "op" or "word" (quotes removed). inner: command texts inside the word; for a heredoc
+    delimiter, (body, whether it is quoted)."""
+    toks, late, i = [], [], 0  # late: heredocs whose body starts on the next line
+    word, quoted, inner = None, False, []
+
+    def flush():
+        nonlocal word, quoted, inner
+        if word is None:
+            return
+        if toks and toks[-1][:2] in (("op", "<<"), ("op", "<<-")):
+            late.append((len(toks), word, quoted))
+        # a quoted ";" or "do" is no operator or keyword
+        toks.append(("word", word + "\0" if quoted and word in OPENS | LOOPS | {"done"} else word, inner))
+        word, quoted, inner = None, False, []
+
+    while i < len(cmd):
+        if word is None and cmd[i] == "#":
+            i = cmd.find("\n", i)
+            if i < 0:
+                break
+        m = LEX.match(cmd, i)
+        i, kind, text = m.end(), m.lastgroup, m[m.lastgroup] if m.lastgroup else ""
+        if kind == "brace" and word is None:
+            kind = "op"
+        if kind in ("sp", "op"):
+            flush()
+            if kind == "op":
+                toks.append(("op", text, []))
+            if text == "\n":
+                for at, delim, plain in late:
+                    end = re.compile(r"^\t*%s$" % re.escape(delim), re.M).search(cmd, i)
+                    toks[at] = ("word", delim, (cmd[i:end.start() if end else len(cmd)], plain))
+                    i = end.end() if end else len(cmd)
+                late = []
+            continue
+        word = (word or "") + text
+        quoted = quoted or kind in ("sq", "dq", "esc")
+        if kind == "dq":
+            inner += substitutions(text)
+        elif kind == "bq":
+            inner.append(text)
+    flush()
+    return toks
+
+
+def command_at(words):
+    """(index of the word that is run, whether xargs runs it); (None, ...) when there is none."""
+    i, xargs = 0, False
+    while i < len(words):
+        name = words[i].rsplit("/", 1)[-1]
+        if name in WRAPPERS:
+            i, xargs = i + 1, xargs or name == "xargs"
+            if name == "command" and words[i:i + 1] in (["-v"], ["-V"]):
+                return None, xargs
+            while i < len(words) and (words[i][:1] == "-" or NUMBER.match(words[i])):
+                i += 2 if re.fullmatch(r"-[ugsICda]", words[i]) else 1
+        elif name in KEYWORDS or ASSIGN.match(words[i]):
+            i += 1
+        else:
+            return i, xargs
+    return None, xargs
+
+
+def name_of(words):
+    i, _ = command_at(words)
+    return "" if i is None else words[i].rsplit("/", 1)[-1]
+
+
+def probe(args):
+    """kill -0 and kill -l send no signal."""
+    return args[:1] in (["-0"], ["-l"], ["-L"]) or args[:2] == ["-s", "0"]
+
+
+def no_pattern(args):
+    """pkill -P PID (the children of a recorded PID) or a version or help call: nothing is matched by name."""
+    return args[:1] in (["-V"], ["--version"], ["--help"]) or bool(re.fullmatch(r"(-(\d+|[A-Z]{3,}) )?-P [\d,]+( -(\d+|[A-Z]{3,}))?", " ".join(args)))
+
+
+def script_of(name, args):
+    """The command text a shell, eval or ssh is given as arguments."""
+    if name in SHELLS:
+        at = next((k for k, a in enumerate(args) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
+        return "" if at is None else " ".join(args[at + 1:at + 2])
+    if name == "eval":
+        return " ".join(args)
+    if name == "ssh":
+        i = 0
+        while i < len(args) and args[i][:1] == "-":
+            i += 2 if re.fullmatch(r"-[bcDEeFIiJLlmOopQRSWw]", args[i]) else 1
+        return " ".join(args[i + 1:])
+    return ""
+
+
+def loop_kill(toks):
     """True when pgrep is piped into a `while read` loop that runs kill. One pass, so a long command stays fast."""
-    toks = TOKEN.findall(cmd)
-    seen = piped = comment = False  # pgrep in this pipeline; a pipe after it
+    seen = piped = False  # pgrep in this pipeline; a pipe after it
     depth, start = 0, True  # loops open since that pipe; is this word in command position
     for i, t in enumerate(toks):
-        if comment and t != "\n":
-            continue
-        comment = start and t.startswith("#")
-        if comment or (t == "\n" and start):  # a pipeline goes on after a trailing |
+        if t == "\n" and start:  # a pipeline goes on after a trailing |
             continue
         word = t.rsplit("/", 1)[-1]
         if depth:
@@ -36,7 +151,7 @@ def loop_kill(cmd):
                 piped = False
             elif start and word == "kill" and not probe(toks[i + 1:i + 3]):
                 return True
-        elif t in ("|", "|&"):
+        elif t in PIPES:
             piped = seen
         elif t in ENDS:
             seen = piped = False
@@ -48,19 +163,65 @@ def loop_kill(cmd):
     return False
 
 
-def probe(args):
-    """kill -0 and kill -l send no signal."""
-    return args[:1] in (["-0"], ["-l"], ["-L"]) or args == ["-s", "0"]
+def pattern_kill(cmd, level=0, under=""):
+    """under: the command this text is an argument of, by substitution."""
+    if level > 6:
+        return False
+    toks = lex(cmd)
+    if loop_kill([t for _, t, _ in toks]):
+        return True
+    stack, words, piped, target = [], [], False, False  # target: this word is a redirection's file
+
+    def runs():
+        i, xargs = command_at(words)
+        if i is None:
+            return False
+        name, args = words[i].rsplit("/", 1)[-1], words[i + 1:]
+        if name in ("pkill", "killall") and not no_pattern(args):
+            return True
+        if name == "pgrep" and "kill" in (under, *(name_of(w) for w, _ in stack[-1:])):
+            return True
+        if name == "kill" and xargs and piped and not probe(args):
+            return True
+        script = script_of(name, args)
+        return bool(script) and pattern_kill(script, level + 1)
+
+    for kind, t, inner in toks + [("op", "\n", [])]:
+        if kind == "word":
+            if isinstance(inner, tuple):
+                body, plain = inner
+                name = name_of(words)
+                inner = [body] if name in SHELLS or name == "ssh" else [] if plain else substitutions(body)
+            if any(pattern_kill(s, level + 1, name_of(words)) for s in inner):
+                return True
+            if not target:
+                words.append(t)
+            target = False
+        elif t == "(":
+            stack.append((words, piped))
+            words, piped = [], False
+        elif t == ")":
+            if stack:  # else a case pattern
+                if runs():
+                    return True
+                words, piped = stack.pop()
+            else:
+                words = []
+        elif t in ENDS or t in PIPES or t in "{}":
+            if t == "\n" and not words and piped:
+                continue
+            if runs():
+                return True
+            piped = t in PIPES and (piped or name_of(words) == "pgrep")
+            words = []
+        else:
+            target = "&" not in t or t[0] == "&"
+    return False
 
 
 def main():
     cmd = shell_cmd(payload())
-    if cmd is None:
-        return
-    cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
-    cmd = cmd.replace("\\", "").replace('"', "").replace("'", "")
-    cmd = re.sub(r"\|\s*\n\s*", "| ", cmd)  # a pipeline goes on after a trailing |
-    if any(r.search(cmd) for r in (PKILL, KILLALL, PIPE, SUBST)) or loop_kill(cmd):
+    if cmd and re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", cmd) and pattern_kill(cmd.replace("\\\r\n", "").replace("\\\n", "")):
         deny(MSG)
 
 
