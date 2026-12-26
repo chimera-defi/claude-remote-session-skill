@@ -18,7 +18,13 @@ hasnt() { case $out in *"$2"*) echo "FAIL $1: unwanted '$2' in '$out'"; fail=1 ;
 quiet() { [ -z "$out" ] || { echo "FAIL $1: got '$out'"; fail=1; }; }
 user >"$T/t.jsonl"
 out=$(run "Done."); quiet no-sources
-out=$(run "Should I merge?"); quiet question-never-blocks
+out=$(run "Should I merge?"); has question-alone-blocks "numbered reply options"
+out=$(run "Built it. Tell me which colour you want."); has choice-blocks "numbered reply options"
+out=$(run "Which one?\n1. a (recommended)\n2. b"); quiet numbered-options
+out=$(run "Why did it fail? The path was wrong. Fixed.\nTests pass.\nMerged.\nAll good."); quiet early-question
+out=$(run 'Log:\n```\nok?\n```\nDone.'); quiet fenced-question
+out=$(run "The button says \"Continue?\" now."); quiet quoted-question
+out=$(ACTIVE=true run "Should I merge?"); quiet question-refire
 out=$(END_TURN_ROWS='false' run x); quiet rows-fail
 out=$(END_TURN_ROWS='echo nonsense; sleep 9' run x); quiet rows-timeout
 out=$(END_TURN_LINT='echo not-json' END_TURN_ROWS='echo 7 ship it' run x); has bad-lint-skipped "keep going"

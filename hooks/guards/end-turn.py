@@ -2,7 +2,7 @@
 """end-turn, the one Stop hook: at most one block per turn, listing every fix at once, so one retry satisfies it (stop_hook_active ends it). A failing part is skipped; any other error lets the turn end.
 Cleanup: Chrome tabs left open (more tabs_create_mcp than tabs_close_mcp calls, or a tab touched after the last close); servers/render workers/Chrome this session still owns (env CLAUDE_CODE_SESSION_ID in /proc/PID/environ, root override CRSS_PROC_ROOT; excused by a "kept running" line; MCP servers and the hook's ancestors are skipped); a turn that did work must end with "cleaned up:" or "kept running:", and its untracked scratch files and tmp/wip branches are named. A block for these adds paste-ready footer lines from this session's own processes and the crss sessions it started.
 Settings come from env or a JSON object at END_TURN_CONFIG (default ~/.config/crss/end-turn.json); a missing one skips its part. END_TURN_LINT: command fed the same stdin, printing a Stop block JSON (run with END_TURN_UNCHANGED=1 when the turn changed nothing and asked nothing). END_TURN_ROWS: command printing one open row per line, id first, that this session can move now; pushed once per distinct id set. END_TURN_STATE: state dir. END_TURN_SESSION: session name, else tmux.
-A block already happening also asks for numbered reply options when the message asks something without them."""
+A closing question or choice to the user with no numbered options asks for them, even when it is the only finding."""
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
@@ -358,6 +358,17 @@ def asks(msg):
     text = FENCED.sub(" ", msg)
     return bool(ENDQ.search(text) or WAIT.search(text) or OPWAIT.search(text))
 
+CHOICE = re.compile(r"\b(?:tell me|let me know) (?:which|whether|if you)\b|\byour call\b", re.I)
+
+def wants_options(msg):
+    """True when the closing lines put a question or choice to the user and no numbered options are offered. Conservative: code, quotes and earlier text are ignored."""
+    text = FENCED.sub(" ", msg[-1500:])
+    if len(NUMBERED.findall(text)) >= 2:
+        return False
+    lines = [re.sub(r'`[^`\n]*`|"[^"\n]*"', " ", l).strip() for l in text.split("\n")]
+    tail = [l for l in lines if l and not l.startswith((">", "cleaned up:", "kept running:"))][-3:]
+    return any(ENDQ.search(l) or CHOICE.search(l) for l in tail)
+
 def main():
     try:
         signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
@@ -385,10 +396,10 @@ def main():
         unchanged = bool(turn and turn[3] and not worked(turn[0], turn[1]) and final and not asks(final))
         why += part(lambda: lint(cfg, raw, unchanged), [])
         why += part(lambda: keep_going(cfg, sess, h.get("session_id")), [])
+        if part(lambda: wants_options(final), False):
+            why.append("your message asks something: if you already know the best answer, do it and report it; otherwise give numbered reply options, recommended first")
         if why:
             reason = "; and ".join(why)
-            if final and asks(final) and len(NUMBERED.findall(final)) < 2:
-                reason += "; and your message asks something: if you already know the best answer, do it and report it; otherwise give numbered reply options, recommended first"
             if footer or ps:
                 reason += part(lambda: paste_ready(sess, ps), "")
             print(json.dumps({"decision": "block", "reason": reason}), flush=True)
