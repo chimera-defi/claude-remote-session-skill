@@ -87,4 +87,14 @@ out=$("$C" send bs1 failure 2>"$T/err")
 [[ $out == 'queued (session busy)' && $(wc -l <"$T/err") == 1 ]]
 hook <<<'{"tool_name":"SendMessage","tool_input":{"to":"peer","summary":"summary only"}}'
 [[ $(wc -l <"$T/err") == 1 ]]
+# a failed ack must not drop the remaining parts
+cat >"$T/bin/bus" <<'STUB'
+#!/bin/sh
+case $1 in
+  post) echo post >>"$BUSLOG"; echo '{"sequence":4}' ;;
+esac
+STUB
+: >"$BUSLOG"
+"$audit" audit peer delivered '' 2>"$T/err" < <(head -c 9000 /dev/zero | tr '\0' x)
+[[ $(grep -c '^post$' "$BUSLOG") == 3 && $(cat "$T/err") == 'bus #4: bus row not acked' ]]
 echo "PASS: bus audit"

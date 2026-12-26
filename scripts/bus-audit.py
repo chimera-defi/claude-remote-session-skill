@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Mirror crss sends and SendMessage PostToolUse events to the coordination bus."""
+"""Mirror crss sends and SendMessage PostToolUse events to the coordination bus.
+
+A registered mailbox gets its own row, acked only when the send was delivered or queued. Everything else
+goes to the "audit" mailbox and is acked at once.
+"""
 import json
 import os
 import re
@@ -63,19 +67,19 @@ def mirror(name, outcome, body, sender, registered=False, path="", via="crss sen
         else:
             body = path + ": " + body
     kind = "question" if body.rstrip().endswith("?") else "note"
+    unacked = ""
     for text in summaries(header, body):
         row = json.loads(bus("post", recipient, text, kind, data=b"-" if text == "-" else b""))
         receipt = f"bus #{row.get('sequence', '?')}"
         actual = row.get("recipient") or recipient
-        if recipient == "audit" or outcome in ("delivered", "queued"):
+        if not registered or outcome in ("delivered", "queued"):
             try:
                 if not row.get("message_id"):
                     raise ValueError
                 bus("ack", actual, row["message_id"], f"{via} {outcome_note}")
             except (ValueError, OSError, subprocess.SubprocessError):
-                print(receipt + ": bus row not acked", file=sys.stderr)
-                return
-    return receipt
+                unacked = ": bus row not acked"  # the remaining parts are still posted
+    return receipt + unacked
 
 
 def hook(event):

@@ -102,6 +102,7 @@ After merge, run `scripts/install.sh` (check only: diffs each file and agent it 
 |---|---|---|
 | `scripts/crss.sh` | `~/.local/bin/crss` | `diff` first, then `install -m 755` |
 | `scripts/crss-ledger.py` | `~/.local/bin/crss-ledger` | `diff` first, then `install -m 755` |
+| `scripts/bus-audit.py` | `~/.local/bin/bus-audit` | `diff` first, then `install -m 755` |
 | `scripts/costate` | `~/.local/bin/costate` | `diff` first, then `install -m 755` |
 | `scripts/coland` | `~/.local/bin/coland` | `diff` first, then `install -m 755` |
 | `scripts/crss-compat.sh` | `~/.local/bin/crss-compat`, plus symlinks `new-session`, `session-send`, `session-handoff`, `session-doctor`, `session-preserve` → `crss-compat` | `diff` first, then `install -m 755` |
