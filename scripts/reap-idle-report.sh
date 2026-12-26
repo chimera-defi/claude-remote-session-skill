@@ -49,7 +49,7 @@ if [ -r "$LED/FLEET_TASKS.md" ]; then
   grep -E '^[[:space:]]*-[[:space:]]*\[ \]' "$LED/FLEET_TASKS.md" >>"$open" || true
 fi
 
-json=$(crss ls --json) || exit 1
+json=$(timeout 120 crss ls --json) || { echo "reap-idle-report: crss ls --json failed or timed out" >&2; exit 1; }
 if ! jq -e 'type == "array" and all(.[]; type == "object"
     and (.name | type) == "string"
     and (.status == null or (.status | type) == "string")
