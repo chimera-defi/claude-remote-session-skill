@@ -76,8 +76,13 @@ cmd_link() {  # .claude/commands/create-session.md symlink
     echo "install: $dst is a directory; refusing to link into it" >&2
     exit 2
   fi
-  if [[ -L $dst && $(readlink -f -- "$dst" 2>/dev/null) == "$(readlink -f -- "$src" 2>/dev/null)" ]]; then
+  if [[ $dst -ef $src ]]; then  # linked, or commands/ itself is the repo's folder
     printf 'same commands/create-session.md\n'; return
+  fi
+  if [[ -e $dst && ! -L $dst ]]; then  # a person's own file: shown, never replaced
+    printf 'KEEP commands/create-session.md: a regular file, not a link to the repo\n'
+    diff -- "$dst" "$src" || true
+    return
   fi
   printf 'LINK commands/create-session.md -> .claude/commands/create-session.md\n'; differs=1
   (( apply )) && { mkdir -p -- "$CLAUDE_DIR/commands"; rm -f -- "$dst"; ln -sT -- "$src" "$dst"; }

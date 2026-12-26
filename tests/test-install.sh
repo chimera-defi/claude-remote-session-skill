@@ -27,6 +27,16 @@ if CRSS_INSTALL_ANY_REF=0 bash "$ROOT/scripts/install.sh" --apply >/dev/null 2>&
   [[ $(git -C "$ROOT" rev-parse HEAD) == "$(git -C "$ROOT" rev-parse origin/main 2>/dev/null)" ]] || fail "apply off origin/main refused"
 fi
 [[ $(readlink -f "$TMP/claude/commands/create-session.md") == "$ROOT/.claude/commands/create-session.md" ]] || fail "create-session command linked"
+# a person's own command file is reported and kept; a commands/ that is the repo's folder is left alone
+D="$TMP/claude/commands"
+rm -f "$D/create-session.md"; echo mine > "$D/create-session.md"
+bash "$ROOT/scripts/install.sh" --apply > "$TMP/own"
+grep -q '^KEEP commands/create-session.md' "$TMP/own" && [[ $(cat "$D/create-session.md") == mine ]] || fail "own command file kept"
+rm -f "$D/create-session.md"; rmdir "$D"
+ln -s "$ROOT/.claude/commands" "$D"
+bash "$ROOT/scripts/install.sh" --apply > "$TMP/own"
+grep -q '^same commands/create-session.md' "$TMP/own" && [[ ! -L $ROOT/.claude/commands/create-session.md ]] || fail "repo's own command file kept"
+rm -f "$D"; bash "$ROOT/scripts/install.sh" --apply > /dev/null
 # a directory where a file belongs is refused and kept
 rm -f "$TMP/bin/costate"; mkdir "$TMP/bin/costate"; echo keep > "$TMP/bin/costate/f"
 if bash "$ROOT/scripts/install.sh" --apply > /dev/null 2> "$TMP/dir.err"; then fail "directory target refused"; fi
