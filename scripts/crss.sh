@@ -1635,7 +1635,10 @@ cmd_fable() {
     esac
   done
   [ $uses -eq 1 ] || die "fable: usage: crss fable --uses [--since D] [--file F]"
-  [ -n "$file" ] || file=$(dirname "$cfg")/fable-usage.md
+  if [ -z "$file" ]; then # default fable-usage.md, else the only fable-*.md beside the config
+    file=$(dirname "$cfg")/fable-usage.md
+    if [ ! -f "$file" ]; then local -a alt=("$(dirname "$cfg")"/fable-*.md); [ "${#alt[@]}" -ne 1 ] || [ ! -f "${alt[0]}" ] || file=${alt[0]}; fi
+  fi
   [ -f "$file" ] || die "fable: no ledger at $file"
   CRSS_NOW="${CRSS_NOW:-}" python3 - "$file" "$since" <<'PY'
 import os, re, signal, sys

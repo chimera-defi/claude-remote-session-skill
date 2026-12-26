@@ -409,7 +409,7 @@ def sec_timers(T, limit=10):
     if not T: print("  none")
     print()
 
-MONEY_RE = re.compile(r"\$|USDC|order|sheet|broker|stop|close", re.I)
+MONEY_RE = re.compile(r"\$|USDC|order|sheet|IBKR|stop|close", re.I)
 
 def sec_money(B):
     if down("MONEY", "OPERATOR_TODO.md"): return

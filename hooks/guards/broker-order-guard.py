@@ -21,7 +21,7 @@ def main():
     p = payload()
     name, args = tool(p)
     name_l = name.lower()
-    if ACTION.search(name_l) or (("broker" in name_l) and "order" in name_l and re.search(r"(?:place|submit|stage|cancel|modify|replace|what)", name_l)):
+    if ACTION.search(name_l) or (("ibkr" in name_l or "broker" in name_l) and "order" in name_l and re.search(r"(?:place|submit|stage|cancel|modify|replace|what)", name_l)):
         deny(MSG)
     cmd = command(args)
     blob = cmd + "\n" + json.dumps(args, sort_keys=True)
