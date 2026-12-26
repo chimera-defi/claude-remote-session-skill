@@ -40,6 +40,13 @@ run killl-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r
 run kill0-then-kill block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do kill -0 $p; kill $p; done')"
 run pgrep-while-print allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do echo $p; done; kill $PID')"
 run pgrep-other-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | head; while read -r x; do kill $PID; done <pids')"
+run pgrep-search allow pattern-kill-guard.py "$(jcmd 'rg pgrep|while|kill hooks/')"
+run pgrep-while-echo allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do echo never kill $p; done')"
+run pgrep-while-amp block pattern-kill-guard.py "$(jcmd 'pgrep -f foo 2>&1 | { while read -r p; do for i in 1; do :; done; kill $p; done; }')"
+long=$(for _ in {1..5500}; do printf 'pgrep a | while b\\n'; done)
+start=$SECONDS
+run pgrep-long allow pattern-kill-guard.py "$(jcmd "$long")"
+(( SECONDS - start < 8 )) || { echo "FAIL pgrep-long: took $((SECONDS - start))s"; fail=1; }
 run pgrep-or-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo || while sleep 1; do kill -0 $PID; done')"
 run shell-any-case block pattern-kill-guard.py '{"tool_name":"BASH","tool_input":{"command":"pkill -f until"}}'
 
