@@ -79,6 +79,8 @@ def mirror(name, outcome, body, sender, registered=False, path="", via="crss sen
                 bus("ack", actual, row["message_id"], f"{via} {outcome_note}")
             except (ValueError, OSError, subprocess.SubprocessError):
                 unacked = ": bus row not acked"  # the remaining parts are still posted
+    if not registered and not unacked:
+        return None  # an audit copy says nothing: callers read stderr
     return receipt + unacked
 
 

@@ -1096,7 +1096,7 @@ mailbox_registered() { # NAME: a mailbox of this name is in the mailbox watcher'
 # Only registered mailboxes can receive an open row for later delivery.
 bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
   local s out route=audit helper=${SELF%/*}/bus-audit
-  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] && [[ ${3##*/} != mailbox-watch-* ]] || return 0
+  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] && [[ ${3##*/} != mailbox-watch-* ]] && command -v bus >/dev/null 2>&1 || return 0
   [[ ! $(<"$2") =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] && ! watcher_send || return 0
   mailbox_registered "$1" && route=registered
   s=${BUS_SENDER:-${CRSS_NAME:-$(caller)}}

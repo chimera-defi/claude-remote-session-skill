@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # crss guard branches: send option values and a dialog refusal, reap busy refusal and --force.
 set -u
+export CRSS_NO_BUS_MIRROR=1 # never post test sends to a real bus
 # shellcheck disable=SC1090,SC1091
 . "$(dirname "$0")/lib/no-live-model.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); C=$ROOT/scripts/crss.sh
