@@ -19,6 +19,7 @@ out=$("$C" send old hello 2>"$T/err"); rc=$?
 check "retired unknown: delivered to successor and one stderr line" bash -c '[ "$2" = 0 ] && [ "$1" = delivered ] && [ "$(cat "$3")" = "crss: old is retired, sent to live1" ]' _ "$out" "$rc" "$T/err"
 check "retired unknown: successor got the text" grep -qx '"hello"' "$FAKE_LOG"
 
+idle live1 # a busy seat answers queued, not delivered
 out=$("$C" send aliasold via-alias 2>"$T/err"); rc=$?
 check "retired alias: delivered to successor and one stderr line" bash -c '[ "$2" = 0 ] && [ "$1" = delivered ] && [ "$(cat "$3")" = "crss: aliasold is retired, sent to live1" ]' _ "$out" "$rc" "$T/err"
 
@@ -28,6 +29,7 @@ check "successor down: refused as before, no redirect line" bash -c '[ "$2" = 2 
 out=$("$C" send nobody hi 2>"$T/err"); rc=$?
 check "no entry: refused as before" bash -c '[ "$2" = 2 ] && ! grep -q retired "$3"' _ "$out" "$rc" "$T/err"
 
+idle live1
 out=$("$C" send live1 live-msg 2>"$T/err"); rc=$?
 check "live name: never redirected, stderr empty" bash -c '[ "$2" = 0 ] && [ "$1" = delivered ] && [ ! -s "$3" ]' _ "$out" "$rc" "$T/err"
 
