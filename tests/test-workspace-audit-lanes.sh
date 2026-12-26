@@ -123,7 +123,7 @@ chk "no PR close advice" 'gh pr close' 0
 chk "successful gh has no skip notice" 'PR check skipped' 0
 [ "$(wc -l <"$T/gh.calls")" = 1 ] || { echo "FAIL gh calls != 1"; fail=1; }
 CRSS_AUDIT_BUS_DIR="$T/bus" python3 "$S" >/dev/null
-o=$(cat "$T/bus/posts"); chk "post key" "lanes-lane-box-$(date +%Y%m%d)" 1; chk "post to fallback" "lanes-fallback-$(date +%Y%m%d)" 1
+o=$(cat "$T/bus/posts"); chk "post key" "lanes-lane-box-$(date +%G-W%V)-" 1; chk "post to fallback" "lanes-fallback-$(date +%G-W%V)-" 1
 chk "lane gets kill advice" '--recipient lane-box .*kill 300' 1
 chk "unrelated session gets no kill advice" '--recipient unrelated .*kill ' 0
 chk "owner gets PR report" '--recipient unrelated .*PR .*pull/7' 1
@@ -362,6 +362,14 @@ bus() { CRSS_AUDIT_BUS_DIR="$T/bus2" CRSS_AUDIT_WORKSPACE="$T/ws4" CRSS_AUDIT_OU
 bus; rc=$?
 [ "$rc" = 0 ] || { echo "FAIL long post run rc=$rc"; fail=1; }
 grep -q "^own Lane leftovers (40).*(cut, [0-9]* chars; full list: $T/out4.md)$" "$T/bus2/posts" || { echo "FAIL long post not accepted by the bus"; fail=1; }
+# An unchanged list keeps its key as it ages, so the bus refuses the repeat; a new leftover gets a new key.
+lane_key() { : >"$T/bus/posts"; CRSS_AUDIT_BUS_DIR="$T/bus" CRSS_AUDIT_WORKSPACE="$T/ws4" CRSS_AUDIT_OUT="$T/out4.md" python3 "$S" >/dev/null 2>&1; grep -o 'lanes-own-[^ ]*' "$T/bus/posts"; }
+k1=$(lane_key); a1=$(grep -o 'tmp-leftover-1 in big [0-9]*h' "$T/bus/posts")
+sed -i "s/ $OLD / $((OLD - 86400)) /" "$big"/.git/logs/refs/heads/tmp-leftover-*
+k2=$(lane_key); a2=$(grep -o 'tmp-leftover-1 in big [0-9]*h' "$T/bus/posts")
+[ -n "$k1" ] && [ -n "$a1" ] && [ "$a1" != "$a2" ] && [ "$k1" = "$k2" ] || { echo "FAIL aged list changed its key: $k1 ($a1) / $k2 ($a2)"; fail=1; }
+GIT_COMMITTER_DATE=$OLD git -C "$big" branch tmp-leftover-41
+k3=$(lane_key); [ -n "$k3" ] && [ "$k3" != "$k1" ] || { echo "FAIL new leftover kept the old key: $k3"; fail=1; }
 long="$T/$(printf 'd%.0s' $(seq 1 230))"; mkdir -p "$long"
 CRSS_AUDIT_BUS_DIR="$T/bus2" CRSS_AUDIT_WORKSPACE="$T/ws4" CRSS_AUDIT_OUT="$long/out.md" python3 "$S" >/dev/null 2>&1 || { echo "FAIL long report path pushes the post over the limit"; fail=1; }
 for args in "" --procs; do

@@ -451,9 +451,11 @@ def post_procs(found, pytest, pmax):
     if pytest > pmax:
         bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}-{pytest}", PTO, f"{pytest} concurrent pytest runs (max {pmax})")
 
-def post_lanes(sfx=""):  # one post per owner per day; the 15-min fast path uses its own key so the daily run is not deduped away
+def post_lanes(sfx=""):  # one post per owner per ISO week while the list is unchanged (ages ignored); the fast path uses its own key
     for o, ls in LI.items():
-        bus_post(f"lanes-{o}-{time.strftime('%Y%m%d')}{sfx}", o, f"Lane leftovers ({len(ls)}), report only: " + " | ".join(ls))
+        same = "\n".join(sorted(re.sub(r" \d+h (?=old,|in )", " ", s) for s in ls))
+        key = hashlib.sha1(same.encode()).hexdigest()[:12]
+        bus_post(f"lanes-{o}-{time.strftime('%G-W%V')}-{key}{sfx}", o, f"Lane leftovers ({len(ls)}), report only: " + " | ".join(ls))
 
 lines, found, pytest, pmax = proc_audit()
 for p in found:
