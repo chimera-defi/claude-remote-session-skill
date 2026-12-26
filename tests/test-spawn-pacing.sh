@@ -51,6 +51,10 @@ done
 out=$(CRSS_SPAWN_GAP=fast "$C" spawn bad "$T/work" 2>&1); rc=$?
 check "spawn: a bad CRSS_SPAWN_GAP is refused" bash -c '[ "$1" = 2 ] && [[ $2 == *"bad CRSS_SPAWN_GAP: fast"* ]] && [ ! -e "$3/bad.env" ]' _ "$rc" "$out" "$CRSS_STATE"
 
+# A missing folder is refused before pacing and writes no state.
+out=$(CRSS_SPAWN_GAP=5 timeout 2 "$C" spawn nodir "$T/missing" 2>&1); rc=$?
+check "spawn: a missing dir is refused before the gap" bash -c '[ "$1" = 1 ] && [[ $2 == *"no such dir"* ]] && [ ! -e "$3/nodir.env" ]' _ "$rc" "$out" "$CRSS_STATE"
+
 # Validation comes before pacing: a duplicate fails at once even with a long gap.
 timeout 2 env CRSS_SPAWN_GAP=5 "$C" spawn p6 "$T/work" >/dev/null 2>&1; rc=$?
 check "spawn: a duplicate is refused without waiting for the gap" [ "$rc" = 1 ]
