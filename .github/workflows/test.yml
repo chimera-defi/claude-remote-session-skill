@@ -10,6 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # test-install.sh needs an older version of a guard
       - name: Install dependencies
         run: |
           sudo apt-get update

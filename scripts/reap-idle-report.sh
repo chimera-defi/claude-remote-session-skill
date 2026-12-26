@@ -58,7 +58,7 @@ if ! jq -e 'type == "array" and all(.[]; type == "object"
   echo "reap-idle-report: crss ls --json did not return a JSON array of sessions" >&2
   exit 1
 fi
-rows=$(printf '%s' "$json" | jq -r '.[] | select(.status == "idle") | [.name, .dir, .sid] | @tsv') || {
+rows=$(printf '%s' "$json" | jq -r '.[] | select(.status == "idle" and .pinned != true) | [.name, .dir, .sid] | @tsv') || {
   echo "reap-idle-report: crss ls --json rows could not be read" >&2; exit 1; }
 now=$(date +%s)
 while IFS=$'\t' read -r name dir sid; do
