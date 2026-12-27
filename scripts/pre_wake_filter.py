@@ -58,7 +58,8 @@ def _stamps(v):
     return out
 def _entry_state(e):
     e = dict(e)
-    e["rows"] = [r for r in _items(e.get("rows")) if isinstance(r, dict)]
+    human = e.get("wake_kind") == "human"  # human rows may be plain strings
+    e["rows"] = [r for r in _items(e.get("rows")) if human or isinstance(r, dict)]
     e["task_ids"] = [x for x in _items(e.get("task_ids")) if x is not None]
     e["branches"] = [b for b in _items(e.get("branches"))
                      if isinstance(b, dict) and isinstance(b.get("branch"), str) and "signature" in b]
