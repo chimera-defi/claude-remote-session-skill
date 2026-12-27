@@ -53,6 +53,7 @@ json=$(timeout 120 crss ls --json) || { echo "reap-idle-report: crss ls --json f
 if ! jq -e 'type == "array" and all(.[]; type == "object"
     and (.name | type) == "string"
     and (.status == null or (.status | type) == "string")
+    and (.pinned == null or (.pinned | type) == "boolean")
     and (.dir == null or (.dir | type) == "string")
     and (.sid == null or ((.sid | type) == "string" and (.sid | contains("/") | not))))' >/dev/null 2>&1 <<<"$json"; then
   echo "reap-idle-report: crss ls --json did not return a JSON array of sessions" >&2
