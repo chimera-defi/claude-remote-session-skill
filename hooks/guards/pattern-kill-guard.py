@@ -204,11 +204,37 @@ def killword(i, toks):
     return prev in SHELLS or prev == "eval" or re.fullmatch(r"-[a-z]*c[a-z]*", prev) and prev2 in SHELLS
 
 
+def select_fed(toks, i):
+    """True when this select loop's word list comes from pgrep or standard input: select p, select p in $(pgrep x)."""
+    j, words = i + 1, []
+    while j < len(toks) and toks[j][0] not in ("do", "done", ";"):
+        words.append(toks[j][0])
+        j += 1
+    if "in" not in words:
+        return True  # select p: the words are standard input
+    rest = words[words.index("in") + 1:]
+    joined = "".join(rest)
+    return not rest or bool(re.search(r"pgrep|\$\(", joined))
+
+
+def stdin_kill(i, toks):
+    """True when the kill at i reads standard input: an xargs runs it."""
+    j = i - 1
+    while j >= 0:
+        if toks[j][0].rsplit("/", 1)[-1] == "xargs":
+            return True
+        if not (toks[j][0] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
+            break
+        j -= 1
+    return False
+
+
 def loop_kill(toks):
     """True when pgrep feeds a `while read` or `for` loop that runs kill. One pass, so a long command stays fast."""
     loops, kills, after = 0, False, False  # open loops; kill in one; just after its done, where < <(pgrep x) feeds it
     seen = piped = False  # pgrep in this pipeline; a pipe after it
     armed = False  # a pipe right after a pgrep-fed loop's done: its output still feeds what follows
+    fed = False  # the loop that just opened is pgrep-fed
     names = False  # in the word list of a for loop
     depth, start = 0, True  # loops open since that pipe; is this word in command position
     for i, (t, inner) in enumerate(toks):
@@ -225,6 +251,8 @@ def loop_kill(toks):
                         return True
         word = t.rsplit("/", 1)[-1]
         pgrep = start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*(sudo\s+(-\S+\s+)*)?pgrep\b", s) for s in inner)
+        if start and t in LOOPS and depth == 0:
+            fed = False
         if after == "<" and pgrep:
             return True
         if after and t in ("<", "<<<", ">", ">>"):
@@ -248,34 +276,34 @@ def loop_kill(toks):
                     while j < len(toks) and toks[j][0] == "\n":
                         j += 1
                     if j < len(toks) and toks[j][0] in PIPES:
-                        armed = True  # the loop's output still feeds what follows the pipe
+                        armed = fed  # the loop's output still feeds what follows the pipe
             elif killword(i, toks) and not probe([w for w, _ in toks[i + 1:i + 3]]):
                 return True
         elif names and pgrep:
-            depth, names = 1, False
+            depth, names, fed = 1, False, True
         elif piped and start and t == "for" and stdin_cat(toks, i):
-            depth = 1
+            depth, fed = 1, True
         elif start and t == "for":
             names = True
         elif t in PIPES:
             piped = seen
         elif t in ENDS:
-            seen = piped = names = armed = False
+            seen = piped = names = armed = fed = False
         elif start and word == "pgrep":
             seen = True
         elif piped and start and t in ("while", "until") and "read" in [w for w, _ in toks[i + 1:i + 3]]:
-            depth = 1
-        elif piped and start and t == "select":
-            depth = 1
+            depth, fed = 1, True
+        elif piped and start and t == "select" and select_fed(toks, i):
+            depth, fed = 1, True
         if t in PIPES:
             j = i - 1
             while j >= 0 and toks[j][0] in ("\n", ";", "}"):
                 j -= 1
             if j >= 0 and toks[j][0] == "done" and depth == 0:
-                armed = True
+                armed = fed
         if start and t in LOOPS:
             armed = False
-        if armed and killword(i, toks) and not probe([w for w, _ in toks[i + 1:i + 3]]):
+        if armed and stdin_kill(i, toks) and killword(i, toks) and not probe([w for w, _ in toks[i + 1:i + 3]]):
             return True
         # still the same command after sudo -n, x=1, timeout 5
         start = t in OPENS or start and bool(word in WRAPPERS or t[:1] == "-" or ASSIGN.match(t) or NUMBER.match(t)
