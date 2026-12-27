@@ -240,7 +240,7 @@ def pattern_kill(cmd, level=0, under=""):
         name, args = words[i].rsplit("/", 1)[-1], words[i + 1:]
         if name in ("pkill", "killall") and not no_pattern(args):
             return True
-        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _ in stack[-1:])):
+        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, *_ in stack[-1:])):
             return True
         if name == "kill" and xargs and piped and not probe(args):
             return True
@@ -267,13 +267,15 @@ def pattern_kill(cmd, level=0, under=""):
             target = False
         elif t == "(":
             array = bool(words) and bool(re.fullmatch(r"\w+\+?=", words[-1]))  # NAME=(...): its words are not run
-            stack.append((words, piped))
-            words, piped = ["\0"] if array else [], False
+            stack.append((words, piped, target == "<"))  # "<" before it: <(...), whose output this command reads
+            words, piped, target = ["\0"] if array else [], False, False
         elif t == ")":
             if stack:  # else a case pattern
                 if runs():
                     return True
-                words, piped = stack.pop()
+                fed = piped or name_of(words) == "pgrep"
+                words, piped, read = stack.pop()
+                piped = piped or read and fed
             else:
                 words = []
         elif t in ENDS or t in PIPES or t in "{}":
