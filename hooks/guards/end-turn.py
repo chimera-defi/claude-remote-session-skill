@@ -245,7 +245,7 @@ def rd(root, pid, n):
 
 def procs(sid):
     try:
-        root, pp, av, tag, foreign = os.environ.get("CRSS_PROC_ROOT", "/proc"), {}, {}, set(), set()
+        root, pp, av, tag, foreign = proc_root(), {}, {}, set(), set()
         for d in os.listdir(root):
             if not d.isdigit():
                 continue
@@ -341,9 +341,22 @@ def run(cmd, timeout, data="", **env):
         raise
     return out if p.returncode == 0 else ""
 
+def proc_root():
+    """/proc to scan, or a test fake under /tmp: anything else (an env-named path walked with ../) must not reach other files."""
+    root = os.environ.get("CRSS_PROC_ROOT", "/proc")
+    try:
+        rp = os.path.realpath(root)
+    except OSError:
+        return "/proc"
+    allow = [os.path.realpath(k) for k in (os.environ.get(x) for x in ("TMPDIR", "TMP", "TEMP")) if k]
+    if rp == "/proc" or rp.startswith("/tmp") or any(rp == a or rp.startswith(a + os.sep) for a in allow):
+        return root
+    return "/proc"
+
+
 def claudes():
     """(headless, nested): is the agent running this hook a claude -p or codex exec one, and does another claude sit above it."""
-    root = os.environ.get("CRSS_PROC_ROOT", "/proc")
+    root = proc_root()
     def chain(p):
         seen = set()
         while p and p not in ("0", "1") and p not in seen:
@@ -356,7 +369,7 @@ def claudes():
     agent = next(((p, c) for p, c in up if c in (b"claude", b"codex")), None)  # the nearest one runs this hook
     codex_exec = bool(agent) and agent[1] == b"codex" and b"exec" in cmdline(agent[0])
     found = [p for p, c in up if c == b"claude"]
-    if not found and os.environ.get("CLAUDE_PID"):
+    if not found and os.environ.get("CLAUDE_PID", "").isdigit():
         first = os.environ["CLAUDE_PID"]
         found = [first] + [p for p in list(chain(first))[1:] if part(lambda: rd(root, p, "comm").strip()) == b"claude"]
     args = cmdline(found[0]) if found else []
@@ -433,6 +446,20 @@ def wants_options(msg):
     items = [m.group(1) for m in map(NUMBERED.match, msg[-2500:].split("\n")) if m]
     return len(items) < 2 or all(DID.match(i) for i in items)
 
+def transcript_contained(path):
+    """The hook's transcript_path comes from its stdin JSON: keep reads inside $HOME, the cwd, /tmp."""
+    try:
+        rp = os.path.realpath(path)
+    except OSError:
+        return False
+    roots = [os.path.realpath(os.path.expanduser("~")), os.path.realpath(os.getcwd()), os.path.realpath("/tmp")]
+    for k in ("TMPDIR", "TMP", "TEMP"):
+        v = os.environ.get(k)
+        if v:
+            roots.append(os.path.realpath(v))
+    return any(rp == r or rp.startswith(r + os.sep) for r in roots)
+
+
 def main():
     why, headless = [], False
     def block(ps=(), sess="", footer=False):
@@ -453,6 +480,9 @@ def main():
         h = json.loads(raw)
         if h.get("stop_hook_active"):
             return
+        tp = h.get("transcript_path")
+        if not isinstance(tp, str) or not transcript_contained(tp):
+            h["transcript_path"] = ""
         full = h.get("last_assistant_message") or last_said(h)  # before any check reads the closing lines
         msg = full[-1500:]
         turn = part(lambda: turn_uses(h))

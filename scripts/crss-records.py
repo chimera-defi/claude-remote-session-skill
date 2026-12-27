@@ -294,7 +294,13 @@ def cmd_trust(folder):
                           "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"],
                          capture_output=True, text=True, errors="replace").stdout.strip()
     if git.endswith("/.git"):
-        keys.add(os.path.dirname(git))
+        root = os.path.dirname(git)
+        real = os.path.realpath(folder)
+        listed = subprocess.run(["git", "-C", root, "worktree", "list", "--porcelain"], capture_output=True, text=True,
+                                errors="replace").stdout
+        wts = [os.path.realpath(l[len("worktree "):]) for l in listed.splitlines() if l.startswith("worktree ")]
+        if os.path.realpath(root) == real or real in wts:
+            keys.add(root)
     for _ in range(6):
         try:
             with open(path) as fh:
