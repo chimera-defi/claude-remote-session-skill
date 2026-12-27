@@ -63,4 +63,36 @@ out=$(run "Done.\ncleaned up: nothing"); quiet busy-child-alone
 # REPL mode: inner calls are tool_use rows whose results are isVirtual user rows
 { user; tool o REPL ''; tool repl_1 Edit ''; printf '{"type":"user","isVirtual":true,"message":{"content":[{"type":"tool_result","tool_use_id":"repl_1","content":""}]}}\n'; } >"$T/t.jsonl"
 out=$(run "Done."); has repl-inner-work "cleaned up:"
+user >"$T/t.jsonl"
+# a numbered list anywhere in the closing block is the reply options; work done plus a question is not
+for m in '1. merge\n2. hold\nWhat do you prefer?' '1. merge\n2. hold\nOK?' '- 1. merge\n- 2. hold\nShould I merge?' '```\n1. merge\n2. hold\n```\nWhich one?' \
+  '1. merge now,\n   after the checks\n2. hold until the review\n   lands\nShould I merge?' 'Reply 1 to merge or 2 to hold?'; do out=$(run "$m"); quiet "list: $m"; done
+# needs nothing: when unsure, do not block
+for m in 'Let me know whether that fixes it.' 'The 5% cap was your call and it is applied.' 'Merged and tested. Make sense?' 'I answered the question you left open: why did CI fail?' 'Docs: https://x.y/search?'; do
+  out=$(run "$m"); quiet "needs-nothing: $m"; done
+out=$(run "Let me know whether to merge it."); has whether-to "numbered reply options"
+# fences are stripped before the tail is cut
+F='```'; long=$(printf 'x%.0s' {1..1600})
+out=$(run "$F\n$long\n$F\nShould I merge?\n$F\nlog\n$F\nShould I merge?"); has long-fence "numbered reply options"
+# a sign-in wait is not asked for options
+out=$(run "Please sign in. Should I wait?"); quiet signin-wait
+out=$(run "Waiting on operator.\nShould I wait?"); quiet opwait
+# foreground changes are work for the lint, not for the footer
+for c in 'gh pr merge 5 --merge' 'git -C /x push origin b' 'rm /x/y'; do
+  { user; tool b Bash "$c"; } >"$T/t.jsonl"; out=$(END_TURN_LINT="$block" run "All good."); has "changed: $c" 'LINTED u="'; hasnt "footer: $c" "cleaned up:"; done
+{ user; tool b Bash 'git merge-base a b'; } >"$T/t.jsonl"; out=$(END_TURN_LINT="$block" run "All good."); has read-only-git "LINTED u=1"
+user >"$T/t.jsonl"
+# own identity: a claude under another claude, or a -p one, does not take the session name's rows or children
+proc() { mkdir -p "$T/proc/$1"; printf '%s (%s) S %s 0\n' "$1" "$3" "$2" >"$T/proc/$1/stat"; echo "$3" >"$T/proc/$1/comm"; printf "$4" >"$T/proc/$1/cmdline"; }
+rows='echo "31 $END_TURN_SESSION row"'
+own() { rm -rf "$T/state"; out=$(env -u END_TURN_SESSION AH_SESSION=ah_me CLAUDE_PID=900 END_TURN_ROWS="$rows" bash -c "$(declare -f run); T='$T' H='$H'; run \"\$1\"" _ "$1"); }
+proc 900 1 claude 'claude\0'; own x; has own-pane "31 me row"
+proc 900 800 claude 'claude\0'; proc 800 1 claude 'claude\0'; own x; quiet nested-claude
+proc 900 1 claude 'claude\0-p\0'; own x; quiet headless-rows
+own "Should I merge?"; quiet headless-options
+rm -rf "$T/proc/900" "$T/proc/800"
+# out of time: what was already found is still emitted
+mkdir -p "$T/proc/77"; mkfifo "$T/proc/77/stat"
+out=$(END_TURN_LINT="$block" run "All good."); has alarm-keeps-lint "LINTED"
+rm -rf "$T/proc/77"
 [ $fail = 0 ] && echo "test-end-turn: PASS"; exit $fail

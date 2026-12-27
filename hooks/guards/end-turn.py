@@ -18,7 +18,11 @@ CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell", "chrome-he
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")
 KEYS = ("END_TURN_LINT", "END_TURN_ROWS", "END_TURN_STATE", "END_TURN_SESSION")
 ENDQ = re.compile(r"""\?[\s*_"')\]]*$""", re.M)
-NUMBERED = re.compile(r"^[^\S\n]*(?:\*\*)?\(?\d[.)](?:\*\*)?\s", re.M)
+NUMBERED = re.compile(r"^[^\S\n]*(?:[-*+>][^\S\n]+)?(?:\*\*)?\(?\d[.)](?:\*\*)?\s+(.*)")
+# foreground commands that change something: the turn is not a "changed nothing" one for the lint
+CHANGED = re.compile(r"\bgh\s+(?:pr|issue|release|repo)\s+(?:merge|create|close|reopen|edit|comment|ready|delete)\b|\bgh\s+api\b[^;&|\n]*(?:-X|--method)\s*(?:POST|PATCH|PUT|DELETE)\b"
+                     r"|\bgit\b[^;&|\n]*?\s(?:commit|push|merge|rebase|reset|revert|cherry-pick|tag)(?![-\w])|\bswarm\s+(?:add|drop)\b|\bcrss\s+(?:send|kill|reap)\b"
+                     r"|\bsystemctl\b[^;&|\n]*\s(?:start|stop|restart|enable|disable)\b|(?:^|[;&|\n]\s*)(?:rm|mv|cp|tee|sed\s+-i)\s|--apply\b")
 FENCED = re.compile(r"(```|~~~).*?(\1|\Z)", re.S)
 MSG = "close your Chrome tabs (tabs_context_mcp, tabs_close_mcp) before you finish"
 P = "mcp__claude-in-chrome__"
@@ -180,6 +184,9 @@ def worked(uses, failed):
     bg = lambda b: (b.get("input") or {}).get("run_in_background")
     return any(b.get("name") in ("Edit", "Write", "NotebookEdit") or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(QUOTED.sub(" ", command(b))))) or (b.get("name") == "Agent" and bg(b)) for b in uses if b.get("id") not in failed)
 
+def changed(uses, failed):
+    return worked(uses, failed) or any(b.get("name") == "Bash" and CHANGED.search(QUOTED.sub(" ", command(b))) for b in uses if b.get("id") not in failed)
+
 def git(d, *a):
     return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", "-C", d] + list(a), capture_output=True, text=True, errors="replace", timeout=2).stdout.strip()
 
@@ -278,7 +285,10 @@ def procs(sid):
             if p in tag and match(av.get(p, [])) and not skipped(p):
                 hit.add(p)
             elif p not in tag and p not in foreign and av.get(p) and os.path.basename(av[p][0]) in CHROME and match(av[p]):
-                t = next((q for q in up(p) if q in tag), None)  # Chrome hides its tag: charge the tagged parent
+                # Chrome hides its tag: charge the tagged parent, but never past another session's process (a nested claude is tagged ours)
+                t = next((q for q in up(p) if q in tag or q in foreign), None)
+                if t in foreign:
+                    t = None
                 if t is None and any(c in tag for c in kids.get(p, ())):
                     t = p  # `google-chrome ... &`: the shell is gone, but Chrome's helper children keep the tag
                 if t and not skipped(t):
@@ -314,7 +324,25 @@ def run(cmd, timeout, data="", **env):
         raise
     return out if p.returncode == 0 else ""
 
+def claudes():
+    """(headless, nested): is the claude running this hook a -p one, and does another claude sit above it."""
+    root = os.environ.get("CRSS_PROC_ROOT", "/proc")
+    def chain(p):
+        seen = set()
+        while p and p not in ("0", "1") and p not in seen:
+            seen.add(p)
+            yield p
+            p = part(lambda: rd(root, p, "stat").decode(errors="ignore").rsplit(")", 1)[1].split()[1])
+    found = [p for p in chain(str(os.getpid())) if part(lambda: rd(root, p, "comm").strip()) == b"claude"]
+    if not found and os.environ.get("CLAUDE_PID"):
+        first = os.environ["CLAUDE_PID"]
+        found = [first] + [p for p in list(chain(first))[1:] if part(lambda: rd(root, p, "comm").strip()) == b"claude"]
+    args = part(lambda: rd(root, found[0], "cmdline").split(b"\0"), []) if found else []
+    return b"-p" in args or b"--print" in args, len(found) > 1
+
 def session(cfg):
+    if "END_TURN_SESSION" not in cfg and claudes()[1]:
+        return ""  # a claude started from a session inherits its AH_SESSION and tmux pane: that name is not ours
     name = cfg.get("END_TURN_SESSION", os.environ.get("AH_SESSION"))
     if name is None and os.environ.get("TMUX"):
         pane = os.environ.get("TMUX_PANE")
@@ -362,26 +390,40 @@ def asks(msg):
     text = FENCED.sub(" ", msg)
     return bool(ENDQ.search(text) or WAIT.search(text) or OPWAIT.search(text))
 
-CHOICE = re.compile(r"\b(?:tell me|let me know) (?:which|whether|if you(?:'d)? (?:want|would like|prefer) (?:me|us) to(?! \w+ any))\b|\byour call\b", re.I)
+CHOICE = re.compile(r"\b(?:tell me|let me know) (?:which|whether (?:i\b|we\b|to\b|you(?:'d)? (?:want|would like|prefer))|if you(?:'d)? (?:want|would like|prefer) (?:me|us) to(?! \w+ any))\b|(?<!was )\byour call[.!?:]*$", re.I)
+# only a question that plainly asks the user to decide; "make sense?" or a question they asked, repeated, needs nothing
+DECIDE = re.compile(r"\b(?:should (?:i|we)|shall (?:i|we)|may i|can i|do you|would you|will you|want me|you want|you(?:'d)? (?:like|prefer)|which|prefer|ok(?:ay)? (?:to|if)|or (?:should|leave|keep|hold|wait|not))\b"
+                    r"|(?:^|[.!:;]\s+)(?:merge|deploy|ship|delete|push|run|proceed|go ahead|continue|apply|keep|drop|send|publish|land|restart)\b[^.!?]*\?|\bok(?:ay)?\?", re.I)
 COURTESY = re.compile(r"\b(?:anything else|any (?:other |more )?questions)\b", re.I)
-PICKS = re.compile(r"\b(?:which|pick|choose|reply)\b", re.I)  # a question that points back at the list above it
+INLINE = re.compile(r"(?<![\w.%#])\(?1\)?(?![\w%]|\.\d).*(?<![\w.%#])\(?2\)?(?![\w%]|\.\d)")  # "reply 1 to merge or 2 to hold"
+DID = re.compile(r"[*_`]*(?:\w+ed|built|ran|wrote|made|sent|set|put|found|done|got|took|kept|left|cut|split)\b", re.I)  # a list of work done, not of options
 
 def wants_options(msg):
-    """True when the closing line puts a question or choice to the user and no numbered options are offered for it. Conservative: code, quotes and earlier lines (answered since) are ignored."""
-    text = FENCED.sub(" ", msg[-1500:])
-    lines = [re.sub(r'`[^`\n]*`|"[^"\n]*"', " ", l).strip() for l in text.split("\n")]
+    """True when the closing line puts a decision to the user and no numbered options are offered for it. Conservative: when unsure, False."""
+    lines = [re.sub(r'`[^`\n]*`|"[^"\n]*"|https?://\S+', " ", l).strip() for l in FENCED.sub(" ", msg)[-1500:].split("\n")]
     lines = [l for l in lines if l and not l.startswith((">", "cleaned up:", "kept running:"))]
     if not lines:
         return False
     last = lines[-1]
-    if NUMBERED.match(last) or COURTESY.search(last) or not (ENDQ.search(last) or CHOICE.search(last)):
+    if NUMBERED.match(last) or COURTESY.search(last) or INLINE.search(last) or not (CHOICE.search(last) or (ENDQ.search(last) and DECIDE.search(last))):
         return False
-    # a numbered list right above only counts as the reply options when the question picks from it
-    return not (PICKS.search(last) and sum(bool(NUMBERED.match(l)) for l in lines[-6:-1]) >= 2)
+    # options may be wrapped, bulleted or fenced, so look at every numbered line of the closing block
+    items = [m.group(1) for m in map(NUMBERED.match, msg[-2500:].split("\n")) if m]
+    return len(items) < 2 or all(DID.match(i) for i in items)
 
 def main():
+    why = []
+    def block(ps=(), sess="", footer=False):
+        if why:
+            reason = "; and ".join(why)
+            if footer or ps:
+                reason += part(lambda: paste_ready(sess, ps), "")
+            print(json.dumps({"decision": "block", "reason": reason}), flush=True)
+    def late(*_):  # out of time: hand over what was found so far
+        part(block)
+        os._exit(0)
     try:
-        signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
+        signal.signal(signal.SIGALRM, late)
         signal.alarm(12)
         raw = sys.stdin.read()
         h = json.loads(raw)
@@ -391,27 +433,25 @@ def main():
         msg = full[-1500:]
         turn = part(lambda: turn_uses(h))
         cfg = part(config, {})
-        sess = part(lambda: session(cfg), "")
-        why, ps, footer = [], [], False
-        # mid-task, waiting on the operator (also across split text blocks): keep the tabs and processes
-        if not (WAIT.search(msg) or WAIT.search(last_said(h)[-1500:])):
-            why = [MSG] if tabs(h) and not OPWAIT.search(msg) else []
+        headless = part(lambda: claudes()[0], False)  # -p output is read by a program: no rows, children or options
+        sess = "" if headless else part(lambda: session(cfg), "")
+        ps, footer = [], False
+        waiting = WAIT.search(msg) or WAIT.search(last_said(h)[-1500:])  # also across split text blocks
+        unchanged = bool(turn and turn[3] and not changed(turn[0], turn[1]) and full and not asks(full))
+        why += part(lambda: lint(cfg, raw, unchanged), [])  # first: the slow parts below must not cost its findings
+        if not waiting:  # mid-task, waiting on the operator: keep the tabs and processes
+            if tabs(h) and not OPWAIT.search(msg):
+                why.append(MSG)
             left = contract(h, full, turn) if turn else []
             why += left
             footer = bool(left)
             ps = procs(h["session_id"]) if h.get("session_id") and not (KEEP.search(msg) and not KEEP_NEG.search(msg)) else []
             if ps:
                 why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay" % ("; ".join("%s %s" % x for x in ps[:8]), " ".join(p for p, _ in ps[:8])))
-        unchanged = bool(turn and turn[3] and not worked(turn[0], turn[1]) and full and not asks(full))
-        why += part(lambda: lint(cfg, raw, unchanged), [])
         why += part(lambda: keep_going(cfg, sess, h.get("session_id")), [])
-        if part(lambda: wants_options(full), False):
+        if not (headless or waiting or OPWAIT.search(msg)) and part(lambda: wants_options(full), False):
             why.append("your message asks something: if you already know the best answer, do it and report it; otherwise give numbered reply options, recommended first")
-        if why:
-            reason = "; and ".join(why)
-            if footer or ps:
-                reason += part(lambda: paste_ready(sess, ps), "")
-            print(json.dumps({"decision": "block", "reason": reason}), flush=True)
+        block(ps, sess, footer)
     except Exception:
         pass  # never break a session's stop
 
