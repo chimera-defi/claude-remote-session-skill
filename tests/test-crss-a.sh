@@ -126,6 +126,12 @@ out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw1 "$T/work" --via-swarm --bri
 check "spawn --via-swarm: brief, source, wake and async add" bash -c '[[ $1 = "queued sw1" && ! -e "$2/sw1.env" ]] && cmp -s "$3" "$4" && ! grep -q "^wait " "$5" && [[ $(sed -n "1,2p" "$5") = $'"'"'add /dev/stdin --id sw1\nnotify add sw1 --to orch1'"'"' ]]' _ "$out" "$CRSS_STATE" "$FAKE_LOG.brief" "$T/brief.want" "$FAKE_LOG.swarm"
 out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw2 "$T/work" --via-swarm --lane deepseek --wait --brief "$T/brief-swarm")
 check "spawn --via-swarm --wait and ls/peek/wait/send delegate to swarm" bash -c '[[ $1 == *"\"id\":\"sw2\""* ]] && grep -qx "wait sw2 --json" "$2" && grep -q "^lane: deepseek" "$3" && [[ $(CRSS_SWARM=$5 "$4" ls sw9) == *"\"id\":\"sw9\""* && $(CRSS_SWARM=$5 "$4" peek sw9 5) = "peek sw9" && $(CRSS_SWARM=$5 "$4" send sw9 hello there) = "sent sw9 hello there" && $(CRSS_SWARM=$5 "$4" wait sw9 --timeout 10) == *"\"id\":\"sw9\""* ]]' _ "$out" "$FAKE_LOG.swarm" "$FAKE_LOG.brief" "$C" "$SWARM"
+for order in "--file $T/brief-swarm --expect-identity x --key k" "--expect-identity x --file $T/brief-swarm --key k"; do
+  rm -f "$FAKE_LOG.swarm"
+  # shellcheck disable=SC2086 # the two flag orders are fixed words with paths
+  out=$(CRSS_SWARM=$SWARM "$C" send sw9 $order 2>&1); rc=$?
+  check "send --key: a keyed send is not delegated to swarm ($order)" bash -c '[ "$1" = 2 ] && [ ! -s "$2" ] && [[ $3 == *"no such session"* ]]' _ "$rc" "$FAKE_LOG.swarm" "$out"
+done
 uuid=0b9c1f2e-1111-4222-8333-944455556666; echo "SID=$uuid" >"$CRSS_STATE/orch9.env"; rm -f "$FAKE_LOG.swarm"
 CRSS_SWARM=$SWARM CLAUDE_CODE_SESSION_ID=$uuid "$C" spawn sw3 "$T/work" --via-swarm --brief "$T/brief-swarm" >/dev/null
 out=$(CRSS_SWARM=$SWARM "$C" reap sw9 --why 'operator: done')
