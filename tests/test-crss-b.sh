@@ -253,6 +253,7 @@ check "twin guard: once the old claude is gone, up starts it" wait_for 10 'tmux 
 # a record naming a live but reused pid (wrong procStart) blocks nothing
 tmux -L "$SOCK" kill-session -t =ah_tw1; sleep 1; rm -f "$HOME/.claude/sessions"/*.json
 sleep 300 & RP=$!; echo '{"pid":'"$RP"',"sessionId":"'"$TWS"'","procStart":"1"}' >"$HOME/.claude/sessions/$RP.json"
+check "live: a record naming a live but reused pid (wrong procStart) is not listed" bash -c '! python3 "$1" live | grep -q "$2"' _ "$ROOT/scripts/crss-records.py" "$TWS"
 "$C" up tw1 >/dev/null
 check "twin guard: a live pid with a wrong procStart does not block up" wait_for 10 'tmux -L "$SOCK" has-session -t =ah_tw1 2>/dev/null'
 kill "$RP"; rm -f "$HOME/.claude/sessions/$RP.json"
