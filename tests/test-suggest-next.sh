@@ -17,6 +17,8 @@ got=$(FAKE_REPLY='1. Push it\n- Show the diff\n2 more tests please\nfourth' run 
 [ "$got" = "$(printf 'Push it\nShow the diff\n2 more tests please')" ] || { echo "FAIL lines: $got"; exit 1; }
 got=$(FAKE_REPLY='10. Push it\n11. Show the diff' run "done")
 [ "$got" = "$(printf 'Push it\nShow the diff')" ] || { echo "FAIL wide numbers: $got"; exit 1; }
+got=$(FAKE_REPLY='1.\n2. Push it' run "done")
+[ "$got" = "Push it" ] || { echo "FAIL bare marker: $got"; exit 1; }
 got=$(FAKE_REPLY='go\n1.\u00a0go\n\u001b]52;c;eA==\u0007stop' run "done" -n 2)
 [ "$got" = "$(printf 'go\n]52;c;eA== stop')" ] || { echo "FAIL repeats or terminal codes: $got"; exit 1; }
 got=$(FAKE_REPLY='NONE.' run "done")

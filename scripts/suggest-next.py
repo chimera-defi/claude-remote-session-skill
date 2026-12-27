@@ -62,7 +62,7 @@ def run(cmd, stdin, cwd):
 
 def parse(text, n):
     lines = [" ".join("".join(c if c.isprintable() else " " for c in l).split()) for l in text.splitlines()]  # no terminal codes
-    lines = [re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", l).strip().strip('"') for l in lines]
+    lines = [re.sub(r"^\s*(?:[-*]|\d+[.)])(?:\s+|$)", "", l).strip().strip('"') for l in lines]
     lines = [l for l in lines if l]
     if lines and lines[0].rstrip(".").upper() == "NONE":  # nothing to suggest, whatever follows
         return []
