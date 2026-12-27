@@ -23,6 +23,7 @@ long=$(for _ in $(seq 2000); do printf 'gh repo create org/name '; done)
 within private-repo private-repo-guard.py "$(jcmd "$long")"
 long=$(for _ in $(seq 4000); do printf 'gh pr merge 7 -R org/name; '; done)
 within private-repo-merges private-repo-guard.py "$(jcmd "$long")"
+within private-repo-words private-repo-guard.py "$(jcmd "echo merge$(printf ' a%.0s' {1..60000})")"
 
 long=$(for _ in $(seq 2000); do printf 'swarm add /tmp/x/briefs/b.md '; done)
 within brief-format brief-format-lint.py "$(jcmd "$long")"

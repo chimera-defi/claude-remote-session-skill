@@ -71,31 +71,49 @@ def out(args, cwd=None, timeout=1.0):
 
 
 def segments(cmd, depth=0):
-    """Each simple command as its words, in order; text a shell or a $( ) will run is parsed too."""
-    lex = shlex.shlex(cmd.replace("\\\n", " "), posix=True, punctuation_chars="();&|\n")
+    """Each simple command as its words, in order, and "(" or ")" around a subshell; redirections and comments are left
+    out, and text a shell or a $( ) will run is parsed too."""
+    cmd = re.sub(r"(?<=\s)\d+(?=[<>])", "", cmd.replace("\\\n", " ").replace("\0", ""))
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars="();&|<>\n")
     lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
     try:
         toks = list(lex)
     except ValueError:
-        toks = re.split(r"[ \t\r]+", re.sub(r"([;&|()\n]+)", r" \1 ", cmd))
-    seg = []
-    for tok in toks + [";"]:
-        if tok and not set(tok) - set("();&|\n"):
+        toks = re.split(r"[ \t\r]+", re.sub(r"([;&|()<>\n]+)", r" \1 ", cmd))
+    seg, runner, comment, redirect = [], False, False, False
+    for tok in [*toks, "\n"]:
+        mark = tok and not set(tok) - set("();&|<>\n")
+        if comment and not (mark and "\n" in tok):
+            continue
+        comment = False
+        if mark and set(tok) & set("<>") and "(" not in tok:
+            redirect = True
+        elif mark:
             if seg:
                 yield seg
-            seg = []
-            continue
-        nested = "$(" in tok or "`" in tok or any(os.path.basename(w) in RUNNERS for w in seg)
-        if nested and depth < 3 and MERGE_WORD.search(tok) and re.search(r"\s", tok):
-            yield from segments(tok.replace("`", "\n"), depth + 1)
-        seg.append(tok)
+            yield from ([c] for c in tok if c in "()")
+            seg, runner, redirect = [], False, False
+        elif redirect:
+            redirect = False
+        elif re.fullmatch(r"#\S*", tok) and not (seg and seg[-1].startswith("-")):
+            comment = True
+        else:
+            if (runner or "$(" in tok or "`" in tok) and depth < 3 and MERGE_WORD.search(tok) and re.search(r"\s", tok):
+                yield from segments(tok.replace("`", "\n"), depth + 1)
+            runner = runner or os.path.basename(tok) in RUNNERS
+            seg.append(tok)
 
 
 def merges(cmd, cwd):
     """(slug, dir, target) of every merge: slug or dir names the repo, target is a PR number or a branch ("" = dir's own)."""
+    outer = []
     for seg in segments(cmd):
         names = [os.path.basename(t) for t in seg]
-        if names[0] == "cd" and len(seg) > 1:
+        if seg == ["("]:
+            outer.append(cwd)
+        elif seg == [")"]:
+            cwd = outer.pop() if outer else cwd
+        elif names[0] == "cd" and len(seg) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(seg[1]))
         elif "gh" in names:
             args = seg[names.index("gh") + 1:]
@@ -103,8 +121,9 @@ def merges(cmd, cwd):
             if "api" in args and api:
                 if re.search(r"(?:^| )(?:-X|--method)[ =]?PUT(?: |$)", " ".join(args), re.I):
                     yield ("" if "{" in api[1] else api[1]), cwd, api[2]
-            elif "pr" in args and "merge" in args[args.index("pr"):]:
-                slug, target, i = "", "", 0
+            elif not {"--help", "-h", "--disable-auto"} & set(args):
+                slug = next((t[8:] for t in seg if t.startswith("GH_REPO=")), "")
+                words, i = [], 0
                 while i < len(args):
                     t = args[i]
                     if t in ("-R", "--repo"):
@@ -113,9 +132,12 @@ def merges(cmd, cwd):
                         slug = t.removeprefix("--repo=").removeprefix("-R")
                     elif t in MERGE_VALUE_FLAGS:
                         i += 1
-                    elif not t.startswith("-") and t not in ("pr", "merge") and not target:
-                        target = t
+                    elif not t.startswith("-"):
+                        words.append(t)
                     i += 1
+                if words[:2] != ["pr", "merge"]:
+                    continue
+                target = "".join(words[2:3])
                 if url := PR_URL.match(target):
                     slug, target = url[1], url[2]
                 yield "/".join(slug.split("/")[-2:]), cwd, target
@@ -153,9 +175,10 @@ def held_repo(paths, slug, cwd, cmd):
     return None
 
 
-def stem(session):
-    """An owner, its desk and their dated names are one party: NAME-owner-1221, NAME-desk, NAME."""
-    return re.sub(r"-(?:owner|desk)$", "", re.sub(r"-\d+$", "", session.removeprefix("ah_")))
+def owns(session, owner):
+    """The hold's owner under any dated name (NAME-1221), or its desk: NAME-desk for NAME or NAME-owner."""
+    me, boss = (re.sub(r"-\d+$", "", n.removeprefix("ah_")) for n in (session, owner))
+    return bool(me) and me in (boss, boss.removesuffix("-owner") + "-desk")
 
 
 def check_holds(cmd, cwd):
@@ -173,8 +196,8 @@ def check_holds(cmd, cwd):
     except Exception:  # no swarm on this host, or no holds
         return
     pane = os.environ.get("TMUX_PANE")
-    me = stem((pane and out([os.environ.get("CRSS_TMUX") or "tmux", "display-message", "-p", "-t", pane, "#S"])) or os.environ.get("CRSS_NAME", ""))
-    holds = {k: h for k, h in holds.items() if not me or stem(h["owner"]) != me}
+    me = (pane and out([os.environ.get("CRSS_TMUX") or "tmux", "display-message", "-p", "-t", pane, "#S"])) or os.environ.get("CRSS_NAME", "")
+    holds = {k: h for k, h in holds.items() if not owns(me, h["owner"])}
     paths = list(dict.fromkeys(k if isinstance(k, str) else k[0] for k in holds))
     for slug, where, target in todo:
         repo = held_repo(paths, slug, where, cmd)
