@@ -57,12 +57,14 @@ def main():
         sid = sid if isinstance(sid, str) and sid else ""
         marker = os.path.join(DIR, hashlib.sha256(sid.encode("utf-8")).hexdigest())
         hit = any(reads_status(s) for s in segments(cmd))
-        if not hit or os.path.exists(marker):
+        if not hit:
             return
         try:
-            os.makedirs(DIR, exist_ok=True)
-            with open(marker, "w", encoding="utf-8") as fh:
+            os.makedirs(DIR, mode=0o700, exist_ok=True)
+            with open(marker, "x", encoding="utf-8") as fh:
                 fh.write("1\n")
+        except FileExistsError:
+            return
         except OSError:
             pass
         sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": MSG}}) + "\n")
