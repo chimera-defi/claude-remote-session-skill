@@ -195,13 +195,19 @@ def killword(i, toks):
         j -= 1
     base = "" if j < 0 or toks[j][0] in ENDS or toks[j][0] in PIPES or toks[j][0] in OPENS else toks[j][0].rsplit("/", 1)[-1]
     if t.rsplit("/", 1)[-1] == "kill":
-        return base in ("", "kill", ")")
+        return base in ("", "kill", ")", "<<", "<<<")
     head = t.split()
     if not head or head[0].rsplit("/", 1)[-1] not in ("kill", "killall", "pkill"):
         return False
+    name = head[0].rsplit("/", 1)[-1]
+    if name == "kill":
+        if probe(head[1:]):
+            return False
+    elif no_pattern(head[1:]):
+        return False
     prev = toks[i - 1][0].rsplit("/", 1)[-1] if i else ""
     prev2 = toks[i - 2][0].rsplit("/", 1)[-1] if i > 1 else ""
-    return prev in SHELLS or prev == "eval" or re.fullmatch(r"-[a-z]*c[a-z]*", prev) and prev2 in SHELLS
+    return prev in SHELLS or prev == "eval" or prev == "<<<" and prev2 in SHELLS or re.fullmatch(r"-[a-z]*c[a-z]*", prev) and prev2 in SHELLS
 
 
 def select_fed(toks, i):
@@ -223,7 +229,7 @@ def stdin_kill(i, toks):
     while j >= 0:
         if toks[j][0].rsplit("/", 1)[-1] == "xargs":
             return True
-        if not (toks[j][0].rsplit("/", 1)[-1] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
+        if not (toks[j][0].rsplit("/", 1)[-1] in WRAPPERS or toks[j][0].rsplit("/", 1)[-1] in SHELLS or toks[j][0] == "eval" or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
             break
         j -= 1
     return False
@@ -240,7 +246,10 @@ def heredoc_runs(toks, i):
     if reader in SHELLS:
         return True
     k = i + 1
-    while k < len(toks) and toks[k][0] not in ENDS and toks[k][0] not in {"done", "do"}:
+    while k < len(toks) and (toks[k][0] == "\n" or toks[k][0] not in ENDS) and toks[k][0] not in {"done", "do"}:
+        if toks[k][0] == "\n":
+            k += 1
+            continue
         if toks[k][0] in PIPES:
             m = k + 1
             while m < len(toks) and toks[m][0] not in ENDS and toks[m][0] not in PIPES:
@@ -307,7 +316,7 @@ def loop_kill(toks):
             depth, names, fed = 1, False, True
         elif piped and start and t == "for" and stdin_cat(toks, i):
             depth, fed = 1, True
-        elif start and t == "for":
+        elif start and (t == "for" or t == "select" and not piped):
             names = True
         elif t in PIPES:
             piped = seen
