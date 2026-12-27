@@ -12,7 +12,8 @@ VALUE_OPTIONS = {"--repo", "--task", "--lane", "--where", "--run", "--model", "-
 
 
 def brief_path(fp):
-    return "/swarm/queue/" in fp or "/briefs/" in fp or fp.endswith(".brief")
+    p = fp if fp.startswith("/") else "/" + fp
+    return "/swarm/queue/" in p or "/briefs/" in p or p.endswith(".brief")
 
 
 def resolve(path, cwd):
@@ -48,7 +49,7 @@ def edited(name, fp, args, cwd):
 def read_brief(name, args, cwd):
     if name in ("Write", "Edit", "MultiEdit"):
         fp = args.get("file_path") or args.get("path") or ""
-        if isinstance(fp, str) and brief_path(fp):
+        if isinstance(fp, str) and (brief_path(fp) or brief_path(resolve(fp, cwd))):
             return edited(name, fp, args, cwd)
         return None
     if name in ("Bash", "bash", "Shell", ""):

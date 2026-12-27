@@ -38,11 +38,8 @@ cat > "$T/ASKS_OPEN.json" <<'J'
  {"cells":["610","2026-12-19","x","x","done"],"open_status":""}
 ]
 J
-cat > "$T/land_ready.py" <<'PY'
-print("repo-a\tlane/a\t2\tland\tnone\tREADY\t")
-print("repo-b\tlane/b\t1\tnone\tnone\t\t")
-PY
-export COORD_DB="$T/db.sqlite" LAUNCHER_LEDGER="$T" COSTATE_STATE_ROOT="$T/sessions" COSTATE_LAND_READY="$T/land_ready.py"
+printf 'repo-a\tlane/a\t2\tland\tnone\tREADY\t\nrepo-b\tlane/READY-b\t1\tnone\tnone\t\t\n' > "$T/ready.tsv"
+export COORD_DB="$T/db.sqlite" LAUNCHER_LEDGER="$T" COSTATE_STATE_ROOT="$T/sessions" COSTATE_LAND_READY="$T/ready.tsv"
 
 run "$C" box-a box-b
 [ "$rc" = 0 ] || fail "exit $rc: $out"
@@ -60,22 +57,19 @@ run "$C" box-b
 has "arg override" 'bus: box-b seq'
 lacks "arg override excludes a" 'box-a'
 
-export COSTATE_LAND_READY="$T/nope.py"
+export COSTATE_LAND_READY="$T/nope.tsv"
 run "$C" box-a
-has "missing land_ready is unknown" 'ready: ? READY branches'
+has "missing list is unknown" 'ready: ? READY branches'
 
 mkdir -p "$T/swarm"
-cat > "$T/swarm/land_ready.py" <<'PY'
-print("repo-a\tlane/a\t2\tland\tnone\tREADY\t")
-PY
+cp "$T/ready.tsv" "$T/swarm/LAND_READY.tsv"
 unset COSTATE_LAND_READY
 run "$C" box-a
-has "land_ready default follows LAUNCHER_LEDGER" 'ready: 1 READY branches'
-mkdir -p "$T/swarm/releases/r1"; ln -s releases/r1 "$T/swarm/current"
-{ cat "$T/swarm/land_ready.py"; echo 'print("repo-b\tlane/b\t1\tland\tnone\tREADY\t")'; } > "$T/swarm/releases/r1/land_ready.py"
+has "list default follows LAUNCHER_LEDGER" 'ready: 1 READY branches'
+lacks "a fresh list shows no age" 'h old'
+touch -d '5 hours ago' "$T/swarm/LAND_READY.tsv"
 run "$C" box-a
-has "deployed swarm/current wins" 'ready: 2 READY branches'
-rm -f "$T/swarm/current"
+has "an old list shows its age" 'ready: 1 READY branches (list is 5 h old)'
 
 mkdir -p "$T/overlay"
 cp "$T/db.sqlite" "$T/overlay/state.sqlite"
