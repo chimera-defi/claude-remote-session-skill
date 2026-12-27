@@ -60,6 +60,7 @@ MERGE_API = re.compile(r"(?:https://api\.github\.com)?/?repos/([^/]+/[^/]+)/pull
 PR_URL = re.compile(r"https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)")
 MERGE_VALUE_FLAGS = {"-t", "--subject", "-b", "--body", "-F", "--body-file", "-A", "--author-email", "--match-head-commit"}
 LEAD_WORD = re.compile(r"-.*|[\d.]+[smh]?|\w+=.*|nice|timeout|env|time|batch|rtk|proxy|python3?|if|then|do|else|!|{")  # may stand before a command
+COMMENT_LINE = re.compile(r"^[ \t]*#[^\n]*(?<!['\"])$", re.M)  # its apostrophes are not quotes; one ending in a quote may close a string
 RUNNERS = {"bash", "sh", "zsh", "dash", "eval", "ssh", "xargs", "batch", "watch"}
 
 
@@ -75,7 +76,7 @@ def out(args, cwd=None, timeout=1.0):
 def segments(cmd, depth=0):
     """Each simple command as its words, and "(" or ")" around a subshell or $( ); redirections and comments are left
     out, and quoted text that a shell or a $( ) will run is parsed too."""
-    cmd = re.sub(r"(?<=\s)\d+(?=[<>])", "", cmd.replace("\\\n", " "))
+    cmd = re.sub(r"(?<=\s)\d+(?=[<>])", "", COMMENT_LINE.sub("", cmd.replace("\\\n", " ")))
     lex = shlex.shlex(cmd, posix=True, punctuation_chars="();&|<>\n")
     lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
     try:
@@ -132,7 +133,7 @@ def merges(cmd, cwd):
             cwd, exported = outer.pop() if outer else (cwd, exported)
         elif names[0] == "cd":
             to = next((t for t in seg[1:] if not re.match(r"-.", t)), "~")
-            cwd = os.path.join(cwd, os.path.expanduser(os.path.expandvars(to))) if to != "-" else cwd
+            cwd = os.path.join(cwd, os.path.expanduser(os.path.expandvars(to))) if to != "-" and "$(" not in to else cwd
         elif "gh" in names:
             args = seg[names.index("gh") + 1:]
             api = next((m for m in map(MERGE_API.fullmatch, args) if m), None)
