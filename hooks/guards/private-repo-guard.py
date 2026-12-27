@@ -2,6 +2,7 @@
 """PreToolUse Bash guard on gh: `gh repo create` must pass --private, and a PR merge (gh pr merge, gh api
 .../pulls/N/merge, coland, kland) honours the landing.hold entries the merge train already reads. The hold's owner
 and its desk may merge. A plain git merge or push is not checked."""
+import functools
 import json
 import os
 import re
@@ -71,16 +72,16 @@ def out(args, cwd=None, timeout=1.0):
 
 
 def segments(cmd, depth=0):
-    """Each simple command as its words, in order, and "(" or ")" around a subshell; redirections and comments are left
-    out, and text a shell or a $( ) will run is parsed too."""
-    cmd = re.sub(r"(?<=\s)\d+(?=[<>])", "", cmd.replace("\\\n", " ").replace("\0", ""))
+    """Each simple command as its words, and "(" or ")" around a subshell or $( ); redirections and comments are left
+    out, and quoted text that a shell or a $( ) will run is parsed too."""
+    cmd = re.sub(r"(?<=\s)\d+(?=[<>])", "", cmd.replace("\\\n", " "))
     lex = shlex.shlex(cmd, posix=True, punctuation_chars="();&|<>\n")
     lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
     try:
         toks = list(lex)
     except ValueError:
         toks = re.split(r"[ \t\r]+", re.sub(r"([;&|()<>\n]+)", r" \1 ", cmd))
-    seg, runner, comment, redirect = [], False, False, False
+    seg, open_segs, runner, comment, redirect = [], [], False, False, False
     for tok in [*toks, "\n"]:
         mark = tok and not set(tok) - set("();&|<>\n")
         if comment and not (mark and "\n" in tok):
@@ -89,27 +90,42 @@ def segments(cmd, depth=0):
         if mark and set(tok) & set("<>") and "(" not in tok:
             redirect = True
         elif mark:
-            if seg:
-                yield seg
-            yield from ([c] for c in tok if c in "()")
-            seg, runner, redirect = [], False, False
+            for c in tok:
+                if c == "(":  # a command goes on after its $( )
+                    goes_on = bool(seg) and seg[-1].endswith("$")
+                    open_segs.append(seg if goes_on else [])
+                    if seg and not goes_on:
+                        yield seg
+                    yield ["("]
+                    seg = []
+                else:
+                    if seg:
+                        yield seg
+                    seg = open_segs.pop() if c == ")" and open_segs else []
+                    if c == ")":
+                        yield [")"]
+            runner = redirect = False
         elif redirect:
             redirect = False
-        elif re.fullmatch(r"#\S*", tok) and not (seg and seg[-1].startswith("-")):
+        elif re.fullmatch(r"#\S*", tok) and not (seg and seg[-1] in MERGE_VALUE_FLAGS):
             comment = True
         else:
             if (runner or "$(" in tok or "`" in tok) and depth < 3 and MERGE_WORD.search(tok) and re.search(r"\s", tok):
                 yield from segments(tok.replace("`", "\n"), depth + 1)
             runner = runner or os.path.basename(tok) in RUNNERS
             seg.append(tok)
+    yield from filter(None, open_segs)
 
 
 def merges(cmd, cwd):
     """(slug, dir, target) of every merge: slug or dir names the repo, target is a PR number or a branch ("" = dir's own)."""
-    outer = []
+    outer, exported = [], ""
     for seg in segments(cmd):
         names = [os.path.basename(t) for t in seg]
-        if seg == ["("]:
+        gh_repo = next((t[8:] for t in seg if t.startswith("GH_REPO=")), exported)
+        if names[0] == "export":
+            exported = gh_repo
+        elif seg == ["("]:
             outer.append(cwd)
         elif seg == [")"]:
             cwd = outer.pop() if outer else cwd
@@ -120,16 +136,15 @@ def merges(cmd, cwd):
             api = next((m for m in map(MERGE_API.fullmatch, args) if m), None)
             if "api" in args and api:
                 if re.search(r"(?:^| )(?:-X|--method)[ =]?PUT(?: |$)", " ".join(args), re.I):
-                    yield ("" if "{" in api[1] else api[1]), cwd, api[2]
+                    yield (gh_repo if "{" in api[1] else api[1]), cwd, api[2]
             elif not {"--help", "-h", "--disable-auto"} & set(args):
-                slug = next((t[8:] for t in seg if t.startswith("GH_REPO=")), "")
-                words, i = [], 0
+                slug, words, i = gh_repo, [], 0
                 while i < len(args):
                     t = args[i]
                     if t in ("-R", "--repo"):
                         slug, i = "".join(args[i + 1:i + 2]), i + 1
                     elif t.startswith("--repo=") or re.match(r"-R.", t):
-                        slug = t.removeprefix("--repo=").removeprefix("-R")
+                        slug = t.removeprefix("--repo=").removeprefix("-R").removeprefix("=")
                     elif t in MERGE_VALUE_FLAGS:
                         i += 1
                     elif not t.startswith("-"):
@@ -150,11 +165,13 @@ def merges(cmd, cwd):
                 yield "", next(filter(os.path.isdir, paths), cwd), branch
 
 
+@functools.lru_cache(None)
 def origin(path):
     m = re.search(r"([^/:]+/[^/]+?)(?:\.git)?/?$", out(["git", "-C", path, "remote", "get-url", "origin"]))
     return m[1].lower() if m else ""
 
 
+@functools.lru_cache(None)
 def common_dir(path):
     return os.path.realpath(os.path.join(path, out(["git", "-C", path, "rev-parse", "--git-common-dir"]) or "?"))
 
@@ -182,8 +199,9 @@ def owns(session, owner):
 
 
 def check_holds(cmd, cwd):
-    if not MERGE_WORD.search(cmd):
+    if not (MERGE_WORD.search(cmd) and re.search(r"\bgh\b|land\b", cmd)):
         return
+    cmd = cmd.replace("\0", "").encode("utf-8", "replace").decode()
     todo = list(dict.fromkeys(merges(drop_heredocs(cmd), cwd)))
     if not todo:
         return
