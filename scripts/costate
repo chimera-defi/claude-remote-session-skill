@@ -100,11 +100,11 @@ def open_asks():
 
 def ready():
     try:
-        text = LAND_READY.read_text(encoding="utf-8", errors="replace")
         hours = int((time.time() - LAND_READY.stat().st_mtime) / 3600)
+        text = LAND_READY.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return "? READY branches"
-    n = sum(1 for line in text.splitlines() if re.search(r"\bREADY\b", line))
+    n = sum(1 for line in text.splitlines() if line.split("\t")[5:6] == ["READY"])
     return f"{n} READY branches" + (f" (list is {hours} h old)" if hours >= 2 else "")
 
 

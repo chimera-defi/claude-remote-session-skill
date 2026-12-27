@@ -94,7 +94,7 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `COORD_DB` | bus database (`$CRSS_AUDIT_BUS_DIR/state/state.sqlite` when that is set, else `$CRSS_HOME/state.sqlite`) |
 | `LAUNCHER_LEDGER` | ledger folder with `ASKS_OPEN.json` (`~/.sessions/launcher-ledger`) |
 | `COSTATE_STATE_ROOT` | folder with `MAILBOX/bus.seq` files (`~/.sessions`) |
-| `COSTATE_LAND_READY` | list of landable branches, one per line with the word READY (`$LAUNCHER_LEDGER/swarm/LAND_READY.tsv`) |
+| `COSTATE_LAND_READY` | list of landable branches, tab-separated, READY in the sixth column (`$LAUNCHER_LEDGER/swarm/LAND_READY.tsv`) |
 
 ## Swarm routing (`$CRSS_HOME/routing.json`)
 

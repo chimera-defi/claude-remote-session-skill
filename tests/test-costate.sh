@@ -38,7 +38,7 @@ cat > "$T/ASKS_OPEN.json" <<'J'
  {"cells":["610","2026-12-19","x","x","done"],"open_status":""}
 ]
 J
-printf 'repo-a\tlane/a\t2\tland\tnone\tREADY\t\nrepo-b\tlane/b\t1\tnone\tnone\t\t\n' > "$T/ready.tsv"
+printf 'repo-a\tlane/a\t2\tland\tnone\tREADY\t\nrepo-b\tlane/READY-b\t1\tnone\tnone\t\t\n' > "$T/ready.tsv"
 export COORD_DB="$T/db.sqlite" LAUNCHER_LEDGER="$T" COSTATE_STATE_ROOT="$T/sessions" COSTATE_LAND_READY="$T/ready.tsv"
 
 run "$C" box-a box-b

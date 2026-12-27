@@ -105,6 +105,16 @@ out=$(COLAND_SWARM="$S" COLAND_TEST=true PATH="$T:$PATH" FAKE_PR_STATE=MERGED "$
 [ "$rc" = 0 ] || fail "land_ready PR exit $rc: $out"
 grep -qx "lane7 $R origin/main" "$MARK_LOG" || fail "PR landing not proved on origin/main: $(cat "$MARK_LOG")"
 
+# a release that does not import marks nothing: no unproved line in landed.txt
+echo 'import no_such_module' > "$S/current/src/swarm/app.py"
+git -C "$R" checkout -qb lane8 main; echo 8 > "$R/lane8"; git -C "$R" add lane8; git -C "$R" commit -qm lane8
+git -C "$R" checkout -q main
+out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t8 lane8 --local 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "broken release exit $rc: $out"
+grep -q 'not marked for lane8 (swarm release does not import' <<<"$out" || fail "broken release not reported: $out"
+grep -qx lane8 "$S/landed.txt" && fail "lane8 marked landed without proof"
+rm -rf "$S/current" "$S/releases"
+
 # Cleanup never deletes an ignored result the test wrote: a kept worktree is better than lost data.
 git -C "$R" checkout -qb lane9 main; echo 9 > "$R/lane9"; git -C "$R" add lane9; git -C "$R" commit -qm lane9
 git -C "$R" checkout -q main

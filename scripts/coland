@@ -109,11 +109,8 @@ def remove_worktree(repo, wt):
 
 def mark_landed(branches, repo, base):
     p = SWARM / "landed.txt"
-    sys.path.insert(0, str(SWARM / "current/src"))  # the deployed release
-    try:
-        from swarm import app  # noqa: F401  (sets the landing hooks)
-        from swarm.core.landing import ready as land_ready
-    except ImportError:
+    src = SWARM / "current/src"  # the deployed release
+    if not (src / "swarm").is_dir():
         old = p.read_text(encoding="utf-8") if p.exists() else ""
         done = set(old.split())
         with open(p, "a", encoding="utf-8") as f:
@@ -123,6 +120,13 @@ def mark_landed(branches, repo, base):
                         f.write("\n")
                     f.write(b + "\n")
                     old += b + "\n"
+        return
+    sys.path.insert(0, str(src))
+    try:
+        from swarm import app  # noqa: F401  (sets the landing hooks)
+        from swarm.core.landing import ready as land_ready
+    except ImportError as e:
+        print(f"coland: landed.txt not marked for {' '.join(branches)} (swarm release does not import: {e})", file=sys.stderr)
         return
     land_ready.LANDED_F = p
     land_ready.LANDED = set(p.read_text(encoding="utf-8").split()) if p.exists() else set()
