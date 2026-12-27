@@ -264,6 +264,9 @@ held repo-api-subst block "$T" 'gh api -X PUT -f sha=$(cd /tmp; git rev-parse HE
 held repo-api-env block "$T" 'export GH_REPO=chimera-defi/frozen; gh api -X PUT repos/{owner}/{repo}/pulls/7/merge'
 held subst-cd block "$H/tree/frozen" 'x=$(cd /tmp && pwd) && gh pr merge 7 --merge'
 run hold-surrogate allow private-repo-guard.py '{"tool_name":"Bash","cwd":"/tmp","tool_input":{"command":"cd ~\ud800; gh pr merge 7"}}'
+HOME=$H/tree held repo-cd-home block "$T" 'cd "$HOME/frozen" && gh pr merge 7'
+held repo-braced-var block "$T" 'repo=frozen; gh api -X PUT "repos/chimera-defi/${repo}/pulls/7/merge"'
+held repo-coland-env block "$T" "COLAND_TEST=./tests/run.sh coland $H/tree/frozen main t1 lane/a --pr"
 held repo-cd-dashes block "$T" "cd -- $H/tree/frozen && gh pr merge 7"
 held repo-export-scope block "$H/tree/frozen" '(export GH_REPO=elsewhere/open; gh pr list); gh pr merge 7'
 held repo-coland-nice block "$T" "nice -n 19 coland $H/tree/frozen main t1 lane/a"

@@ -132,13 +132,13 @@ def merges(cmd, cwd):
             cwd, exported = outer.pop() if outer else (cwd, exported)
         elif names[0] == "cd":
             to = next((t for t in seg[1:] if not re.match(r"-.", t)), "~")
-            cwd = os.path.join(cwd, os.path.expanduser(to)) if to != "-" else cwd
+            cwd = os.path.join(cwd, os.path.expanduser(os.path.expandvars(to))) if to != "-" else cwd
         elif "gh" in names:
             args = seg[names.index("gh") + 1:]
             api = next((m for m in map(MERGE_API.fullmatch, args) if m), None)
             if "api" in args and api:
                 if re.search(r"(?:^| )(?:-X|--method)[ =]?PUT(?: |$)", " ".join(args), re.I):
-                    yield (gh_repo if "{" in api[1] else api[1]), cwd, api[2]
+                    yield (gh_repo if "{" in api[1] and "$" not in api[1] else api[1]), cwd, api[2]
             elif not {"--help", "-h", "--disable-auto"} & set(args):
                 slug, words, i = gh_repo, [], 0
                 while i < len(args):
@@ -159,12 +159,12 @@ def merges(cmd, cwd):
                     slug, target = url[1], url[2]
                 yield "/".join(slug.split("/")[-2:]), cwd, target
         else:
-            tool = next((n for n in names if not LEAD_WORD.fullmatch(n)), "")
+            tool = next((n for n, t in zip(names, seg) if not LEAD_WORD.fullmatch(t)), "")
             tool = tool if tool in ("coland", "kland") else ""
             args = [t for i, t in enumerate(seg) if i > names.index(tool) and not t.startswith("-") and seg[i - 1] != "--test"] if tool else []
             for branch in args[3:] if tool == "coland" else args[1:2]:
                 roots = (cwd, *map(os.path.expanduser, ("~/workspace", "~/.sessions")))
-                paths = (os.path.join(r, os.path.expanduser(args[0])) for r in roots)
+                paths = (os.path.join(r, os.path.expanduser(os.path.expandvars(args[0]))) for r in roots)
                 yield "", next(filter(os.path.isdir, paths), cwd), branch
 
 
@@ -220,6 +220,7 @@ def check_holds(cmd, cwd):
     me = (pane and out([os.environ.get("CRSS_TMUX") or "tmux", "display-message", "-p", "-t", pane, "#S"])) or os.environ.get("CRSS_NAME", "")
     holds = {k: h for k, h in holds.items() if not owns(me, h["owner"])}
     paths = list(dict.fromkeys(k if isinstance(k, str) else k[0] for k in holds))
+    slow = time.time() + 1  # no PR lookup starts later than this, so the hook ends inside its 5 s
     for slug, where, target in todo:
         repo = held_repo(paths, slug, where, cmd)
         if not repo:
@@ -228,9 +229,9 @@ def check_holds(cmd, cwd):
         if not hold:
             if target.isdigit() or "$" in target:
                 at = ["-R", slug] if slug and "$" not in slug else []
-                branch = out(["gh", "pr", "view", target, *at, "--json", "headRefName", "-q", ".headRefName"], where, 2.5)
+                branch = out(["gh", "pr", "view", target, *at, "--json", "headRefName", "-q", ".headRefName"], where, 2.5) if time.time() < slow else ""
                 if not branch:
-                    deny(f"held: {os.path.basename(repo)} has held branches and the branch of PR {target} could not be read; retry with its number")
+                    deny(f"held: {os.path.basename(repo)} has held branches and the branch of PR {target} could not be read in time; merge one PR per command, by number")
             hold = _hold_for(holds, repo, branch or out(["git", "-C", where, "branch", "--show-current"]))
         if hold:
             until = time.strftime(" until %Y-%m-%d %H:%MZ", time.gmtime(hold["until"])) if hold["until"] else ""
