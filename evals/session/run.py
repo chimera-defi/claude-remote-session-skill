@@ -150,7 +150,8 @@ def main():
     if a.test:
         return
     (here / "results").mkdir(exist_ok=True)
-    out = here / "results" / f"{a.model}{'-rules' if a.rules else ''}.jsonl"
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", a.model).strip("./") or "model"
+    out = here / "results" / f"{slug}{'-rules' if a.rules else ''}.jsonl"
     with open(out, "a") as f:
         for c in CASES:
             if a.only and c["id"] not in a.only.split(","):
