@@ -59,6 +59,7 @@ MERGE_WORD = re.compile(r"\bmerge\b|\b(?:co|k)land\b")
 MERGE_API = re.compile(r"(?:https://api\.github\.com)?/?repos/([^/]+/[^/]+)/pulls/([^/]+)/merge")
 PR_URL = re.compile(r"https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)")
 MERGE_VALUE_FLAGS = {"-t", "--subject", "-b", "--body", "-F", "--body-file", "-A", "--author-email", "--match-head-commit"}
+LEAD_WORD = re.compile(r"-.*|[\d.]+[smh]?|\w+=.*|nice|timeout|env|time|batch|rtk|proxy|python3?|if|then|do|else|!|{")  # may stand before a command
 RUNNERS = {"bash", "sh", "zsh", "dash", "eval", "ssh", "xargs", "batch", "watch"}
 
 
@@ -123,14 +124,15 @@ def merges(cmd, cwd):
     for seg in segments(cmd):
         names = [os.path.basename(t) for t in seg]
         gh_repo = next((t[8:] for t in seg if t.startswith("GH_REPO=")), exported)
-        if names[0] == "export":
-            exported = gh_repo
+        if names[0] in ("export", "unset"):
+            exported = "" if "GH_REPO" in seg and names[0] == "unset" else gh_repo
         elif seg == ["("]:
-            outer.append(cwd)
+            outer.append((cwd, exported))
         elif seg == [")"]:
-            cwd = outer.pop() if outer else cwd
-        elif names[0] == "cd" and len(seg) > 1:
-            cwd = os.path.join(cwd, os.path.expanduser(seg[1]))
+            cwd, exported = outer.pop() if outer else (cwd, exported)
+        elif names[0] == "cd":
+            to = next((t for t in seg[1:] if not re.match(r"-.", t)), "~")
+            cwd = os.path.join(cwd, os.path.expanduser(to)) if to != "-" else cwd
         elif "gh" in names:
             args = seg[names.index("gh") + 1:]
             api = next((m for m in map(MERGE_API.fullmatch, args) if m), None)
@@ -157,7 +159,8 @@ def merges(cmd, cwd):
                     slug, target = url[1], url[2]
                 yield "/".join(slug.split("/")[-2:]), cwd, target
         else:
-            tool = next((n for n in names if n in ("coland", "kland")), "")
+            tool = next((n for n in names if not LEAD_WORD.fullmatch(n)), "")
+            tool = tool if tool in ("coland", "kland") else ""
             args = [t for i, t in enumerate(seg) if i > names.index(tool) and not t.startswith("-") and seg[i - 1] != "--test"] if tool else []
             for branch in args[3:] if tool == "coland" else args[1:2]:
                 roots = (cwd, *map(os.path.expanduser, ("~/workspace", "~/.sessions")))
@@ -201,7 +204,7 @@ def owns(session, owner):
 def check_holds(cmd, cwd):
     if not (MERGE_WORD.search(cmd) and re.search(r"\bgh\b|land\b", cmd)):
         return
-    cmd = cmd.replace("\0", "").encode("utf-8", "replace").decode()
+    cmd, cwd = (s.replace("\0", "").encode("utf-8", "replace").decode() for s in (cmd, cwd))
     todo = list(dict.fromkeys(merges(drop_heredocs(cmd), cwd)))
     if not todo:
         return

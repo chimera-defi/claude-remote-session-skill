@@ -264,6 +264,12 @@ held repo-api-subst block "$T" 'gh api -X PUT -f sha=$(cd /tmp; git rev-parse HE
 held repo-api-env block "$T" 'export GH_REPO=chimera-defi/frozen; gh api -X PUT repos/{owner}/{repo}/pulls/7/merge'
 held subst-cd block "$H/tree/frozen" 'x=$(cd /tmp && pwd) && gh pr merge 7 --merge'
 run hold-surrogate allow private-repo-guard.py '{"tool_name":"Bash","cwd":"/tmp","tool_input":{"command":"cd ~\ud800; gh pr merge 7"}}'
+held repo-cd-dashes block "$T" "cd -- $H/tree/frozen && gh pr merge 7"
+held repo-export-scope block "$H/tree/frozen" '(export GH_REPO=elsewhere/open; gh pr list); gh pr merge 7'
+held repo-coland-nice block "$T" "nice -n 19 coland $H/tree/frozen main t1 lane/a"
+held tool-search allow "$H/tree/frozen" 'rg -n kland README.md docs; cat coland a b c d'
+held unset-repo allow "$H/tree/open" 'export GH_REPO=chimera-defi/frozen; unset GH_REPO; gh pr merge 7'
+run hold-odd-cwd allow private-repo-guard.py '{"tool_name":"Bash","cwd":"/tmp\u0000","tool_input":{"command":"gh pr merge 7"}}'
 FAKE_SESSION=ah_alpha-9999 held namesake block "$T" 'gh pr merge 7 -R chimera-defi/frozen'
 held list-and-help allow "$H/tree/frozen" 'gh pr list --search merge; gh pr merge --help'
 held expired allow "$T" 'gh pr merge 7 --merge -R chimera-defi/past'
