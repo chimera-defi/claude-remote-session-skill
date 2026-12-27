@@ -237,6 +237,23 @@ def test_27_iso_acked_at_counts_as_acked():
     assert dec3.action == "wake"
 
 
+def test_28_malformed_state_and_pending_entries_do_not_crash():
+    for state in ([], "bad", {"pending": None, "last_seq": 3}, {"delivered": "x"}):
+        dec, sent = tick(state, req([row(1)]), NOW)
+        assert dec.action == "wake" and len(sent) == 1, (state, dec)
+    bad = {"rows": "bad", "task_ids": 7, "branches": "b"}
+    asks = (("mailbox", req([row(1)])), ("nudge", nudge("b")),
+            ("task", {"kind": "task", "session": "s", "owner": "o", "task_id": "T"}),
+            ("human", {"kind": "human", "session": "s", "owner": "o"}))
+    for kind, ask in asks:
+        for junk in ({}, bad, {"rows": [1], "task_ids": [None], "branches": [{"branch": "x"}, {"branch": ["y"], "signature": ""}, 4]}):
+            entry = {"wake_kind": kind, "mailbox": ask.get("mailbox"), "owner": ask["owner"], **junk}
+            state = pwf.new_state()
+            state["pending"] = {ask.get("session") or ask["owner"]: [entry]}
+            dec, sent = tick(state, ask, NOW)
+            assert dec.action == "wake" and len(sent) == 1, (kind, junk, dec)
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0
