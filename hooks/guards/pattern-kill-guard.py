@@ -214,6 +214,8 @@ def loop_kill(toks):
     for i, (t, inner) in enumerate(toks):
         if t == "\n" and start:  # a pipeline goes on after a trailing |
             continue
+        if t == "(" and seen:  # >(pgrep-fed loop): the substitution reads this pipeline's output
+            piped = True
         if isinstance(inner, tuple) and inner[0] and (loops or depth):  # a heredoc body inside a loop
             btoks = [(w, []) for _, w, _ in lex(inner[0])]
             for j, (wt, _) in enumerate(btoks):
