@@ -96,6 +96,11 @@ own "Should I merge?"; quiet headless-options
 # a -p run prints only its last message: a block there asks for the whole answer again
 END_TURN_LINT="$block" own x; has headless-full-answer "full final answer again"
 rm -rf "$T/proc/900" "$T/proc/800"
+# codex exec prints only its last message, like claude -p: a shell copy named codex stands in for it
+cp "$(command -v bash)" "$T/codex"
+cx() { out=$(export T H CRSS_PROC_ROOT=/proc; "$T/codex" -c "$(declare -f run); run 'Should I merge?'; :" codex "$@"); }
+cx; has codex-pane "numbered reply options"
+cx exec; quiet codex-exec
 # out of time: what was already found is still emitted
 mkdir -p "$T/proc/77"; mkfifo "$T/proc/77/stat"
 out=$(END_TURN_LINT="$block" run "All good."); has alarm-keeps-lint "LINTED"

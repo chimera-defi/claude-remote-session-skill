@@ -325,7 +325,7 @@ def run(cmd, timeout, data="", **env):
     return out if p.returncode == 0 else ""
 
 def claudes():
-    """(headless, nested): is the claude running this hook a -p one, and does another claude sit above it."""
+    """(headless, nested): is the agent running this hook a claude -p or codex exec one, and does another claude sit above it."""
     root = os.environ.get("CRSS_PROC_ROOT", "/proc")
     def chain(p):
         seen = set()
@@ -333,12 +333,17 @@ def claudes():
             seen.add(p)
             yield p
             p = part(lambda: rd(root, p, "stat").decode(errors="ignore").rsplit(")", 1)[1].split()[1])
-    found = [p for p in chain(str(os.getpid())) if part(lambda: rd(root, p, "comm").strip()) == b"claude"]
+    def cmdline(p):
+        return part(lambda: rd(root, p, "cmdline").split(b"\0"), [])
+    up = [(p, part(lambda: rd(root, p, "comm").strip())) for p in chain(str(os.getpid()))]
+    agent = next(((p, c) for p, c in up if c in (b"claude", b"codex")), None)  # the nearest one runs this hook
+    codex_exec = bool(agent) and agent[1] == b"codex" and b"exec" in cmdline(agent[0])
+    found = [p for p, c in up if c == b"claude"]
     if not found and os.environ.get("CLAUDE_PID"):
         first = os.environ["CLAUDE_PID"]
         found = [first] + [p for p in list(chain(first))[1:] if part(lambda: rd(root, p, "comm").strip()) == b"claude"]
-    args = part(lambda: rd(root, found[0], "cmdline").split(b"\0"), []) if found else []
-    return b"-p" in args or b"--print" in args, len(found) > 1
+    args = cmdline(found[0]) if found else []
+    return codex_exec or b"-p" in args or b"--print" in args, len(found) > 1
 
 def session(cfg):
     if "END_TURN_SESSION" not in cfg and claudes()[1]:
@@ -419,7 +424,7 @@ def main():
             if footer or ps:
                 reason += part(lambda: paste_ready(sess, ps), "")
             if headless:  # only the last message is read: a short retry would replace the answer
-                reason += "; this is a -p run, so end by giving your full final answer again, with the fix"
+                reason += "; only your last message is read in this run, so end by giving your full final answer again, with the fix"
             print(json.dumps({"decision": "block", "reason": reason}), flush=True)
     def late(*_):  # out of time: hand over what was found so far
         part(block)
