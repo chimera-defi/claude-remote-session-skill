@@ -30,7 +30,8 @@ crss peek NAME [LINES]            header line (NAME STATUS TITLE) + last LINES (
 crss suggest NAME [1|2|3] | --check | --push   up to three likely next replies, one per line (nothing is sent), from its last answer, or its screen when it has no Claude transcript; one small model call; off unless CRSS_SUGGEST=haiku or codex; --check: exit 0 when on
                                   --push: for an async Stop hook, sends the choices with $CRSS_SUGGEST_PUSH when a session you are talking to from the Claude app ends a turn; with no replies when there is nothing to answer
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
-crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
+crss send NAME [--key K] (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
+                                  --key: safe to retry until 0, even after a kill; one key is pasted once per session
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME|PATH [--force] [--unpin] [--why TEXT]   kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); a NAME that is no crss session drops the swarm job when it is a swarm job id (--why, default operator: crss reap); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
 crss pin [NAME|'PREFIX*' [--why TEXT]]   keep a session: reap, gc --reap, restart --all, the idle compaction sweep and a sent /clear leave it alone; PREFIX* also covers later sessions; no NAME lists the pins ($CRSS_PINNED, default pinned beside crss.env)
@@ -239,9 +240,10 @@ new_msg() { # FILE BYTES-BEFORE MESSAGE-FILE
   local o
   o=$(tail -c +$(($2 + 1)) "$1" | jq -rRn --rawfile m "$3" '
     [inputs | fromjson? | objects
-     | select(.type == "user" and .isMeta != true and .isSidechain != true)
-     | (.message.content? // empty)
+     | if .type == "queue-operation" and .operation == "enqueue" then .content // empty # taken while a turn runs
+       else select(.type == "user" and .isMeta != true and .isSidechain != true) | (.message.content? // empty) end
      | if type == "string" then . elif type == "array" then ([.[] | select(.type == "text") | .text] | join("")) else empty end
+     | ., (capture("^\\s*<pasted_content id=\"[^\"]*\">\n(?<t>.*)\n</pasted_content id=\"[^\"]*\">\\s*$"; "m") | .t) # a long paste is wrapped
     ] | ($m | rtrimstr("\n")) as $t | any(. == $m or . == $t)' 2>/dev/null) || return 1
   [ "$o" = true ]
 }
@@ -272,9 +274,12 @@ paste_lock() { # NAME CMD [ARG...]: run CMD with the per-session paste lock held
   fi
 }
 paste_buf() { # NAME FILE [CHECK ARG...]: caller holds paste_lock; 1 paste failed, 2 check failed after pasting, 3 pasted but Enter failed (text is in the box)
-  tm load-buffer -b "crss-$BASHPID" "$2" && tm paste-buffer -p -d -b "crss-$BASHPID" -t "=ah_$1:" || return 1
-  sleep 0.3
-  if [ $# -gt 2 ]; then "$3" "$1" "${@:4}" || return 2; fi
+  tm load-buffer -b "crss-$BASHPID" "$2" && buf_enter "crss-$BASHPID" "$1" "${@:3}"
+}
+buf_enter() { # BUFFER NAME [CHECK ARG...]: paste a loaded tmux buffer and press Enter; returns as paste_buf
+  tm paste-buffer -p -d -b "$1" -t "=ah_$2:" || return 1
+  shift; sleep 0.3
+  if [ $# -gt 1 ]; then "$2" "$1" "${@:3}" || return 2; fi
   tm send-keys -t "=ah_$1:" Enter || return 3
 }
 paste_to() { # NAME FILE [CHECK ARG...]: with CHECK, Enter is pressed only if `CHECK NAME ARG...` passes after the paste
@@ -287,6 +292,42 @@ submit_text() { # NAME FILE: submit the exact text already in the box, else past
   else
     paste_buf "$1" "$2"
   fi
+}
+key_mark() { # NAME KEY STATE [SIZE] [TRANSCRIPT]: on disk before the caller goes on
+  local f=$CRSS_STATE/.$1.sent
+  ( umask 077; printf '%s\t%s\t%s\t%s\n' "$2" "$3" "${4:-0}" "${5:--}" >>"$f" ) && { sync -d "$f" 2>/dev/null || true; }
+}
+key_row() { awk -F'\t' -v k="$2" '$1 "" == k "" { r = $0 } END { if (r != "") print r }' "$CRSS_STATE/.$1.sent" 2>/dev/null || true; } # NAME KEY: its last row
+placeholder() { [[ $(tm capture-pane -p -t "=ah_$1:" 2>/dev/null | sed 's/\xc2\xa0/ /g' | grep '^❯' | tail -n1) =~ ^❯\ *(\[Pasted\ text\ #[0-9]+(\ \+[0-9]+\ lines)?\])\ *$ ]] && box_is "$1" "${BASH_REMATCH[1]}"; } # NAME: its box holds one long paste, shown folded
+submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it is killed and retried; caller holds paste_lock
+  # Rows: pasting (the tmux buffer is loaded), pasted (Enter comes next), delivered (seen in the transcript). tmux deletes the
+  # buffer in the same step that pastes it, so after a kill a buffer that is still there means the text was never pasted.
+  # 5 already delivered, 6 already pasted but not seen delivered, 7 the key could not be recorded
+  local f=$CRSS_STATE/.$1.sent b="crss-$1:$3" st='' sz='' tf='' last=''
+  command -v flock >/dev/null 2>&1 || return 7 # without the lock two retries could both paste
+  IFS=$'\t' read -r _ st sz tf < <(key_row "$1" "$3") || true
+  if [ "$st" = delivered ]; then return 5; fi
+  last=$(awk -F'\t' '$2 == "delivered" { d[$1 ""] = 1; next } { k = $1 ""; delete d[k] } END { if (k != "" && !(k in d)) print k }' "$f" 2>/dev/null) || true # the last key pasted, unless it was seen delivered
+  if [ -n "$st" ] && { [ "$st" = pasted ] || ! tm show-buffer -b "$b" >/dev/null 2>&1; }; then
+    if [ "$tf" = - ]; then tf=$4 sz=0; fi
+    if [ -n "$tf" ] && new_msg "$tf" "$sz" "$2"; then key_mark "$1" "$3" delivered; return 5; fi
+    if box_is "$1" "$(<"$2")" || { [ "$last" = "$3" ] && placeholder "$1"; }; then # killed before Enter
+      key_mark "$1" "$3" pasted "$sz" "${tf:--}" || return 7
+      tm send-keys -t "=ah_$1:" Enter || return 4
+      return 0
+    fi
+    return 6
+  fi
+  # another key's text may still be in the box, its sender killed before Enter: submit it first, or the two become one message
+  if [ -n "$last" ] && [ "$last" != "$3" ] && ! tm show-buffer -b "crss-$1:$last" >/dev/null 2>&1 && ! box_is "$1" ""; then
+    tm send-keys -t "=ah_$1:" Enter || return 1
+    for _ in $(seq 10); do sleep 0.3; ! box_is "$1" "" || break; done
+    box_is "$1" "" || return 1
+  fi
+  sz=0; [ -z "$4" ] || sz=$(wc -c <"$4") || sz=0
+  tm load-buffer -b "$b" "$2" || return 1
+  key_mark "$1" "$3" pasting "$sz" "$4" || return 7
+  buf_enter "$b" "$1" key_mark "$3" pasted "$sz" "$4"
 }
 
 caller() { # who runs this: a given name, the caller's conversation id, or the systemd unit
@@ -883,6 +924,7 @@ mailbox_successor() { # NAME: the successor named by the registry, if any (one e
 # Only registered mailboxes can receive an open row for later delivery.
 bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
   local s out route=audit helper=${SELF%/*}/bus-audit
+  [ -z "${key:-}" ] || [[ ${4:-} == delivered || ${4:-} == queued ]] || return 0 # with --key the sender retries: an open row would deliver it twice
   [ -z "${CRSS_NO_BUS_MIRROR:-}" ] && [[ ${3##*/} != mailbox-watch-* ]] && command -v bus >/dev/null 2>&1 || return 0
   [[ ! $(<"$2") =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] && ! watcher_send || return 0
   mailbox_registered "$1" && route=registered
@@ -899,8 +941,8 @@ owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has ano
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} argc=$# f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline orig=("$@")
-  if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
+  local n=${1:-} argc=$# f='' key='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline how orig=("$@")
+  if [ "${2:-}" != --key ] && ! { [[ ${2:-} == --* ]] && [ "${4:-}" = --key ]; } && swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
   [ $# -gt 0 ] || { known "$n"; return 2; }
   shift
   while [ $# -gt 0 ]; do
@@ -908,6 +950,9 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
       --file)
         [ $# -ge 2 ] || { echo "crss: send: --file needs a value" >&2; return 2; }
         f=$2; shift 2 ;;
+      --key)
+        [[ ${2:-} =~ ^[A-Za-z0-9._:-]{1,200}$ ]] || { echo "crss: send: --key needs a value of letters, digits and . _ : -" >&2; return 2; }
+        key=$2; shift 2 ;;
       --expect-identity)
         [ $# -ge 2 ] || { echo "crss: send: --expect-identity needs a value" >&2; return 2; }
         shift 2 ;; # legacy callers
@@ -930,6 +975,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
   fi
   known "$n" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
+  if [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\tdelivered\t'* ]]; then echo "already delivered (key $key)"; return 0; fi
   if [[ $(<"$tmp") =~ ^/(clear|reset|new)([[:space:]]|$) ]] && s=$(pin_note "$n"); then echo "crss: $n: /${BASH_REMATCH[1]} not sent: $s" >&2; return 2; fi
   has_tmux "$n" || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is down (crss up $n)" >&2; return 2; }
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
@@ -937,7 +983,8 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ -n "$before" ] || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
   # a dialog is open: pasted text and Enter would answer it
   [ "$before" = waiting ] && { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
-  [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
+  # a retried key may have its text in the box already, which compaction would refuse
+  [ "$before" != idle ] || { [ -n "$key" ] && [ -n "$(key_row "$n" "$key")" ]; } || precompact "$n" "$tmp" "$sid0" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
   tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf") # transcript size before the paste
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then cw=${BASH_REMATCH[1]}; fi
   # /rename T and /clear run inside the TUI and never make the session busy: confirm them by the
@@ -946,16 +993,22 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     want=$(<"$tmp"); want=${want#/rename }; want=${want#"${want%%[![:space:]]*}"}; want=${want%"${want##*[![:space:]]}"}
     title0=$(title_of "$n" "$sid0" 2>/dev/null || true)
   fi
-  if paste_lock "$n" submit_text "$n" "$tmp"; then :; else
-    rc=$?; bus_mirror "$n" "$tmp" "$f"
+  how=(submit_text "$n" "$tmp"); [ -z "$key" ] || how=(submit_keyed "$n" "$tmp" "$key" "$tf")
+  if paste_lock "$n" "${how[@]}"; then :; else
+    rc=$?
+    if [ "$rc" -eq 5 ]; then echo "already delivered (key $key)"; return 0; fi
+    if [ "$rc" -eq 6 ]; then echo "UNVERIFIED: already pasted (key $key), not pasted again"; return 1; fi
+    bus_mirror "$n" "$tmp" "$f"
     if [ "$rc" -eq 1 ]; then echo "crss: $n: could not paste the message; nothing sent" >&2
+    elif [ "$rc" -eq 7 ]; then echo "crss: $n: could not record the key (it needs flock and a writable state folder); not sent" >&2
     elif [ "$rc" -eq 4 ]; then echo "crss: $n: could not press Enter; message is in the input box, not sent" >&2
     else echo "crss: $n: pasted the message but could not press Enter; it is in the input box, not sent" >&2
     fi
     return 2
   fi
-  acked() { bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; owner_hint "$n" "$tmp"; } # only once delivery is seen: an acked row is never re-delivered
-  case $before in busy | shell) acked queued; echo "queued (session $before)"; return 0 ;; esac
+  [ -z "$key" ] || { IFS=$'\t' read -r _ _ sz tf < <(key_row "$n" "$key") || true; [ "$tf" != - ] || tf=''; } # as measured under the lock
+  acked() { [ -z "$key" ] || key_mark "$n" "$key" delivered || true; bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; owner_hint "$n" "$tmp"; } # only once delivery is seen: an acked row is never re-delivered
+  [ -n "$key" ] || case $before in busy | shell) acked queued; echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }
   follow "$sid0"
@@ -963,14 +1016,22 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   while [ "$SECONDS" -lt "$deadline" ]; do
     r=$(rec "$n"); s=$(jf "$r" sessionId)
     # a parked session already reads shell: it took the message once it stops being parked
-    case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) acked; echo delivered; return 0 ;; esac
-    if [ -n "$s" ] && [ "$s" != "$sid0" ]; then follow "$s"; acked; echo delivered; return 0; fi
+    # with a key only the message itself counts: a session can be busy with something else while the text sits in the box
+    [ -n "$key" ] || case $(if [ "$before" = parked ]; then status_of "$n" "$r"; else jf "$r" status; fi) in busy | shell) acked; echo delivered; return 0 ;; esac
+    if [ -n "$s" ] && [ "$s" != "$sid0" ]; then
+      follow "$s"
+      [ -n "$key" ] && [ -z "$cw" ] || { acked; echo delivered; return 0; }
+      sid0=$s tf=$(transcript_of "$s") sz=0 # a new conversation does not show that the message arrived
+    fi
     if [ -n "$want" ] && [ "$(title_of "$n" "$s" 2>/dev/null || true)" = "$want" ] &&
       { [ "$title0" != "$want" ] || { [ -n "$tf" ] && new_title "$tf" "$sz" "$want"; }; }; then acked; echo delivered; return 0; fi
-    [ -z "$cw" ] || [ -n "$tf" ] || tf=$(transcript_of "$s") # no transcript before the paste: a file found now is all new
+    [ -z "$cw$key" ] || [ -n "$tf" ] || tf=$(transcript_of "$s") # no transcript before the paste: a file found now is all new
     if [ -n "$tf" ]; then
       if [ -n "$cw" ] && local_cmd "$tf" "$sz" "$cw"; then acked; return 0; fi
-      if new_msg "$tf" "$sz" "$tmp"; then acked; echo delivered; return 0; fi
+      if new_msg "$tf" "$sz" "$tmp"; then
+        case $before in busy | shell) acked queued; echo "queued (session $before)" ;; *) acked; echo delivered ;; esac
+        return 0
+      fi
     fi
     sleep 0.25
   done
@@ -1137,7 +1198,7 @@ reap_session() { # NAME
     esac
     archive_and_remove "$WT" "$n" || return 1
   fi
-  rm_env "$n" "$(envf "$n")" "$CRSS_STATE/$n.brief" "$CRSS_STATE/$n.suggested" || echo "crss: $n: could not remove its state files" >&2
+  rm_env "$n" "$(envf "$n")" "$CRSS_STATE/$n.brief" "$CRSS_STATE/$n.suggested" "$CRSS_STATE/.$n.sent" || echo "crss: $n: could not remove its state files" >&2
   tm kill-session -t "=ah_$n" 2>/dev/null || true
 }
 
