@@ -944,8 +944,15 @@ owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has ano
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} argc=$# f='' key='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline how orig=("$@")
-  if [ "${2:-}" != --key ] && ! { [[ ${2:-} == --* ]] && [ "${4:-}" = --key ]; } && swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
+  local n=${1:-} argc=$# f='' key='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline how orig=("$@") kp=0 pf=("${@:2}")
+  while [ ${#pf[@]} -gt 0 ]; do
+    case ${pf[0]} in
+      --key) kp=1; pf=("${pf[@]:2}") ;;
+      --file|--expect-identity) pf=("${pf[@]:2}") ;;
+      *) break ;;
+    esac
+  done
+  if [ "$kp" = 0 ] && swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
   [ $# -gt 0 ] || { known "$n"; return 2; }
   shift
   while [ $# -gt 0 ]; do
