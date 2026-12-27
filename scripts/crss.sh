@@ -316,7 +316,8 @@ submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it 
       tm send-keys -t "=ah_$1:" Enter || return 4
       return 0
     fi
-    return 6
+    if [ "$st" = pasted ]; then return 6; fi
+    box_is "$1" "" || return 6
   fi
   # another key's text may still be in the box, its sender killed before Enter: submit it first, or the two become one message
   if [ -n "$last" ] && [ "$last" != "$3" ] && ! tm show-buffer -b "crss-$1:$last" >/dev/null 2>&1 && ! box_is "$1" ""; then
