@@ -18,7 +18,7 @@ session doesn't, and compacts a big idle session once just before its 1-hour cac
 
 ```bash
 crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [--via-swarm [--lane L] [--wait]] [-- extra claude args]
-crss send NAME "text"            # or: crss send NAME --file brief.md
+crss send NAME "text"            # or: crss send NAME --file brief.md; add --key K (say a job id) to retry until exit 0, even after a kill: one key is pasted once per session
 crss ls [NAME...] [--json]       # name, status (idle|busy|shell|parked|waiting|down|?), version, conversation id, folder, title; exit 2 if a NAME is no session. `--json` adds `by`: who spawned it (a session NAME or title, else the raw id; empty if unknown)
 crss ls --all [--hours N] [--tmp]  # also conversations no crss session has: "- STATE AGE SID DIR TITLE [entrypoint, pid]"
 crss adopt SID NAME [DIR]        # run one of those as crss session NAME (SID: the id or its first 8+ characters)
