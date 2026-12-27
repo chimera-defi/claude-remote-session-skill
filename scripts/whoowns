@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""whoowns TEXT: who already owns this topic. Run it before starting, relaying or spawning an owner for anything.
+
+usage: whoowns TEXT...                  live owner, ASKS row and similar open work, best match first; exit 1 when nothing matches
+       whoowns --hint TO < message      one line when an open row that matches the message has an owner other than TO (crss send, bus post)
+       whoowns --dups HOURS [--until ISO]   messages on one topic that went to two or more sessions (the bus, where crss send is mirrored)
+
+Reads open ASKS rows, FLEET_HIERARCHY.md, BRIEF.md and STATE.md of live sessions, and queued and running swarm briefs.
+LAUNCHER_LEDGER, WHOOWNS_SESSIONS, WHOOWNS_BUS_DB and CRSS_STATE name other places.
+"""
+import argparse, collections, contextlib, datetime, glob, importlib.machinery, importlib.util, json, math, os, re, sqlite3, sys
+
+HOME = os.path.expanduser("~")
+SESSIONS = os.environ.get("WHOOWNS_SESSIONS") or HOME + "/.sessions"
+LEDGER = os.environ.get("LAUNCHER_LEDGER") or SESSIONS + "/launcher-ledger"
+BUS_DB = os.environ.get("WHOOWNS_BUS_DB") or HOME + "/agent-host-chat-control/state/state.sqlite"
+STATE = os.environ.get("CRSS_STATE") or (os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state") + "/crss"
+STOP = set("""about after again all also and any are ask asks because been before but can cannot could did does done each every
+for from get gets had has have her him his how into its just keep like look make may more most must need needs new next not now off
+old one only onto open operator other our out over own owner per please put read report reply rook run same say see send sent session
+sessions she should show some still take than that the their them then there these they this those through too two under until up use
+used uses very via want wants was way were what when where which while who why will with without work would yes yet you your
+check checked first last left live main branch merge merged queue queued queues swarm job jobs home agents co-orch row rows today""".split())
+
+
+def words(text):
+    text = re.sub(r"\b[0-9a-f]{7,64}\b|https?://\S+", " ", text.lower())
+    out = set()
+    for w in re.findall(r"[a-z][a-z0-9_]{2,}|\b[a-z][0-9]\b", text):
+        w = re.sub(r"(?<=[a-z]{4})(ions?|ing|ed|es|s)$", "", w)
+        if w not in STOP:
+            out.add(w)
+    return out
+
+
+def read(path, limit=None):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(limit)
+    except OSError:
+        return ""
+
+
+def asks():
+    """(where, owner, text) of each open row; asks-open keeps the file."""
+    try:
+        rows = json.loads(read(LEDGER + "/ASKS_OPEN.json"))
+    except ValueError:
+        return []
+    return [("ASKS " + r["cells"][0], r["cells"][3].strip(), r["cells"][2]) for r in rows if r.get("open_status") and len(r["cells"]) > 3]
+
+
+def others(live):
+    for line in read(LEDGER + "/FLEET_HIERARCHY.md").splitlines():
+        cells = [c.strip().strip("*") for c in line.strip("|").split("|")]
+        if re.match(r"\|\s*\d+\s*\|", line) and len(cells) > 3:
+            yield "FLEET_HIERARCHY " + cells[0], cells[2].replace("*", ""), " ".join(cells[1:4])
+    for n in live:
+        for f in ("BRIEF.md", "STATE.md"):
+            if text := read(f"{SESSIONS}/{n}/{f}", 1500):
+                yield f"{n}/{f}", n, text
+    for d in ("queue", "taken"):
+        for f in glob.glob(f"{LEDGER}/swarm/{d}/*"):
+            text = read(f, 2500)
+            by = re.search(r"^by: (?:run:)?(?:ah_)?(\S+)", text, re.M)
+            yield f"swarm {d} " + os.path.basename(f).removesuffix(".md"), by[1] if by else "", text
+
+
+def rank(text, docs, cover=0):
+    """[(score, shared words, doc)]: likeness by rare words; cover adds the share of TEXT's words the doc has, for short queries."""
+    bags = [words(f"{d[0]} {d[1]} {d[2]}") for d in docs]
+    df = collections.Counter(w for b in bags for w in b)
+    idf = {w: math.log((len(bags) + 1) / n) for w, n in df.items()}
+    q = words(text)
+    weight = lambda ws: sum(idf.get(w, math.log(len(bags) + 1)) for w in ws)
+    out = []
+    for doc, bag in zip(docs, bags):
+        both = q & bag
+        if len(both) >= (2 if len(q) > 2 else 1):
+            out.append((weight(both) / math.sqrt(weight(q) * weight(bag)) + cover * weight(both) / weight(q), sorted(both, key=lambda w: -idf[w]), doc))
+    return sorted(out, key=lambda x: -x[0])
+
+
+def named(text, name):
+    """An owner cell or message names this session, whatever its date suffix."""
+    base = re.sub(r"-(?:desk|\d{4}[a-z]?)$", "", name)
+    return bool(name) and re.search(rf"(?<![\w-]){re.escape(base)}(?:-(?:desk|\d{{4}}[a-z]?))?(?![\w-])", text) is not None
+
+
+def hint(to, sender, text):
+    """The open row this message is about when its owner is neither end of the message. A row it cites beats a likeness."""
+    session = lambda n: os.path.exists(f"{STATE}/{n}.env")
+    if not session(to) or not session(sender):
+        return ""  # a shared mailbox, or a script reporting
+    rows = asks()
+    cited = set(re.findall(r"\bASKS (\w+)", text))
+    hits = [r for r in rows if r[0][5:] in cited] or [d for score, _, d in rank(text, rows)[:3] if score >= 0.3]
+    if not hits or not hits[0][1] or any(named(r[1], n) for r in hits for n in (to, sender)):
+        return ""
+    where, owner, about = hits[0]
+    if to.endswith("-desk") and any(named(line, to) and named(line, owner.split()[0]) for line in read(LEDGER + "/FLEET_HIERARCHY.md").splitlines()):
+        return ""  # the owner's own desk
+    return f"whoowns: {where} ({' '.join(about.split())[:80]}) is owned by {owner}, not {to}"
+
+
+def owner_live():
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "owner-live")
+    loader = importlib.machinery.SourceFileLoader("owner_live", path)
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("owner_live", loader))
+    sys.dont_write_bytecode = True
+    loader.exec_module(mod)
+    return mod
+
+
+def search(text):
+    ol = owner_live()
+    live = ol.live_names() or []
+    shown = 0
+    for score, both, (where, owner, about) in rank(text, asks() + list(others(live)), cover=1)[:6]:
+        if score < 0.4:
+            break
+        name = (owner.split() or [""])[0]
+        now = ol.resolve(name, live) or ol.resolve(re.sub(r"-\d{4}[a-z]?$", "", name), live) if name else None
+        state = "no owner named" if not name else f"live: {now}" if now else "not running"
+        print(f"{owner or '-'} ({state}) | {where} | {' '.join(both[:6])} | {' '.join(about.split())[:110]}")
+        shown += 1
+    return shown
+
+
+def dups(hours, until):
+    """Groups of like messages that reached two or more sessions; an answer to a message is not a duplicate of it."""
+    end = datetime.datetime.fromisoformat(until) if until else datetime.datetime.now(datetime.timezone.utc)
+    iso = lambda t: t.astimezone(datetime.timezone.utc).isoformat()[:19]
+    with contextlib.closing(sqlite3.connect(f"file:{BUS_DB}?mode=ro", uri=True)) as con:
+        rows = con.execute("select sender, recipient, summary from coordination_messages where created_at >= ? and created_at < ? order by sequence",
+                           (iso(end - datetime.timedelta(hours=hours)), iso(end))).fetchall()
+    dated = {re.sub(r"-\d{4}[a-z]?$", "", n): n for r in rows for n in r[:2] if re.search(r"-\d{4}[a-z]?$", n)}
+    dated = {n: d for n, d in dated.items() if not os.path.exists(f"{STATE}/{n}.env")}  # an undated name in use is its own session
+    session = lambda n: re.search(r"-\d{4}[a-z]?$", n) or n.endswith(("-desk", "-owner")) or os.path.exists(f"{STATE}/{n}.env")
+    msgs = []
+    for frm, to, text in rows:
+        m = re.match(r"to=(\S+) outcome=\S+ (?:part \d+/\d+ )?", text)
+        if m:
+            to, text = m[1], text[m.end():]
+        text = re.sub(r"^/\S+: ", "", text)
+        frm, to = (dated.get(n, n) for n in (frm.removeprefix("ah_"), to.removeprefix("ah_")))
+        if not session(frm) or not session(to):
+            continue  # shared mailboxes, subagents, and notices a script wrote
+        msgs.append((frm, to, text, words(text)))
+    df = collections.Counter(w for m in msgs for w in m[3])
+    size = lambda ws: sum(math.log((len(msgs) + 1) / df[w]) for w in ws)
+    groups = []
+    for m in msgs:
+        for g in groups:
+            both = m[3] & g[0][3]
+            if len(both) >= 5 and size(both) >= 0.5 * math.sqrt(size(m[3]) * size(g[0][3])):
+                if m[1] not in {x[0] for x in g} and m[0] not in {x[1] for x in g}:
+                    g.append(m)
+                break
+        else:
+            groups.append([m])
+    many = [g for g in groups if len({x[1] for x in g}) > 1]
+    extra = sum(len({x[1] for x in g}) - 1 for g in many)
+    wide = [len({x[1] for x in g}) - 1 for g in many if len({x[1] for x in g}) >= 8]
+    print(f"{len(msgs)} messages, {len(many)} topics to 2+ sessions, {extra} extra copies ({100 * extra / max(1, len(msgs)):.1f}%); "
+          f"{sum(wide)} of them from {len(wide)} fleet-wide notices (8+ sessions)")
+    for g in sorted(many, key=lambda g: -len({x[1] for x in g})):
+        print(f"  {len({x[1] for x in g})}: {', '.join(sorted({x[0] for x in g}))} -> {', '.join(sorted({x[1] for x in g}))} | {' '.join(g[0][2].split())[:90]}")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="whoowns", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("text", nargs="*")
+    ap.add_argument("--hint", metavar="TO")
+    ap.add_argument("--dups", metavar="HOURS", type=float)
+    ap.add_argument("--until", metavar="ISO")
+    a = ap.parse_args()
+    if a.dups:
+        return dups(a.dups, a.until)
+    if a.hint:
+        line = hint(a.hint, os.environ.get("BUS_SENDER") or os.environ.get("CRSS_NAME", ""), sys.stdin.read())
+        return print(line) if line else None
+    if not a.text:
+        ap.error("give the topic as TEXT")
+    if not search(" ".join(a.text)):
+        print("whoowns: no open work matches")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

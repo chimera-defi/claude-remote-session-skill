@@ -108,7 +108,7 @@ pid first, and don't reopen an adopted conversation in the app. The rules are `o
 
 ## Handing work to another session
 
-If a live session owns the area (`crss ls`), `crss send` it the brief; otherwise `crss spawn` with
+If a live session owns the area (`whoowns "TOPIC"`, `crss ls`), `crss send` it the brief; otherwise `crss spawn` with
 `--brief`. Check the result yourself: a report is a claim, not proof. Check the target's size before
 you send ([troubleshooting](references/troubleshooting.md#compact-or-recycle)). Routing judgment: the
 `handoff` skill.
@@ -147,6 +147,7 @@ install -m 755 scripts/suggest-next.py ~/.local/bin/suggest-next   # for crss su
 install -m 755 scripts/crss-ledger.py ~/.local/bin/crss-ledger   # for crss tasks/asks/fleet/repeats/tool/lanes/fable/handoff
 install -m 755 scripts/cf2.py ~/.local/bin/cf2
 install -m 755 scripts/owner-live ~/.local/bin/owner-live
+install -m 755 scripts/whoowns ~/.local/bin/whoowns   # who already owns a topic; crss send hints with it
 install -m 644 systemd/crss-up.service systemd/crss-up.timer ~/.config/systemd/user/
 ```
 

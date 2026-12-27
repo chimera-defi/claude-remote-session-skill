@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# whoowns: finds the owner of a topic, hints on a send to someone else, counts messages that went to several sessions.
+set -uo pipefail
+# shellcheck disable=SC1091
+# shellcheck source=tests/lib/crss-test-setup.sh
+. "$(dirname "$0")/lib/crss-test-setup.sh"
+W=$(cd "$(dirname "$0")/.." && pwd)/scripts/whoowns
+export LAUNCHER_LEDGER=$T/ledger WHOOWNS_SESSIONS=$T/sessions WHOOWNS_BUS_DB=$T/bus.sqlite CRSS_BIN=$T/fake-crss
+mkdir -p "$T/ledger/swarm/queue" "$T/sessions/film-owner-1220"
+cat >"$T/ledger/ASKS_OPEN.json" <<'J'
+[{"cells":["41","12-20","Rebuild the telescope sitemap and its canonical links","maps-owner-1220","","open","",""],"open_status":"open"},
+ {"cells":["42","12-20","Payment webhook retries drop the invoice total","pay-owner","","open","",""],"open_status":"open"},
+ {"cells":["43","12-20","Zeppelin mooring survey","gone-owner-1219","","done","",""],"open_status":null}]
+J
+printf '%s\n' '| # | Group | Owner | Desk |' '|---|---|---|---|' '| 4 | Books | **pay-owner** | pay-desk |' >"$T/ledger/FLEET_HIERARCHY.md"
+echo "Cut the glacier documentary trailer" >"$T/sessions/film-owner-1220/BRIEF.md"
+printf 'cwd: /x\nby: ah_film-owner-1220\nColour grade the glacier trailer\n' >"$T/ledger/swarm/queue/grade-1.md"
+printf '#!/bin/sh\necho %s\n' "'[{\"name\":\"maps-owner-1221\",\"status\":\"idle\"},{\"name\":\"film-owner-1220\",\"status\":\"idle\"}]'" >"$CRSS_BIN"; chmod +x "$CRSS_BIN"
+
+has() { case $2 in *"$1"*) ;; *) echo "  got: $2"; return 1 ;; esac; }
+out=$("$W" telescope sitemap); rc=$?
+check "an open row, and the live successor of its owner" has "maps-owner-1220 (live: maps-owner-1221) | ASKS 41" "$out"
+check "a match exits 0" test "$rc" = 0
+out=$("$W" payment webhook); check "an owner with no session says so" has "pay-owner (not running) | ASKS 42" "$out"
+out=$("$W" glacier trailer)
+check "a live session's brief" has "film-owner-1220/BRIEF.md" "$out"
+check "a queued swarm job, by its owner" has "film-owner-1220 (live: film-owner-1220) | swarm queue grade-1" "$out"
+out=$("$W" zeppelin mooring); rc=$?
+check "a closed row is not a match" test "$rc:$out" = "1:whoowns: no open work matches"
+
+"$C" spawn a-owner "$T/work" >/dev/null; "$C" spawn pay-owner "$T/work" >/dev/null; "$C" spawn pay-desk "$T/work" >/dev/null
+idle a-owner; idle pay-owner; idle pay-desk
+msg="The payment webhook drops the invoice total again, please fix the retries"
+hint() { BUS_SENDER=$1 "$W" --hint "$2" <<<"$3"; }
+"$C" spawn boss "$T/work" >/dev/null
+check "hint names the row and its owner" has "ASKS 42 (Payment webhook retries drop the invoice total) is owned by pay-owner, not a-owner" "$(hint boss a-owner "$msg")"
+check "a cited row number is enough" has "ASKS 41" "$(hint boss a-owner "ASKS 41: any news?")"
+check "no hint to the owner" test -z "$(hint boss pay-owner "$msg")"
+check "no hint to the owner's desk" test -z "$(hint boss pay-desk "$msg")"
+check "no hint when the owner writes" test -z "$(hint pay-owner a-owner "$msg")"
+check "no hint for a shared mailbox" test -z "$(hint boss launcher-mail "$msg")"
+check "no hint from a script" test -z "$(hint some-timer a-owner "$msg")"
+check "no hint on another topic" test -z "$(hint boss a-owner "Lunch menu for the office party on Friday")"
+
+out=$(BUS_SENDER=boss "$C" send a-owner "$msg" 2>"$T/err"); rc=$?
+check "crss send: hint on stderr, message still delivered" has "0:delivered:whoowns: ASKS 42" "$rc:$out:$(cat "$T/err")"
+idle pay-owner; out=$(BUS_SENDER=boss "$C" send pay-owner "$msg" 2>&1); check "crss send to the owner: no hint" test "$out" = delivered
+echo '{broken' >"$T/ledger/ASKS_OPEN.json"; idle a-owner
+out=$(BUS_SENDER=boss "$C" send a-owner "$msg" 2>&1); check "an unreadable ledger never stops a send" test "$out" = delivered
+
+python3 - "$WHOOWNS_BUS_DB" <<'P'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("create table coordination_messages(sequence integer primary key, sender, recipient, summary, created_at)")
+t = "The payment webhook drops the invoice total again, please fix the retries"
+rows = [("boss", "a-owner", t), ("boss", "audit", "to=pay-owner outcome=delivered " + t), ("boss", "ah_pay-owner", t),
+        ("boss", "launcher-mail", t), ("some-timer", "pay-desk", t), ("a-owner", "boss", t),
+        ("boss", "pay-desk", "Lunch menu for the office party on Friday, choose soup or salad")]
+con.executemany("insert into coordination_messages(sender, recipient, summary, created_at) values (?,?,?,'2026-01-02T10:00:00+00:00')", rows)
+con.execute("insert into coordination_messages(sender, recipient, summary, created_at) values ('boss','boss2',?,'2025-12-30T10:00:00+00:00')", (t,))
+con.commit()
+P
+out=$("$W" --dups 24 --until 2026-01-02T12:00:00+00:00)
+check "counts one topic to two sessions once; replies, mailboxes, scripts and older mail do not count" has "5 messages, 1 topics to 2+ sessions, 1 extra copies (20.0%)" "$out"
+exit $F
