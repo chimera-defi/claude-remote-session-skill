@@ -174,17 +174,85 @@ def receiver(words):
     return name_of(commands(script)[-1])
 
 
+def stdin_cat(toks, i):
+    """True when this for loop's word list reads standard input: for p in $(cat)."""
+    for j in range(i, min(i + 10, len(toks) - 1)):
+        if toks[j][0] in ("do", "done") and j > i + 2:
+            break
+        if toks[j][0] != "cat":
+            continue
+        nxt = toks[j + 1][0]
+        if nxt in (")", ";", "do") or nxt == "-" and toks[j + 2][0] in (")", ";", "do"):
+            return True
+    return False
+
+
+def killword(i, toks):
+    """True when token i runs kill: kill in command position, or a shell or eval whose script argument starts with kill."""
+    t = toks[i][0]
+    j = i - 1
+    while j >= 0 and (toks[j][0] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
+        j -= 1
+    base = "" if j < 0 or toks[j][0] in ENDS or toks[j][0] in PIPES or toks[j][0] in OPENS else toks[j][0].rsplit("/", 1)[-1]
+    if t == "kill":
+        return base in ("", "kill", ")")
+    head = t.split()
+    if not head or head[0] not in ("kill", "killall", "pkill"):
+        return False
+    prev = toks[i - 1][0] if i else ""
+    prev2 = toks[i - 2][0] if i > 1 else ""
+    return prev in SHELLS or prev == "eval" or re.fullmatch(r"-[a-z]*c[a-z]*", prev) and prev2 in SHELLS
+
+
+def select_fed(toks, i):
+    """True when this select loop's word list comes from pgrep or standard input: select p, select p in $(pgrep x)."""
+    j, words = i + 1, []
+    while j < len(toks) and toks[j][0] not in ("do", "done", ";"):
+        words.append(toks[j][0])
+        j += 1
+    if "in" not in words:
+        return True  # select p: the words are standard input
+    rest = words[words.index("in") + 1:]
+    joined = "".join(rest)
+    return not rest or bool(re.search(r"pgrep|\$\(", joined))
+
+
+def stdin_kill(i, toks):
+    """True when the kill at i reads standard input: an xargs runs it."""
+    j = i - 1
+    while j >= 0:
+        if toks[j][0].rsplit("/", 1)[-1] == "xargs":
+            return True
+        if not (toks[j][0] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
+            break
+        j -= 1
+    return False
+
+
 def loop_kill(toks):
     """True when pgrep feeds a `while read` or `for` loop that runs kill. One pass, so a long command stays fast."""
     loops, kills, after = 0, False, False  # open loops; kill in one; just after its done, where < <(pgrep x) feeds it
     seen = piped = False  # pgrep in this pipeline; a pipe after it
+    armed = False  # a pipe right after a pgrep-fed loop's done: its output still feeds what follows
+    fed = False  # the loop that just opened is pgrep-fed
     names = False  # in the word list of a for loop
     depth, start = 0, True  # loops open since that pipe; is this word in command position
     for i, (t, inner) in enumerate(toks):
         if t == "\n" and start:  # a pipeline goes on after a trailing |
             continue
+        if t == "(" and seen:  # >(pgrep-fed loop): the substitution reads this pipeline's output
+            piped = True
+        if isinstance(inner, tuple) and inner[0] and (loops or depth):  # a heredoc body inside a loop
+            btoks = [(w, []) for _, w, _ in lex(inner[0])]
+            for j, (wt, _) in enumerate(btoks):
+                if killword(j, btoks) and not probe([w for w, _ in btoks[j + 1:j + 3]]):
+                    kills = True
+                    if seen or piped:
+                        return True
         word = t.rsplit("/", 1)[-1]
         pgrep = start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*(sudo\s+(-\S+\s+)*)?pgrep\b", s) for s in inner)
+        if start and t in LOOPS and depth == 0:
+            fed = False
         if after == "<" and pgrep:
             return True
         if after and t in ("<", "<<<", ">", ">>"):
@@ -203,20 +271,40 @@ def loop_kill(toks):
             elif start and t == "done":
                 depth -= 1
                 piped = False
-            elif start and word == "kill" and not probe([w for w, _ in toks[i + 1:i + 3]]):
+                if depth == 0:
+                    j = i + 1
+                    while j < len(toks) and toks[j][0] == "\n":
+                        j += 1
+                    if j < len(toks) and toks[j][0] in PIPES:
+                        armed = fed  # the loop's output still feeds what follows the pipe
+            elif killword(i, toks) and not probe([w for w, _ in toks[i + 1:i + 3]]):
                 return True
         elif names and pgrep:
-            depth, names = 1, False
+            depth, names, fed = 1, False, True
+        elif piped and start and t == "for" and stdin_cat(toks, i):
+            depth, fed = 1, True
         elif start and t == "for":
             names = True
         elif t in PIPES:
             piped = seen
         elif t in ENDS:
-            seen = piped = names = False
+            seen = piped = names = armed = fed = False
         elif start and word == "pgrep":
             seen = True
-        elif piped and start and t == "while" and "read" in [w for w, _ in toks[i + 1:i + 3]]:
-            depth = 1
+        elif piped and start and t in ("while", "until") and "read" in [w for w, _ in toks[i + 1:i + 3]]:
+            depth, fed = 1, True
+        elif piped and start and t == "select" and select_fed(toks, i):
+            depth, fed = 1, True
+        if t in PIPES:
+            j = i - 1
+            while j >= 0 and toks[j][0] in ("\n", ";", "}"):
+                j -= 1
+            if j >= 0 and toks[j][0] == "done" and depth == 0:
+                armed = fed
+        if start and t in LOOPS:
+            armed = False
+        if armed and stdin_kill(i, toks) and killword(i, toks) and not probe([w for w, _ in toks[i + 1:i + 3]]):
+            return True
         # still the same command after sudo -n, x=1, timeout 5
         start = t in OPENS or start and bool(word in WRAPPERS or t[:1] == "-" or ASSIGN.match(t) or NUMBER.match(t)
                                              or i and TAKES_VALUE.fullmatch(toks[i - 1][0]))
@@ -232,6 +320,8 @@ def pattern_kill(cmd, level=0, under=""):
         return True
     stack, words, piped, target = [], [], False, False  # target: this word is a redirection's file
     bodies = []  # heredocs and here-strings of this pipeline: cat <<EOF | bash
+    bd = 0  # open { groups: their heredoc bodies still feed what follows
+    hs = False  # a here-string whose value is $(...): its substitution feeds the shell
 
     def runs():
         i, xargs = command_at(words)
@@ -240,7 +330,7 @@ def pattern_kill(cmd, level=0, under=""):
         name, args = words[i].rsplit("/", 1)[-1], words[i + 1:]
         if name in ("pkill", "killall") and not no_pattern(args):
             return True
-        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _, read in stack[-1:] if not read)):
+        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _, read, _, _ in stack[-1:] if not read)):
             return True
         if name == "kill" and xargs and piped and not probe(args):
             return True
@@ -262,20 +352,24 @@ def pattern_kill(cmd, level=0, under=""):
                 return True
             if target == "<<<":
                 bodies.append(t)
+                hs = hs and t == "$"
             if not target:
                 words.append(t)
             target = False
         elif t == "(":
             array = bool(words) and bool(re.fullmatch(r"\w+\+?=", words[-1]))  # NAME=(...): its words are not run
-            stack.append((words, piped, target == "<"))  # "<" before it: <(...), whose output this command reads
-            words, piped, target = ["\0"] if array else [], False, False
+            stack.append((words, piped, target == "<", bodies, target in ("<", "<<<") or hs))  # "<" before it: <(...), whose output this command reads
+            words, piped, target, bodies = ["\0"] if array else [], False, False, []
         elif t == ")":
             if stack:  # else a case pattern
                 if runs():
                     return True
                 fed = piped or name_of(words) == "pgrep"
-                words, piped, read = stack.pop()
+                inner = bodies  # a heredoc inside <(...) or $(...): its body reaches the shell that reads it
+                words, piped, read, bodies, feeds = stack.pop()
                 piped = piped or read and fed
+                if feeds and any(reads_script(words) and pattern_kill(b, level + 1) for b in inner):
+                    return True
             else:
                 words = []
         elif t in ENDS or t in PIPES or t in "{}":
@@ -284,10 +378,16 @@ def pattern_kill(cmd, level=0, under=""):
             if runs():
                 return True
             piped = t in PIPES and (piped or name_of(words) == "pgrep")
-            bodies = bodies if t in PIPES and not reads_script(words) else []
+            keep = t in PIPES and not reads_script(words) or bd > 0 or t in "{}" or stack
+            bodies = bodies if keep else []
+            if t == "{":
+                bd += 1
+            elif t == "}":
+                bd -= 1
             words = []
         else:
             target = t if "&" not in t or t[0] == "&" else False
+            hs = t == "<<<"
     return False
 
 
