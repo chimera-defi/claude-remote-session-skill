@@ -78,4 +78,18 @@ cp "$ROOT/hooks/guards/wide-search-guard.py" "$G/wide-search-guard.py"
 rm -f "$G/live-only.py"
 bash "$ROOT/scripts/install.sh" --check > "$TMP/g3" || fail "clean after landed patch"
 ! grep -qE '^(NEW|UPDATE|LINK|UPDATED|EXTRA|LIVE-PATCH) ' "$TMP/g3" || fail "clean after landed patch lists nothing"
+# the end-turn Stop hook: an older repo version (the name it moved from) is backed up and updated,
+# a locally patched one is left alone
+S="$TMP/claude/hooks/end-turn/end-turn.py"
+oldhook=$(git -C "$ROOT" log origin/main -1 --format=%H --diff-filter=AM -- hooks/chrome-tabs-stop.py)
+git -C "$ROOT" show "$oldhook:hooks/chrome-tabs-stop.py" > "$S"
+rm -rf "$TMP/state"
+bash "$ROOT/scripts/install.sh" --apply > "$TMP/s1"
+grep -q '^UPDATED end-turn.py (backup ' "$TMP/s1" || fail "old Stop hook updated with a backup"
+cmp -s "$ROOT/hooks/guards/end-turn.py" "$S" || fail "Stop hook updated"
+bk=$(find "$TMP/state" -name end-turn.py | head -n1)
+[[ -n $bk ]] && git -C "$ROOT" show "$oldhook:hooks/chrome-tabs-stop.py" | cmp -s - "$bk" || fail "Stop hook backup holds the live file"
+echo '# live only patch' >> "$S"
+if bash "$ROOT/scripts/install.sh" --apply > "$TMP/s2" 2>/dev/null; then fail "patched Stop hook refused"; fi
+grep -q '^LIVE-PATCH end-turn.py$' "$TMP/s2" && grep -q '^# live only patch$' "$S" || fail "patched Stop hook left alone"
 echo "ok install"

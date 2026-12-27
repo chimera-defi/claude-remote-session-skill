@@ -8,7 +8,7 @@ WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(s
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 KEEP_NEG = re.compile(r"\b(?:no|not|nothing|never)\b[^.!?;\n,:]{0,80}\b(?:kept running|keep(?:s|ing)? (?:it |them )?running|running in the background|will be notified|until it (?:finishes|exits|completes))\b", re.I)
 DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?(operator|user))", re.I)
-OPWAIT = re.compile(r"^[\s>*_-]*waiting on (the )?(operator|user)\b", re.I | re.M)  # a DONE-style wait line: a form or signature is half filled
+OPWAIT = re.compile(r"^(?:[^\S\n]|[>*_-])*waiting on (the )?(operator|user)\b", re.I | re.M)  # a DONE-style wait line: a form or signature is half filled
 QUOTED = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''', re.S)
 BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<![&<>|])&(?![&>])")
 BRANCH = re.compile(r"\bgit(?:\s+-C\s+(\S+))?\s+(?:switch\s+-c|checkout\s+-b|branch)\s+([^\s-]\S*)")
@@ -18,7 +18,7 @@ CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell", "chrome-he
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")
 KEYS = ("END_TURN_LINT", "END_TURN_ROWS", "END_TURN_STATE", "END_TURN_SESSION")
 ENDQ = re.compile(r"""\?[\s*_"')\]]*$""", re.M)
-NUMBERED = re.compile(r"^\s*(?:\*\*)?\(?\d[.)]\s", re.M)
+NUMBERED = re.compile(r"^[^\S\n]*(?:\*\*)?\(?\d[.)](?:\*\*)?\s", re.M)
 FENCED = re.compile(r"(```|~~~).*?(\1|\Z)", re.S)
 MSG = "close your Chrome tabs (tabs_context_mcp, tabs_close_mcp) before you finish"
 P = "mcp__claude-in-chrome__"
@@ -221,7 +221,7 @@ def rd(root, pid, n):
 
 def procs(sid):
     try:
-        root, pp, av, tag = os.environ.get("CRSS_PROC_ROOT", "/proc"), {}, {}, set()
+        root, pp, av, tag, foreign = os.environ.get("CRSS_PROC_ROOT", "/proc"), {}, {}, set(), set()
         for d in os.listdir(root):
             if not d.isdigit():
                 continue
@@ -230,8 +230,11 @@ def procs(sid):
                 av[d] = [x.decode(errors="ignore") for x in rd(root, d, "cmdline").split(b"\0") if x]
                 if len(av[d]) == 1 and " " in av[d][0]:
                     av[d] = av[d][0].split()  # Chrome rewrites its argv into one space-joined string
-                if b"CLAUDE_CODE_SESSION_ID=" + sid.encode() in rd(root, d, "environ").split(b"\0"):
+                ids = [v for v in rd(root, d, "environ").split(b"\0") if v.startswith(b"CLAUDE_CODE_SESSION_ID=")]
+                if b"CLAUDE_CODE_SESSION_ID=" + sid.encode() in ids:
                     tag.add(d)
+                elif ids:
+                    foreign.add(d)
             except Exception:
                 pass  # gone, or another user's process
         def up(p):
@@ -274,7 +277,7 @@ def procs(sid):
         for p in pp:
             if p in tag and match(av.get(p, [])) and not skipped(p):
                 hit.add(p)
-            elif p not in tag and av.get(p) and os.path.basename(av[p][0]) in CHROME and match(av[p]):
+            elif p not in tag and p not in foreign and av.get(p) and os.path.basename(av[p][0]) in CHROME and match(av[p]):
                 t = next((q for q in up(p) if q in tag), None)  # Chrome hides its tag: charge the tagged parent
                 if t is None and any(c in tag for c in kids.get(p, ())):
                     t = p  # `google-chrome ... &`: the shell is gone, but Chrome's helper children keep the tag
@@ -324,7 +327,8 @@ def lint(cfg, raw, unchanged):
         return []
     out = run(cfg["END_TURN_LINT"], 2, raw, END_TURN_UNCHANGED="1" if unchanged else "")
     d = json.loads(out) if out.strip() else {}
-    return [d["reason"]] if d.get("decision") == "block" and d.get("reason") else []
+    r = d.get("reason")
+    return [r] if d.get("decision") == "block" and isinstance(r, str) and r else []
 
 def keep_going(cfg, sess, sid):
     if not cfg.get("END_TURN_ROWS") or not sess:
@@ -358,16 +362,22 @@ def asks(msg):
     text = FENCED.sub(" ", msg)
     return bool(ENDQ.search(text) or WAIT.search(text) or OPWAIT.search(text))
 
-CHOICE = re.compile(r"\b(?:tell me|let me know) (?:which|whether|if you)\b|\byour call\b", re.I)
+CHOICE = re.compile(r"\b(?:tell me|let me know) (?:which|whether|if you(?:'d)? (?:want|would like|prefer) (?:me|us) to(?! \w+ any))\b|\byour call\b", re.I)
+COURTESY = re.compile(r"\b(?:anything else|any (?:other |more )?questions)\b", re.I)
+PICKS = re.compile(r"\b(?:which|pick|choose|reply)\b", re.I)  # a question that points back at the list above it
 
 def wants_options(msg):
-    """True when the closing lines put a question or choice to the user and no numbered options are offered. Conservative: code, quotes and earlier text are ignored."""
+    """True when the closing line puts a question or choice to the user and no numbered options are offered for it. Conservative: code, quotes and earlier lines (answered since) are ignored."""
     text = FENCED.sub(" ", msg[-1500:])
-    if len(NUMBERED.findall(text)) >= 2:
-        return False
     lines = [re.sub(r'`[^`\n]*`|"[^"\n]*"', " ", l).strip() for l in text.split("\n")]
-    tail = [l for l in lines if l and not l.startswith((">", "cleaned up:", "kept running:"))][-3:]
-    return any(ENDQ.search(l) or CHOICE.search(l) for l in tail)
+    lines = [l for l in lines if l and not l.startswith((">", "cleaned up:", "kept running:"))]
+    if not lines:
+        return False
+    last = lines[-1]
+    if NUMBERED.match(last) or COURTESY.search(last) or not (ENDQ.search(last) or CHOICE.search(last)):
+        return False
+    # a numbered list right above only counts as the reply options when the question picks from it
+    return not (PICKS.search(last) and sum(bool(NUMBERED.match(l)) for l in lines[-6:-1]) >= 2)
 
 def main():
     try:
@@ -377,7 +387,7 @@ def main():
         h = json.loads(raw)
         if h.get("stop_hook_active"):
             return
-        full = h.get("last_assistant_message") or ""
+        full = h.get("last_assistant_message") or last_said(h)  # before any check reads the closing lines
         msg = full[-1500:]
         turn = part(lambda: turn_uses(h))
         cfg = part(config, {})
@@ -392,11 +402,10 @@ def main():
             ps = procs(h["session_id"]) if h.get("session_id") and not (KEEP.search(msg) and not KEEP_NEG.search(msg)) else []
             if ps:
                 why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay" % ("; ".join("%s %s" % x for x in ps[:8]), " ".join(p for p, _ in ps[:8])))
-        final = full or last_said(h)
-        unchanged = bool(turn and turn[3] and not worked(turn[0], turn[1]) and final and not asks(final))
+        unchanged = bool(turn and turn[3] and not worked(turn[0], turn[1]) and full and not asks(full))
         why += part(lambda: lint(cfg, raw, unchanged), [])
         why += part(lambda: keep_going(cfg, sess, h.get("session_id")), [])
-        if part(lambda: wants_options(final), False):
+        if part(lambda: wants_options(full), False):
             why.append("your message asks something: if you already know the best answer, do it and report it; otherwise give numbered reply options, recommended first")
         if why:
             reason = "; and ".join(why)

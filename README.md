@@ -10,7 +10,7 @@ crash, restart or reboot. State is one env file per session in `~/.local/state/c
 run and isn't and compacts a big idle one once before its cache expires. It then retries the cleanup
 of sessions `crss reap` marked but kept, once idle over 7 days. The repo also ships a
 compatibility shim (`scripts/crss-compat.sh`), ledger row queries (`scripts/crss-ledger.py`), launcher and
-audit tools (`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/owner-live`, `scripts/reap-idle-report.sh`), a Stop hook
+audit tools (`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/owner-live`, `scripts/whoowns`, `scripts/reap-idle-report.sh`), a Stop hook
 (`hooks/guards/end-turn.py`: cleanup, footer, lint and open-row push in one block), systemd units and an example host overlay (`examples/`).
 
 ```bash
@@ -57,7 +57,7 @@ sessions; the session is listed under the title in `crss ls` ([names](SKILL.md#c
 |---|---|
 | `CLAUDE.md` (`AGENTS.md` is a symlink to it) | agents working on this repo: what done means, anti-patterns, deploy table |
 | `SKILL.md` | spawning and operating sessions |
-| `scripts/` | `crss.sh`; `crss-records.py`, which reads Claude's session records and transcripts for it; `crss-ledger.py` for ledger queries; `costate`; `coland`; `crss-compat.sh` for the old command names; `asks.py` (deployed as `asks`); `install.sh`; `install-deps.sh`; `cf2.py`, `owner-live`, `pre_wake_filter.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
+| `scripts/` | `crss.sh`; `crss-records.py`, which reads Claude's session records and transcripts for it; `crss-ledger.py` for ledger queries; `suggest-next.py` for `crss suggest`; `costate`; `coland`; `crss-compat.sh` for the old command names; `asks.py` (deployed as `asks`); `install.sh`; `install-deps.sh`; `cf2.py`, `owner-live`, `pre_wake_filter.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
 | `systemd/` | units and timers for `crss-up`, `workspace-audit`, `workspace-audit-procs`, `pr-watch` |
 | `hooks/` | the PreToolUse guards and the one `Stop` hook (`guards/end-turn.py`), and the Telegram approval plugin prototype |
 | `.claude/commands/` | the `/create-session` slash command |

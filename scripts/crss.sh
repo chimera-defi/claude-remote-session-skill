@@ -27,6 +27,8 @@ crss ls --all [--hours N] [--tmp]   also transcripts no crss session has (Deskto
                                   - STATE AGE SID DIR TITLE [entrypoint, pid]; STATE ended | cut (stopped mid-turn) | live; --tmp adds headless and temp-dir runs
 crss adopt SID NAME [DIR]         run such a transcript as crss session NAME (SID or its first 8+ characters); refused while a running claude has it or it was written to under 2 minutes ago
 crss peek NAME [LINES]            header line (NAME STATUS TITLE) + last LINES (30) non-blank pane lines
+crss suggest NAME [1|2|3] | --check | --push   up to three likely next replies, one per line (nothing is sent), from its last answer, or its screen when it has no Claude transcript; one small model call; off unless CRSS_SUGGEST=haiku or codex; --check: exit 0 when on
+                                  --push: for an async Stop hook, sends the choices with $CRSS_SUGGEST_PUSH when a session you are talking to from the Claude app ends a turn; with no replies when there is nothing to answer
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
@@ -686,6 +688,47 @@ cmd_peek() { # exit 2 when there is no such session
   if [ "$st" != down ]; then tm capture-pane -p -e -S - -t "=ah_$n:" | records pane | { grep -v '^[[:space:]]*$' || true; } | tail -n "$k"; fi
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
+# suggest NAME [N]: likely next replies, for sessions where Claude Code draws none itself (Haiku, Codex)
+cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
+  local n=${1:-} k=${2:-3} f='' msg h
+  if [ "$*" = --push ]; then case ${CRSS_SUGGEST:-0} in haiku | codex) (suggest_push) >/dev/null 2>&1 || true ;; esac; return 0; fi
+  case ${CRSS_SUGGEST:-0} in
+    haiku | codex) ;;
+    0) echo "crss: suggest is off: set CRSS_SUGGEST=haiku (or codex) in $cfg" >&2; return 2 ;;
+    *) echo "crss: bad CRSS_SUGGEST: $CRSS_SUGGEST (haiku, codex or 0)" >&2; return 2 ;;
+  esac
+  h=$(helper suggest-next); [ -n "$h" ] || die "suggest-next not found beside $SELF: run scripts/install.sh --apply"
+  [ "$*" != --check ] || return 0
+  [[ $# -ge 1 && $# -le 2 && $k =~ ^[123]$ ]] || { echo "crss: usage: crss suggest NAME [1|2|3] | --check" >&2; return 2; }
+  known "$n" || return 2
+  if env_ok "$n"; then load "$n"; else SID=$(field "$n" sessionId); fi
+  f=$(transcript_of "$SID")
+  if [ -n "$f" ]; then
+    msg=$(records last "$f") || { echo "crss: $n is in the middle of a turn" >&2; return 1; }
+  else # no Claude transcript (Codex, or a session another tool started): what its screen shows
+    msg=$(cmd_peek "$n" 60 | tail -n +2)
+  fi
+  python3 "$h" -n "$k" --lane "$CRSS_SUGGEST" <<<"$msg"
+}
+# suggest --push: a Stop hook (async) that sends reply choices for a session the operator is
+# talking to from the Claude app, which draws no suggestion. Prints nothing and exits 0 whatever happens.
+suggest_push() {
+  local in n sid f msg h r=() stamp last
+  [ -n "${CRSS_SUGGEST_PUSH:-}" ] && [ -n "${TMUX_PANE:-}" ] && in=$(cat) && f=$(jf "$in" transcript_path) && [ -f "$f" ] || return 0
+  sleep "${CRSS_SUGGEST_WAIT:-10}" # another Stop hook may send the turn on, or a reply may already be there
+  n=$(tm display-message -p -t "$TMUX_PANE" '#S'); n=${n#ah_}
+  sid=$(jf "$in" session_id) # a one-shot claude started inside the session has its own id
+  valid_name "$n" && [ -n "$sid" ] && [ "$sid" = "$(field "$n" sessionId)" ] || return 0
+  records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}" || return 0
+  msg=$(records last "$f") && [ -n "$msg" ] || return 0
+  stamp=$CRSS_STATE/$n.suggested; last=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
+  [ "$last" != "$(cat "$stamp" 2>/dev/null)" ] || return 0 # a turn that stopped twice
+  echo "$last" >"$stamp"
+  h=$(helper suggest-next); mapfile -t r < <(python3 "$h" --lane "$CRSS_SUGGEST" <<<"$msg")
+  [ "$last" = "$(cat "$stamp")" ] || return 0 # a later turn ended while the model wrote
+  read -ra h <<<"$CRSS_SUGGEST_PUSH"
+  "${h[@]}" "$n" "${r[@]}" # no replies: the command clears what it showed for the last turn
+}
 cmd_wait() {
   local ns=() to=1800 t0=$SECONDS n st rc=0 left poll=${CRSS_POLL:-2} notify=''
   local -a sw=()
@@ -848,6 +891,13 @@ bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
   BUS_SENDER=${s:-crss} python3 "$helper" "$route" "$1" "${4:-refused}" "$3" <"$2" >/dev/null || return 0
 }
 
+owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has another owner; the send goes on either way
+  local s bin=${SELF%/*}/whoowns
+  [ -x "$bin" ] && [[ ! $(<"$2") =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] && ! watcher_send || return 0
+  s=$(session_name "${BUS_SENDER:-${CRSS_NAME:-$(caller)}}")
+  BUS_SENDER=$s CRSS_STATE=$CRSS_STATE timeout -k 1 3 "$bin" --hint "$1" <"$2" >&2 2>/dev/null || true
+}
+
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   local n=${1:-} argc=$# f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline orig=("$@")
   if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
@@ -904,7 +954,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
     return 2
   fi
-  acked() { bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; } # only once delivery is seen: an acked row is never re-delivered
+  acked() { bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; owner_hint "$n" "$tmp"; } # only once delivery is seen: an acked row is never re-delivered
   case $before in busy | shell) acked queued; echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }
@@ -1087,7 +1137,7 @@ reap_session() { # NAME
     esac
     archive_and_remove "$WT" "$n" || return 1
   fi
-  rm_env "$n" "$(envf "$n")" "$CRSS_STATE/$n.brief" || echo "crss: $n: could not remove its state files" >&2
+  rm_env "$n" "$(envf "$n")" "$CRSS_STATE/$n.brief" "$CRSS_STATE/$n.suggested" || echo "crss: $n: could not remove its state files" >&2
   tm kill-session -t "=ah_$n" 2>/dev/null || true
 }
 
@@ -1362,6 +1412,7 @@ case $c in
   ls) cmd_ls "$@" ;;
   adopt) cmd_adopt "$@" ;;
   peek) cmd_peek "$@" ;;
+  suggest) cmd_suggest "$@" ;;
   wait) cmd_wait "$@" ;;
   send) cmd_send "$@" ;;
   restart) cmd_restart "$@" ;;

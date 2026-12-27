@@ -23,8 +23,22 @@ out=$(run "Built it. Tell me which colour you want."); has choice-blocks "number
 out=$(run "Which one?\n1. a (recommended)\n2. b"); quiet numbered-options
 out=$(run "Why did it fail? The path was wrong. Fixed.\nTests pass.\nMerged.\nAll good."); quiet early-question
 out=$(run 'Log:\n```\nok?\n```\nDone.'); quiet fenced-question
-out=$(run "The button says \"Continue?\" now."); quiet quoted-question
+out=$(run 'The button says \"Continue?\"'); quiet quoted-question
 out=$(ACTIVE=true run "Should I merge?"); quiet question-refire
+out=$(run "Why did it fail?\nThe path was wrong; fixed."); quiet self-answered
+out=$(run "All done.\nLet me know if you need anything else."); quiet courtesy
+out=$(run "All done.\nAnything else?"); quiet courtesy-question
+out=$(run "Let me know if you want me to merge it."); has offer-is-choice "numbered reply options"
+out=$(run "1. Built it\n2. Tested it\nShould I merge?"); has numbered-work-then-question "numbered reply options"
+out=$(run "1. merge\n2. wait\nWhich one?"); quiet options-then-which
+out=$(run "Merge it?\n**1.** yes\n**2.** no"); quiet bold-options
+out=$(END_TURN_LINT='echo "{\"decision\":\"block\",\"reason\":{\"a\":1}}"' run "Should I merge?"); has odd-reason "numbered reply options"
+# the closing text comes from the transcript when stdin has none, before the footer check
+{ user; tool a Write ''; printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Done.\\ncleaned up: nothing"}]}}\n'; } >"$T/t.jsonl"
+out=$(run ""); quiet footer-from-transcript
+user >"$T/t.jsonl"
+python3 -c 'import json,sys; print(json.dumps({"transcript_path": sys.argv[1], "last_assistant_message": "\n" * 300000 + "All good."}))' "$T/t.jsonl" >"$T/big.json"
+out=$(END_TURN_ROWS='echo 4 big' timeout 5 python3 "$H" <"$T/big.json"); has blank-lines-fast "4 big"
 out=$(END_TURN_ROWS='false' run x); quiet rows-fail
 out=$(END_TURN_ROWS='echo nonsense; sleep 9' run x); quiet rows-timeout
 out=$(END_TURN_LINT='echo not-json' END_TURN_ROWS='echo 7 ship it' run x); has bad-lint-skipped "keep going"
