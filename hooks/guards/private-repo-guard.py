@@ -245,7 +245,6 @@ def main():
     cmd = shell_cmd(p)
     if cmd is None:
         return
-    check_holds(cmd, str(p.get("cwd") or os.getcwd()))
     for rest in create_arg_list(cmd):
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
@@ -261,6 +260,7 @@ def main():
             deny(MSG)
         if re.search(r"private=false|visibility=public", rest):
             deny(MSG)
+    check_holds(cmd, str(p.get("cwd") or os.getcwd()))  # last: a crash or a timeout in it must not skip the checks above
 
 
 main()
