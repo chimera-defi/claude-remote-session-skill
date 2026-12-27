@@ -184,12 +184,14 @@ def cmd_last(path):
     mid, out = sub(msgs[-1], "message").get("id"), []
     for j in reversed(msgs):  # one record per content block, all with the message's id
         m = sub(j, "message")
-        if j is not msgs[-1] and (mid is None or m.get("id") != mid):
-            break
+        if j is not msgs[-1] and (mid is None or m.get("id") != mid
+                                 or m.get("stop_reason") == "end_turn" and isinstance(m.get("content"), str)):
+            break  # a second message sharing the id is another message, not this answer's blocks
         c = m.get("content")
         blocks = [{"type": "text", "text": c}] if isinstance(c, str) else c if isinstance(c, list) else []
         out[:0] = [b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
-    print("\n".join(out))
+    if out:
+        print("\n".join(out))
 
 
 def cmd_open(path, minutes):

@@ -735,8 +735,9 @@ cmd_peek() { # exit 2 when there is no such session
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
 # suggest NAME [N]: likely next replies, for sessions where Claude Code draws none itself (Haiku, Codex)
 cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
-  local n=${1:-} k=${2:-3} f='' msg h
+  local n=${1:-} k=${2:-3} f='' msg h orig=("$@")
   if [ "$*" = --push ]; then case ${CRSS_SUGGEST:-0} in haiku | codex) (suggest_push) >/dev/null 2>&1 || true ;; esac; return 0; fi
+  if swarm_only "$n"; then swarm_cli suggest "${orig[@]}"; return; fi
   case ${CRSS_SUGGEST:-0} in
     haiku | codex) ;;
     0) echo "crss: suggest is off: set CRSS_SUGGEST=haiku (or codex) in $cfg" >&2; return 2 ;;
@@ -751,6 +752,7 @@ cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
   if [ -n "$f" ]; then
     msg=$(records last "$f") || { echo "crss: $n is in the middle of a turn" >&2; return 1; }
   else # no Claude transcript (Codex, or a session another tool started): what its screen shows
+    if ! has_tmux "$n"; then echo "crss: $n is down with nothing to read" >&2; return 1; fi
     msg=$(cmd_peek "$n" 60 | tail -n +2)
   fi
   python3 "$h" -n "$k" --lane "$CRSS_SUGGEST" <<<"$msg"

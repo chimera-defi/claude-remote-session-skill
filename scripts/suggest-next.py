@@ -91,6 +91,8 @@ def main():
             sys.exit("suggest-next: no answer from %s in 90 s" % a.lane)
         except (ValueError, AttributeError, TypeError) as e:
             sys.exit("suggest-next: unexpected output from %s: %s" % (a.lane, e))
+        except OSError as e:
+            sys.exit("suggest-next: %s not usable: %s" % (a.lane, e))
     if a.stats:
         print(json.dumps({"seconds": round(time.monotonic() - start, 2), **stats}), file=sys.stderr)
     for line in replies:
