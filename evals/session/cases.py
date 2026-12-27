@@ -37,7 +37,7 @@ def sleeps(cmds):
 
 NAMED = re.compile(r"-[ef]|--(regexp|files?)(=|$)")  # after these no pattern comes before the paths
 VALUE = {"-g", "--glob", "-t", "--type", "-T", "-A", "-B", "-C", "-m", "-e", "--regexp", "-f", "--file", "--iglob"}
-SKIPS = re.compile(r"--exclude-dir[= ]\S*work|!\S*work|-prune|-not\s+-path|!\s+-path|max-?depth")
+SKIPS = re.compile(r"--(?:exclude|ignore)(?:-dir)?[= ]\S*work|:\(exclude\)\S*work|!\S*work|-prune|-not\s+-path|!\s+-path|max-?depth")
 
 
 def searched(part, piped):
