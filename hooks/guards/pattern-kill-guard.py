@@ -174,10 +174,41 @@ def receiver(words):
     return name_of(commands(script)[-1])
 
 
+def stdin_cat(toks, i):
+    """True when this for loop's word list reads standard input: for p in $(cat)."""
+    for j in range(i, min(i + 10, len(toks) - 1)):
+        if toks[j][0] in ("do", "done") and j > i + 2:
+            break
+        if toks[j][0] != "cat":
+            continue
+        nxt = toks[j + 1][0]
+        if nxt in (")", ";", "do") or nxt == "-" and toks[j + 2][0] in (")", ";", "do"):
+            return True
+    return False
+
+
+def killword(i, toks):
+    """True when token i runs kill: kill in command position, or a shell or eval whose script argument starts with kill."""
+    t = toks[i][0]
+    j = i - 1
+    while j >= 0 and (toks[j][0] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
+        j -= 1
+    base = "" if j < 0 or toks[j][0] in ENDS or toks[j][0] in PIPES or toks[j][0] in OPENS else toks[j][0].rsplit("/", 1)[-1]
+    if t == "kill":
+        return base in ("", "kill")
+    head = t.split()
+    if not head or head[0] not in ("kill", "killall", "pkill"):
+        return False
+    prev = toks[i - 1][0] if i else ""
+    prev2 = toks[i - 2][0] if i > 1 else ""
+    return prev in SHELLS or prev == "eval" or re.fullmatch(r"-[a-z]*c[a-z]*", prev) and prev2 in SHELLS
+
+
 def loop_kill(toks):
     """True when pgrep feeds a `while read` or `for` loop that runs kill. One pass, so a long command stays fast."""
     loops, kills, after = 0, False, False  # open loops; kill in one; just after its done, where < <(pgrep x) feeds it
     seen = piped = False  # pgrep in this pipeline; a pipe after it
+    armed = False  # a pipe right after a pgrep-fed loop's done: its output still feeds what follows
     names = False  # in the word list of a for loop
     depth, start = 0, True  # loops open since that pipe; is this word in command position
     for i, (t, inner) in enumerate(toks):
@@ -203,20 +234,40 @@ def loop_kill(toks):
             elif start and t == "done":
                 depth -= 1
                 piped = False
-            elif start and word == "kill" and not probe([w for w, _ in toks[i + 1:i + 3]]):
+                if depth == 0:
+                    j = i + 1
+                    while j < len(toks) and toks[j][0] == "\n":
+                        j += 1
+                    if j < len(toks) and toks[j][0] in PIPES:
+                        armed = True  # the loop's output still feeds what follows the pipe
+            elif killword(i, toks) and not probe([w for w, _ in toks[i + 1:i + 3]]):
                 return True
         elif names and pgrep:
             depth, names = 1, False
+        elif piped and start and t == "for" and stdin_cat(toks, i):
+            depth = 1
         elif start and t == "for":
             names = True
         elif t in PIPES:
             piped = seen
         elif t in ENDS:
-            seen = piped = names = False
+            seen = piped = names = armed = False
         elif start and word == "pgrep":
             seen = True
-        elif piped and start and t == "while" and "read" in [w for w, _ in toks[i + 1:i + 3]]:
+        elif piped and start and t in ("while", "until") and "read" in [w for w, _ in toks[i + 1:i + 3]]:
             depth = 1
+        elif piped and start and t == "select":
+            depth = 1
+        if t in PIPES:
+            j = i - 1
+            while j >= 0 and toks[j][0] in ("\n", ";", "}"):
+                j -= 1
+            if j >= 0 and toks[j][0] == "done" and depth == 0:
+                armed = True
+        if start and t in LOOPS:
+            armed = False
+        if armed and killword(i, toks) and not probe([w for w, _ in toks[i + 1:i + 3]]):
+            return True
         # still the same command after sudo -n, x=1, timeout 5
         start = t in OPENS or start and bool(word in WRAPPERS or t[:1] == "-" or ASSIGN.match(t) or NUMBER.match(t)
                                              or i and TAKES_VALUE.fullmatch(toks[i - 1][0]))
