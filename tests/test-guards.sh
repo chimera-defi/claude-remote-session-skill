@@ -43,6 +43,8 @@ run pgrep-while block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -
 run pgrep-while-bin block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do /bin/kill \"$p\"; done')"
 run pgrep-while-usrbin block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | while read -r p; do /usr/bin/kill \"$p\"; done')"
 run pgrep-heredoc-cat allow pattern-kill-guard.py "$(jcmd 'pgrep x | while read p; do cat <<'\''EOF'\''\nkill $p\nEOF\ndone')"
+run pgrep-heredoc-dot block pattern-kill-guard.py "$(jcmd 'pgrep x | while read p; do . /dev/stdin <<'\''EOF'\''\nkill $p\nEOF\ndone')"
+run pgrep-heredoc-sudo-s block pattern-kill-guard.py "$(jcmd 'pgrep x | while read p; do sudo -s <<'\''EOF'\''\nkill $p\nEOF\ndone')"
 run pgrep-while-lines block pattern-kill-guard.py "$(jcmd 'pgrep -f foo | sort -n | while IFS= read -r p\ndo\n  kill -9 $p\ndone')"
 run pgrep-while-eol block pattern-kill-guard.py "$(jcmd 'pgrep -f foo |\nwhile read -r p; do kill $p; done')"
 run pgrep-while-eol-blank block pattern-kill-guard.py "$(jcmd 'pgrep -f foo |\n\nwhile read -r p; do kill $p; done')"

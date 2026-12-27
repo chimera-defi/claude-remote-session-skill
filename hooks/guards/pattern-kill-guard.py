@@ -243,7 +243,9 @@ def heredoc_runs(toks, i):
     reader = ""
     if j >= 0 and toks[j][0] not in ENDS and toks[j][0] not in PIPES and toks[j][0] not in OPENS:
         reader = toks[j][0].rsplit("/", 1)[-1]
-    if reader in SHELLS:
+    sourced = reader == "stdin" and j > 0 and toks[j - 1][0] in (".", "source")
+    skipped = {t[0].rsplit("/", 1)[-1] for t in toks[j + 1:i]}
+    if reader in SHELLS or sourced or ("sudo" in skipped and {"-s", "-i"} & skipped):
         return True
     k = i + 1
     while k < len(toks) and (toks[k][0] == "\n" or toks[k][0] not in ENDS) and toks[k][0] not in {"done", "do"}:
