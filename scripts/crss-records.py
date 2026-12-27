@@ -90,7 +90,9 @@ def cmd_live_sid(sid, wt=""):
     wt = os.path.realpath(wt) + "/" if wt else ""
     for pid, j in records():
         cwd = j.get("cwd")
-        if j.get("sessionId") != sid and not (wt and isinstance(cwd, str) and (os.path.realpath(cwd) + "/").startswith(wt)):
+        same = bool(sid) and j.get("sessionId") == sid
+        inside = bool(wt) and isinstance(cwd, str) and (os.path.realpath(cwd) + "/").startswith(wt)
+        if not same and not inside:
             continue
         # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
         if j.get("procStart") not in (None, "") and str(j["procStart"]) != started(pid):

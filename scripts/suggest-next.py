@@ -76,6 +76,8 @@ def main():
                     choices=("haiku", "codex"))
     ap.add_argument("--stats", action="store_true", help="latency and tokens on stderr")
     a = ap.parse_args()
+    if a.lane not in ("haiku", "codex"):
+        sys.exit("suggest-next: bad lane %s (haiku, codex)" % a.lane)
     message = sys.stdin.read().strip()[-6000:]
     if not message:
         return
