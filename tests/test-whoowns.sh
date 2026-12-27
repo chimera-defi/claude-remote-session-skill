@@ -10,7 +10,8 @@ mkdir -p "$T/ledger/swarm/queue" "$T/sessions/film-owner-1220"
 cat >"$T/ledger/ASKS_OPEN.json" <<'J'
 [{"cells":["41","12-20","Rebuild the telescope sitemap and its canonical links","maps-owner-1220","","open","",""],"open_status":"open"},
  {"cells":["42","12-20","Payment webhook retries drop the invoice total","pay-owner","","open","",""],"open_status":"open"},
- {"cells":["43","12-20","Zeppelin mooring survey","gone-owner-1219","","done","",""],"open_status":null}]
+ {"cells":["43","12-20","Zeppelin mooring survey","gone-owner-1219","","done","",""],"open_status":null},
+ {"cells":null,"open_status":"open"},7]
 J
 printf '%s\n' '| # | Group | Owner | Desk |' '|---|---|---|---|' '| 4 | Books | **pay-owner** | pay-desk |' >"$T/ledger/FLEET_HIERARCHY.md"
 echo "Cut the glacier documentary trailer" >"$T/sessions/film-owner-1220/BRIEF.md"
@@ -54,12 +55,12 @@ con = sqlite3.connect(sys.argv[1])
 con.execute("create table coordination_messages(sequence integer primary key, sender, recipient, summary, created_at)")
 t = "The payment webhook drops the invoice total again, please fix the retries"
 rows = [("boss", "a-owner", t), ("boss", "audit", "to=pay-owner outcome=delivered " + t), ("boss", "ah_pay-owner", t),
-        ("boss", "launcher-mail", t), ("some-timer", "pay-desk", t), ("a-owner", "boss", t),
+        ("boss", "audit", "to=boss outcome=refused " + t), ("boss", "launcher-mail", t), ("some-timer", "pay-desk", t), ("a-owner", "boss", t),
         ("boss", "pay-desk", "Lunch menu for the office party on Friday, choose soup or salad")]
 con.executemany("insert into coordination_messages(sender, recipient, summary, created_at) values (?,?,?,'2026-01-02T10:00:00+00:00')", rows)
-con.execute("insert into coordination_messages(sender, recipient, summary, created_at) values ('boss','boss2',?,'2025-12-30T10:00:00+00:00')", (t,))
+con.execute("insert into coordination_messages(sender, recipient, summary, created_at) values ('boss','pay-desk',?,'2025-12-30T10:00:00+00:00')", (t,))
 con.commit()
 P
 out=$("$W" --dups 24 --until 2026-01-02T12:00:00+00:00)
-check "counts one topic to two sessions once; replies, mailboxes, scripts and older mail do not count" has "5 messages, 1 topics to 2+ sessions, 1 extra copies (20.0%)" "$out"
+check "counts one topic to two sessions once; replies, refused sends, mailboxes, scripts and older mail do not count" has "5 messages, 1 topics to 2+ sessions, 1 extra copies (20.0%)" "$out"
 exit $F

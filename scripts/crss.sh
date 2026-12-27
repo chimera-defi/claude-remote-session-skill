@@ -895,7 +895,7 @@ owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has ano
   local s bin=${SELF%/*}/whoowns
   [ -x "$bin" ] && [[ ! $(<"$2") =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] && ! watcher_send || return 0
   s=$(session_name "${BUS_SENDER:-${CRSS_NAME:-$(caller)}}")
-  BUS_SENDER=$s CRSS_STATE=$CRSS_STATE timeout 3 "$bin" --hint "$1" <"$2" >&2 2>/dev/null || true
+  BUS_SENDER=$s CRSS_STATE=$CRSS_STATE timeout -k 1 3 "$bin" --hint "$1" <"$2" >&2 2>/dev/null || true
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
@@ -938,7 +938,6 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   # a dialog is open: pasted text and Enter would answer it
   [ "$before" = waiting ] && { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
   [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
-  owner_hint "$n" "$tmp"
   tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf") # transcript size before the paste
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then cw=${BASH_REMATCH[1]}; fi
   # /rename T and /clear run inside the TUI and never make the session busy: confirm them by the
@@ -955,6 +954,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
     return 2
   fi
+  owner_hint "$n" "$tmp" # after the paste, so it never holds a message back
   acked() { bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; } # only once delivery is seen: an acked row is never re-delivered
   case $before in busy | shell) acked queued; echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
