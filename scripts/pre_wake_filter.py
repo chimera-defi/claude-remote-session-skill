@@ -60,7 +60,8 @@ def _entry_state(e):
     e = dict(e)
     human = e.get("wake_kind") == "human"  # human rows may be plain strings
     e["rows"] = [r for r in _items(e.get("rows")) if human or isinstance(r, dict)]
-    e["task_ids"] = [x for x in _items(e.get("task_ids")) if x is not None]
+    # an id whose row was lost is dropped too, so the task can be queued again
+    e["task_ids"] = [x for x in _items(e.get("task_ids")) if x is not None and x in [r.get("task_id") for r in e["rows"] if isinstance(r, dict)]]
     e["branches"] = [b for b in _items(e.get("branches"))
                      if isinstance(b, dict) and isinstance(b.get("branch"), str) and "signature" in b]
     return e

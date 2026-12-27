@@ -257,14 +257,25 @@ def test_28_malformed_state_and_pending_entries_do_not_crash():
 def test_29_queued_payloads_survive_a_failed_send():
     human = {"kind": "human", "session": "s1", "owner": "owner-a", "rows": ["stop", {"text": "go"}]}
     task = {"kind": "task", "session": "s1", "owner": "owner-a", "task_id": "T"}
-    for ask, kept in ((human, lambda w: w.rows[:2] == ["stop", {"text": "go"}]),
-                      (task, lambda w: w.task_ids == ["T"] and w.rows == [task]),
-                      (nudge("b"), lambda w: w.branches == nudge("b")["branches"]),
-                      (req([row(1)]), lambda w: w.rows == [row(1)])):
+    task2 = {**task, "task_id": "T2"}
+    # the retry never repeats the first payload, so only the queue can supply it
+    for ask, retry, kept in (
+            (human, {**human, "rows": ["later"]}, lambda w: w.rows == ["stop", {"text": "go"}, "later"]),
+            (task, task2, lambda w: w.task_ids == ["T", "T2"] and w.rows == [task, task2]),
+            (nudge("b"), nudge(), lambda w: w.branches == nudge("b")["branches"]),
+            (req([row(1)]), req([]), lambda w: w.rows == [row(1)])):
         state = pwf.new_state()
         tick(state, ask, NOW, ok=False)
-        dec, sent = tick(state, ask, NOW)
+        dec, sent = tick(state, retry, NOW)
         assert dec.action == "wake" and kept(sent[0]), (ask, sent)
+
+
+def test_30_task_id_without_its_row_is_queued_again():
+    task = {"kind": "task", "session": "s1", "owner": "owner-a", "task_id": "T"}
+    state = pwf.new_state()
+    state["pending"] = {"s1": [{"wake_kind": "task", "owner": "owner-a", "task_ids": ["T"], "rows": "bad"}]}
+    dec, sent = tick(state, task, NOW)
+    assert dec.action == "wake" and sent[0].rows == [task] and sent[0].task_ids == ["T"]
 
 
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
