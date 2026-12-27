@@ -59,9 +59,9 @@ CRSS_NAMES=auto|plain (spawn; default auto): Claude titles the session itself, o
 H
 }
 die() { echo "crss: $*" >&2; exit 1; }
-fifo_open() { # FILE: a named pipe that would block its reader open forever without a writer; already-open fds pass
-  case $1 in /dev/stdin | /dev/fd/* | /proc/self/fd/*) return 1 ;; esac
-  [ -p "$1" ]
+readable_file() { # FILE: a regular file, /dev/null or an already-open fd (process substitution); never a FIFO, socket or device that can block or never end
+  case $1 in /dev/stdin | /dev/null | /dev/fd/* | /proc/self/fd/*) return 0 ;; esac
+  [ -f "$1" ]
 }
 tm() { $CRSS_TMUX "$@"; }
 # showUntrackedFiles: with "no" in any config, status and worktree remove see new files as clean and delete them
@@ -405,7 +405,7 @@ cmd_spawn() {
       --title) title=$2; shift 2 ;;
       --worktree) wt=1; shift ;;
       --code-mode) cm=1; shift ;;
-      --brief) brief=$2; { [ -r "$brief" ] && [ ! -d "$brief" ] && ! fifo_open "$brief"; } || die "cannot read $brief"; shift 2 ;;
+      --brief) brief=$2; { [ -r "$brief" ] && readable_file "$brief"; } || die "cannot read $brief"; shift 2 ;;
       --via-swarm) via=1; shift ;;
       --wait) vwait=1; shift ;;
       --lane) lane=$2; shift 2 ;;
@@ -451,9 +451,12 @@ cmd_spawn() {
           die "worktree $wtp exists but is not on session/$n; move it aside first"
         [ "$(git -C "$wtp" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)" ] ||
           die "worktree $wtp belongs to another repository; move it aside first"
+        [ "$(git -C "$wtp" rev-parse HEAD)" = "$(git -C "$dir" rev-parse "$base")" ] ||
+          [ -n "$(git -C "$wtp" status --porcelain --untracked-files=no 2>/dev/null)" ] ||
+          git -C "$wtp" reset -q --hard "$base" || die "cannot move session/$n to $base"
       else
         [ ! -e "$wtp" ] || die "worktree $wtp already exists; move it aside first"
-        git -C "$dir" worktree add -q "$wtp" "session/$n" ||
+        git -C "$dir" worktree add -q -B "session/$n" "$wtp" "$base" ||
           die "cannot check session/$n out at $wtp; free the branch or move it aside first"
       fi
     else
@@ -963,7 +966,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ -z "$f" ] || [ $# -eq 0 ] || { echo "crss: send: --file takes no TEXT" >&2; return 2; }
   # `send NAME --help` is a caller looking for usage, not a message: typing it would wake the session for nothing
   case "$argc:$*" in 2:--help | 2:-h) echo "crss: usage: crss send NAME (TEXT... | --file F); nothing sent" >&2; return 2 ;; esac
-  [ -z "$f" ] || { [ -r "$f" ] && [ ! -d "$f" ] && ! fifo_open "$f"; } || { echo "crss: cannot read $f" >&2; return 2; }
+  [ -z "$f" ] || { [ -r "$f" ] && readable_file "$f"; } || { echo "crss: cannot read $f" >&2; return 2; }
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
   if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
@@ -1451,7 +1454,7 @@ cmd_review() {
 cmd_lint_brief() {
   local f=${1:-} cl rc=0
   [ $# -eq 1 ] || die "lint-brief: usage: crss lint-brief FILE"
-  [ -r "$f" ] && [ ! -d "$f" ] && ! fifo_open "$f" || die "lint-brief: cannot read $f"
+  [ -r "$f" ] && readable_file "$f" || die "lint-brief: cannot read $f"
   need_swarm lint-brief
   swarm_cli lint-brief "$f" || rc=$?
   if [ -n "${CRSS_CARD_LINT:-}" ]; then cl=$CRSS_CARD_LINT

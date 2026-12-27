@@ -75,4 +75,10 @@ chmod +x "$T/bin/tar"
 PATH=$T/bin:$PATH "$C" reap s1 >/dev/null 2>&1
 check "reap: dash-named ignored files cannot bypass the 2 GB check" [ ! -e "$T/tarcalled" ]
 check "reap: over-limit worktree kept" [ -d "$T/wt" ]
+
+# Special files must not be read as messages or briefs: /dev/zero fills /tmp until killed.
+out=$(timeout 3 "$C" send n --file /dev/zero 2>&1); rc=$?
+check "send: a device file is refused without reading" [ "$rc:$out" = "2:crss: cannot read /dev/zero" ]
+out=$(timeout 3 "$C" spawn sp "$T/work" --brief /dev/zero 2>&1); rc=$?
+check "spawn: a device brief is refused without reading" [ "$rc:$out" = "1:crss: cannot read /dev/zero" ]
 exit $F
