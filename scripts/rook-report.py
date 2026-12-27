@@ -30,6 +30,7 @@ def _now():
         raise SystemExit(2)
 NOW = _now()
 FAILED = {}  # cmd -> "UNAVAILABLE: ..." text
+NO_KEY = object()
 UTC = datetime.fromtimestamp(NOW, timezone.utc)
 STALE_DAYS, PARK_H = 3, 24
 
@@ -208,7 +209,7 @@ def ask_cells():
             records = snapshot()
             if records is None:
                 raise ValueError("asks-open did not refresh ASKS_OPEN.json")
-        return [(r["line"], r["cells"], r.get("open_status", False)) for r in records if re.fullmatch(r"\d+[\w-]*", r["cells"][0])]
+        return [(r["line"], r["cells"], r.get("open_status", NO_KEY)) for r in records if re.fullmatch(r"\d+[\w-]*", r["cells"][0])]
     except (OSError, ValueError, RecursionError) as e:
         FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {path} {e}")
         return []
@@ -244,7 +245,7 @@ def asks():
     return rows
 
 def is_open(r):
-    if r["status"] is False:  # no open_status key (standalone snapshot); None means closed
+    if r["status"] is NO_KEY:  # no open_status key (standalone snapshot); None means closed
         return r["state"].upper().startswith("OPEN")
     return bool(r["status"])
 

@@ -105,6 +105,33 @@ def prog(argv):
 def clean(s):
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", s)
 
+def _mk_private(path):
+    # The ledger dir holds session data: create every missing level 0700, and tighten
+    # an existing ledger under the home tree instead of leaving it world-readable.
+    path = Path(path)
+    todo, cur = [], path
+    while not cur.is_dir():
+        todo.append(cur)
+        nxt = cur.parent
+        if nxt == cur:
+            break
+        cur = nxt
+    for d in reversed(todo):
+        try:
+            d.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    if path.is_symlink():
+        return
+    if not todo and path.is_dir():
+        home = Path.home()
+        try:
+            inside = home in path.parents or path == home
+        except OSError:
+            inside = False
+        if inside:
+            os.chmod(path, 0o700)
+
 def workspace_repo(path):
     if WS in path.parents:
         return WS / path.relative_to(WS).parts[0]
@@ -656,7 +683,7 @@ if prs is None:
     md.append("PR check skipped: gh unavailable or search failed.")
 tmp = None
 try:
-    OUT.parent.mkdir(parents=True, exist_ok=True)
+    _mk_private(OUT.parent)
     fd, tmp = tempfile.mkstemp(prefix=OUT.name + ".", suffix=".tmp", dir=str(OUT.parent))
     with os.fdopen(fd, "w") as f:
         os.fchmod(f.fileno(), 0o600)
