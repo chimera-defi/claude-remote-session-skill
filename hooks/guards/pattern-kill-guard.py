@@ -195,7 +195,7 @@ def killword(i, toks):
         j -= 1
     base = "" if j < 0 or toks[j][0] in ENDS or toks[j][0] in PIPES or toks[j][0] in OPENS else toks[j][0].rsplit("/", 1)[-1]
     if t == "kill":
-        return base in ("", "kill")
+        return base in ("", "kill", ")")
     head = t.split()
     if not head or head[0] not in ("kill", "killall", "pkill"):
         return False
@@ -214,6 +214,13 @@ def loop_kill(toks):
     for i, (t, inner) in enumerate(toks):
         if t == "\n" and start:  # a pipeline goes on after a trailing |
             continue
+        if isinstance(inner, tuple) and inner[0] and (loops or depth):  # a heredoc body inside a loop
+            btoks = [(w, []) for _, w, _ in lex(inner[0])]
+            for j, (wt, _) in enumerate(btoks):
+                if killword(j, btoks) and not probe([w for w, _ in btoks[j + 1:j + 3]]):
+                    kills = True
+                    if seen or piped:
+                        return True
         word = t.rsplit("/", 1)[-1]
         pgrep = start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*(sudo\s+(-\S+\s+)*)?pgrep\b", s) for s in inner)
         if after == "<" and pgrep:
@@ -283,6 +290,8 @@ def pattern_kill(cmd, level=0, under=""):
         return True
     stack, words, piped, target = [], [], False, False  # target: this word is a redirection's file
     bodies = []  # heredocs and here-strings of this pipeline: cat <<EOF | bash
+    bd = 0  # open { groups: their heredoc bodies still feed what follows
+    hs = False  # a here-string whose value is $(...): its substitution feeds the shell
 
     def runs():
         i, xargs = command_at(words)
@@ -291,7 +300,7 @@ def pattern_kill(cmd, level=0, under=""):
         name, args = words[i].rsplit("/", 1)[-1], words[i + 1:]
         if name in ("pkill", "killall") and not no_pattern(args):
             return True
-        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _, read in stack[-1:] if not read)):
+        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _, read, _, _ in stack[-1:] if not read)):
             return True
         if name == "kill" and xargs and piped and not probe(args):
             return True
@@ -313,20 +322,24 @@ def pattern_kill(cmd, level=0, under=""):
                 return True
             if target == "<<<":
                 bodies.append(t)
+                hs = hs and t == "$"
             if not target:
                 words.append(t)
             target = False
         elif t == "(":
             array = bool(words) and bool(re.fullmatch(r"\w+\+?=", words[-1]))  # NAME=(...): its words are not run
-            stack.append((words, piped, target == "<"))  # "<" before it: <(...), whose output this command reads
-            words, piped, target = ["\0"] if array else [], False, False
+            stack.append((words, piped, target == "<", bodies, target in ("<", "<<<") or hs))  # "<" before it: <(...), whose output this command reads
+            words, piped, target, bodies = ["\0"] if array else [], False, False, []
         elif t == ")":
             if stack:  # else a case pattern
                 if runs():
                     return True
                 fed = piped or name_of(words) == "pgrep"
-                words, piped, read = stack.pop()
+                inner = bodies  # a heredoc inside <(...) or $(...): its body reaches the shell that reads it
+                words, piped, read, bodies, feeds = stack.pop()
                 piped = piped or read and fed
+                if feeds and any(reads_script(words) and pattern_kill(b, level + 1) for b in inner):
+                    return True
             else:
                 words = []
         elif t in ENDS or t in PIPES or t in "{}":
@@ -335,10 +348,16 @@ def pattern_kill(cmd, level=0, under=""):
             if runs():
                 return True
             piped = t in PIPES and (piped or name_of(words) == "pgrep")
-            bodies = bodies if t in PIPES and not reads_script(words) else []
+            keep = t in PIPES and not reads_script(words) or bd > 0 or t in "{}" or stack
+            bodies = bodies if keep else []
+            if t == "{":
+                bd += 1
+            elif t == "}":
+                bd -= 1
             words = []
         else:
             target = t if "&" not in t or t[0] == "&" else False
+            hs = t == "<<<"
     return False
 
 
