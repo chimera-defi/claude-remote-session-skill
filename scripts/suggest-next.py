@@ -33,7 +33,7 @@ def haiku(system, message, cwd):
 
 def codex(system, message, cwd):
     exe = shutil.which("codex-slot") or "codex"
-    cmd = [exe, "exec", "-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=low",
+    cmd = [exe, "exec", "-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=medium",
            "-c", "service_tier=priority", "--ignore-user-config", "--ignore-rules",
            "--disable", "shell_tool", "--sandbox", "read-only", "--skip-git-repo-check",
            "--ephemeral", "--json", "-"]
