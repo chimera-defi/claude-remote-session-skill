@@ -316,7 +316,8 @@ submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it 
       tm send-keys -t "=ah_$1:" Enter || return 4
       return 0
     fi
-    return 6
+    if [ "$st" = pasted ]; then return 6; fi
+    box_is "$1" "" || return 6
   fi
   # another key's text may still be in the box, its sender killed before Enter: submit it first, or the two become one message
   if [ -n "$last" ] && [ "$last" != "$3" ] && ! tm show-buffer -b "crss-$1:$last" >/dev/null 2>&1 && ! box_is "$1" ""; then
@@ -944,8 +945,15 @@ owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has ano
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} argc=$# f='' key='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline how orig=("$@")
-  if [ "${2:-}" != --key ] && ! { [[ ${2:-} == --* ]] && [ "${4:-}" = --key ]; } && swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
+  local n=${1:-} argc=$# f='' key='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline how orig=("$@") kp=0 pf=("${@:2}")
+  while [ ${#pf[@]} -gt 0 ]; do
+    case ${pf[0]} in
+      --key) kp=1; pf=("${pf[@]:2}") ;;
+      --file|--expect-identity) pf=("${pf[@]:2}") ;;
+      *) break ;;
+    esac
+  done
+  if [ "$kp" = 0 ] && swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
   [ $# -gt 0 ] || { known "$n"; return 2; }
   shift
   while [ $# -gt 0 ]; do
