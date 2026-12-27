@@ -48,8 +48,43 @@ class Decision:
 
 
 def new_state(): return {k: {} for k in KEYS}
+def _ints(v):
+    return [x for x in _items(v) if isinstance(x, int) and not isinstance(x, bool)]
+def _stamps(v):
+    out = []
+    for x in _items(v):
+        t = _stamp(x)
+        if t is not None: out.append(t)
+    return out
 def _state(s):
     for k in KEYS: s.setdefault(k, {})
+    seq = {}
+    for m, v in s["last_seq"].items():
+        if isinstance(m, str) and isinstance(v, int) and not isinstance(v, bool): seq[m] = v
+    s["last_seq"] = seq
+    s["delivered"] = {m: _ints(v) for m, v in s["delivered"].items() if isinstance(m, str)}
+    sb = {}
+    for m, v in s["seen_branch"].items():
+        if isinstance(m, str) and isinstance(v, (dict, list, tuple, set, str)): sb[m] = v
+    s["seen_branch"] = sb
+    st = {}
+    for m, v in s["seen_task"].items():
+        if isinstance(m, str): st[m] = [x for x in _items(v) if x is not None]
+    s["seen_task"] = st
+    lw = {}
+    for m, v in s["last_wake_ts"].items():
+        if isinstance(m, str):
+            t = _stamp(v)
+            if t is not None: lw[m] = t
+    s["last_wake_ts"] = lw
+    pend = {}
+    for m, v in s["pending"].items():
+        if isinstance(m, str): pend[m] = [e for e in _items(v) if isinstance(e, dict)]
+    s["pending"] = pend
+    wh = {}
+    for m, v in s["wakes_last_hour"].items():
+        if isinstance(m, str): wh[m] = _stamps(v)
+    s["wakes_last_hour"] = wh
     return s
 def _items(v):
     if isinstance(v, (str, bytes, dict)) or v is None: return []
