@@ -282,6 +282,9 @@ held expired allow "$T" 'gh pr merge 7 --merge -R chimera-defi/past'
 held not-held allow "$T" 'gh api -X PUT repos/chimera-defi/open/pulls/7/merge'
 held other-org allow "$T" 'gh pr merge 7 -R elsewhere/frozen'
 held read-only allow "$T" 'gh api repos/chimera-defi/frozen/pulls/7/merge; gh pr view 7 -R chimera-defi/frozen --json mergeable'
+cp -r "$H/swarm" "$H/broken"
+printf 'def _hold_for(*a):\n    raise KeyError("why")\n' >> "$H/broken/current/src/swarm/core/landing/restack.py"
+SWARM_REAL=$H/broken held crash-create block "$T" 'gh pr merge 3 -R chimera-defi/partly; gh repo create org/name'
 held mention allow "$H/tree/frozen" 'git commit -m "gh pr merge 7 comes later"; rg "gh pr merge" .'
 held heredoc allow "$H/tree/frozen" $'cat > brief.md <<\'EOF\'\ngh pr merge 7 --merge\nEOF'
 FAKE_SESSION=ah_alpha-owner-1221 held owner allow "$T" 'gh pr merge 7 -R chimera-defi/frozen'
