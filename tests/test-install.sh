@@ -26,7 +26,14 @@ grep -q '^UPDATE rook-report$' "$TMP/check3" && grep -q '^-# local edit' "$TMP/c
 if CRSS_INSTALL_ANY_REF=0 bash "$ROOT/scripts/install.sh" --apply >/dev/null 2>&1; then
   [[ $(git -C "$ROOT" rev-parse HEAD) == "$(git -C "$ROOT" rev-parse origin/main 2>/dev/null)" ]] || fail "apply off origin/main refused"
 fi
-[[ $(readlink -f "$TMP/claude/commands/create-session.md") == "$ROOT/.claude/commands/create-session.md" ]] || fail "create-session command linked"
+[[ -L $TMP/claude/commands/create-session.md && -f $TMP/claude/commands/create-session.md ]] || fail "create-session command linked"
+# applied from a temporary worktree, the link goes to the main checkout and outlives the worktree
+git clone -q "$ROOT" "$TMP/repo"; git -C "$TMP/repo" worktree add -q --detach "$TMP/wt" HEAD
+cp "$ROOT/scripts/install.sh" "$TMP/wt/scripts/install.sh"
+for n in 1 2; do CRSS_CLAUDE_DIR="$TMP/claude-wt" bash "$TMP/wt/scripts/install.sh" --apply > "$TMP/wt$n"; done
+git -C "$TMP/repo" worktree remove --force "$TMP/wt"
+[[ $(readlink "$TMP/claude-wt/commands/create-session.md") == "$(cd "$TMP/repo" && pwd -P)/.claude/commands/create-session.md" ]] || fail "link from a worktree goes to the main checkout"
+grep -q '^same commands/create-session.md' "$TMP/wt2" || fail "second apply from a worktree is clean"
 # a person's own command file is reported and kept; a commands/ that is the repo's folder is left alone
 D="$TMP/claude/commands"
 rm -f "$D/create-session.md"; echo mine > "$D/create-session.md"

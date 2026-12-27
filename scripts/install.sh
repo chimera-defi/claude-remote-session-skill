@@ -104,12 +104,16 @@ guards() {
   if (( guards_refused )); then echo "hooks/guards: LIVE-PATCH files have changes this repo never had and were left alone; land them in the repo first" >&2; fi
 }
 cmd_link() {  # .claude/commands/create-session.md symlink
-  local dst=$CLAUDE_DIR/commands/create-session.md src=$ROOT/.claude/commands/create-session.md
+  local rel=.claude/commands/create-session.md dst=$CLAUDE_DIR/commands/create-session.md src common
+  src=$ROOT/$rel
+  # a linked worktree can be removed right after the install: link to the main checkout's copy instead
+  common=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
+  if [[ $common == */.git && -f ${common%/.git}/$rel ]]; then src=${common%/.git}/$rel; fi
   if [[ -d $dst && ! -L $dst ]]; then
     echo "install: $dst is a directory; refusing to link into it" >&2
     exit 2
   fi
-  if [[ $dst -ef $src ]]; then  # linked, or commands/ itself is the repo's folder
+  if [[ $dst -ef $src || ( ! -L $dst && $dst -ef $ROOT/$rel ) ]]; then  # linked, or commands/ itself is the repo's folder
     printf 'same commands/create-session.md\n'; return
   fi
   if [[ -e $dst && ! -L $dst ]]; then  # a person's own file: shown, never replaced
