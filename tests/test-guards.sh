@@ -390,6 +390,7 @@ printf 'cwd: /tmp/work\nlane: deepseek\nTask: x\n' >"$T/briefs/rel.md"
 run brief-write-rel block brief-format-lint.py "$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Write","cwd":sys.argv[1],"tool_input":{"file_path":"briefs/rel.md","content":open(sys.argv[1]+"/briefs/rel.md").read()}}))' "$T")"
 printf 'cwd: /tmp/work\nlane: any\nTask: x\nTest: true\n' >"$T/sub/b.md"
 run brief-cd-rel block brief-format-lint.py "$(jcwd 'cd sub && swarm add b.md')"
+run brief-nl-cd block brief-format-lint.py "$(jcwd 'echo x\ncd sub\nswarm add b.md')"
 run brief-arg-rel block brief-format-lint.py "$(jcwd 'swarm add sub/b.md')"
 
 # wide-search-guard: $T/led/swarm/work is heavy; searches run from $T/led unless the command says otherwise
