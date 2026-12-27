@@ -319,7 +319,7 @@ submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it 
     return 6
   fi
   # another key's text may still be in the box, its sender killed before Enter: submit it first, or the two become one message
-  if [ -n "$last" ] && [ "$last" != "$3" ] && ! box_is "$1" ""; then
+  if [ -n "$last" ] && [ "$last" != "$3" ] && ! tm show-buffer -b "crss-$1:$last" >/dev/null 2>&1 && ! box_is "$1" ""; then
     tm send-keys -t "=ah_$1:" Enter || return 1
     for _ in $(seq 10); do sleep 0.3; ! box_is "$1" "" || break; done
     box_is "$1" "" || return 1
@@ -983,7 +983,8 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   [ -n "$before" ] || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
   # a dialog is open: pasted text and Enter would answer it
   [ "$before" = waiting ] && { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
-  [ "$before" != idle ] || precompact "$n" "$tmp" "$sid0" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
+  # a retried key may have its text in the box already, which compaction would refuse
+  [ "$before" != idle ] || { [ -n "$key" ] && [ -n "$(key_row "$n" "$key")" ]; } || precompact "$n" "$tmp" "$sid0" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
   tf=$(transcript_of "$sid0"); [ -z "$tf" ] || sz=$(wc -c <"$tf") # transcript size before the paste
   if [[ $(<"$tmp") =~ ^(/[A-Za-z0-9:_-]+)([[:space:]]|$) ]]; then cw=${BASH_REMATCH[1]}; fi
   # /rename T and /clear run inside the TUI and never make the session busy: confirm them by the
