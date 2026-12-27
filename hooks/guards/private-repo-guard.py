@@ -253,7 +253,18 @@ def main():
     # gh api POSTs to a repo-creation endpoint make the same choice
     for m in re.finditer(r"\bgh\s+api\b([^\n;&|]*)", cmd):
         rest = m.group(1)
-        post = re.search(r"(?:^|\s)(?:--method(?:=|\s+)|-X\s*=?)\s*POST\b", rest)
+        # gh api defaults to POST when given fields or a request body.
+        try:
+            args = shlex.split(rest, comments=True)
+        except ValueError:
+            args = rest.split()
+        post = any(t.startswith(("-f", "-F", "--field=", "--raw-field=", "--input="))
+                   or t in ("--field", "--raw-field", "--input") for t in args)
+        for i, t in enumerate(args):
+            if t in ("-X", "--method") and i + 1 < len(args):
+                post = args[i + 1].upper() == "POST"
+            elif method := re.fullmatch(r"(?:-X=?|--method=)(.+)", t):
+                post = method[1].upper() == "POST"
         create = re.search(r"(?:^|[\s/])(?:user/|orgs/[^/\s]+/)?repos/?(?:\?[^\s]*)?(?=\s|$)", rest)
         if not (post and create):
             continue
