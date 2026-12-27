@@ -491,7 +491,7 @@ def names_rm(words):
     return False
 
 
-WRAPPERS = frozenset(("sudo", "doas", "su", "env", "command", "builtin", "exec", "eval", "nice", "nohup", "ionice",
+WRAPPERS = frozenset(("sudo", "doas", "su", "env", "command", "builtin", "exec", "eval", "alias", "nice", "nohup", "ionice",
                       "setsid", "stdbuf", "timeout", "xargs", "find", "coproc", "time", "sh", "bash", "dash", "zsh", "ksh"))
 KEYWORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"))
 def shell_word(cmd, i):
@@ -537,7 +537,7 @@ def runs_unresolved(cmd, depth=0):
         else:
             word, i, subs = shell_word(cmd, i)
             if (head or wrapped) and not (word.isdigit() and i < n and cmd[i] in "<>"):
-                if re.match(r"[A-Za-z_]\w*=", word):
+                if re.match(r"[A-Za-z_]\w*=", word) and not wrapped:
                     pass
                 elif "$" in word or "`" in word:
                     return True

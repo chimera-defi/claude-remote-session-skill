@@ -49,6 +49,10 @@ def mirror(name, outcome, body, sender, registered=False, path="", via="crss sen
         outcome_note = "delivered"  # history counts delivered mirrors by this note
     else:
         outcome_note = outcome
+    if isinstance(name, str) and SECRET.search(name):
+        name, registered, body = "withheld", False, "body withheld"
+    if sender and SECRET.search(str(sender)):
+        sender = "withheld"
     os.environ["BUS_SENDER"] = re.sub(r"[^A-Za-z0-9._-]", "-", sender or "crss")[:64]
 
     def bus(*args, data=b""):

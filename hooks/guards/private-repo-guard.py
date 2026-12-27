@@ -19,26 +19,30 @@ CREATE_VALUE_FLAGS = {"-d", "--description", "-g", "--gitignore", "-h", "--homep
 SEPARATORS = (";", "&&", "||", "|", "&", "(", ")")
 
 
-def create_arg_list(cmd):
+def create_arg_list(cmd, depth=0):
     try:
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
         toks = list(lex)
     except ValueError:
         toks = cmd.split()
-    found, seg = [], []
+    found, seg, runner = [], [], False
+    def scan(words):
+        for j, t in enumerate(words):
+            if t == "repo" and j + 1 < len(words) and words[j + 1] in ("create", "new"):
+                found.append(words[j + 2:])
     # single pass: split on separators, then read each command's arguments after repo create|new
     for tok in toks:
         if tok in SEPARATORS:
-            for j, t in enumerate(seg):
-                if t == "repo" and j + 1 < len(seg) and seg[j + 1] in ("create", "new"):
-                    found.append(seg[j + 2:])
-            seg = []
-        else:
-            seg.append(tok)
-    for j, t in enumerate(seg):
-        if t == "repo" and j + 1 < len(seg) and seg[j + 1] in ("create", "new"):
-            found.append(seg[j + 2:])
+            scan(seg); seg, runner = [], False
+            continue
+        # a shell or eval runs its quoted string argument as a command of its own
+        if runner and depth < 3 and re.search(r"\s", tok):
+            found.extend(create_arg_list(tok, depth + 1)); runner = False
+        elif os.path.basename(tok) in RUNNERS:
+            runner = True
+        seg.append(tok)
+    scan(seg)
     return found
 
 
@@ -248,6 +252,10 @@ def main():
     for rest in create_arg_list(cmd):
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
+            deny(MSG)
+    # repo or create|new assembled through a substitution or variable is still a repo create
+    for m in re.finditer(r"\bgh\b[^\n;]*?\b(?:create|new)\b", cmd, re.S):
+        if re.search(r"\$\(|`|\$(?:[A-Za-z_]|\{)", m.group(0)) and re.search(r"\brepo\b", cmd):
             deny(MSG)
     # gh api POSTs to a repo-creation endpoint make the same choice
     for m in re.finditer(r"\bgh\s+api\b([^\n;&|]*)", cmd):

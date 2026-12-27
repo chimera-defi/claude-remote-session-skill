@@ -15,7 +15,8 @@ ev = dict(hook_event_name="PermissionRequest", session_id="demo", cwd="/work",
           permission_mode="bypassPermissions", tool_name="Bash", tool_input={})
 for cmd in ("bash -O extglob -c '/bin/+([r])m -f x'", "/bin/r[^g-i] -f x", "/bin/r[[.m.]] -f x",
             "/bin/r'[a-\\z]' -f x", "find . -exec $(echo r)m -f x \\;", "find . -exec sh -c 'r$@m -f x' \\;",
-            "su -c \"$(echo r)m -f x\"", "time -p $(echo r)m -f x", "coproc $(echo r)m -f x"):
+            "su -c \"$(echo r)m -f x\"", "time -p $(echo r)m -f x", "coproc $(echo r)m -f x",
+            "shopt -s expand_aliases\nalias x=$(printf r; printf m)\nx -rf ."):
     try:
         tg.prompt(dict(ev, tool_input={"command": cmd}))
     except ValueError:
@@ -33,8 +34,13 @@ def rc(cmd):
     return p.returncode
 assert all(rc(c) == 2 for c in ("gh repo new foo --public", "gh repo create foo --description --private",
                                 "gh repo create foo -d --private", "G=gh; $G repo create org/name --public",
-                                "$(command -v gh) repo create org/name --public"))
+                                "$(command -v gh) repo create org/name --public",
+                                "bash -c 'gh repo create org/name --public'", "eval 'gh repo create org/name --public'",
+                                "gh repo $(echo create) org/name --public", "gh $([ x ] && echo repo) create org/name --public",
+                                "R=repo; gh $R create org/name --public"))
 assert rc("gh repo new --private org/name") == 0
+assert rc("bash -c 'gh repo create org/name --private'") == 0
+assert rc("gh repo $(echo view) foo") == 0
 PY
 
 check "guards: quoted briefs, camelCase orders, escaped kills and git flag forms are blocked" python3 -IB - "$ROOT" <<'PY'
@@ -51,8 +57,11 @@ with tempfile.TemporaryDirectory() as d:
     assert rc("brief-format-lint.py", f'swarm add --id j1 "{path}"') == 2
 for cmd in ("python broker.py placeOrderAsync AAPL", "python broker.py placeOrderById 7"):
     assert rc("broker-order-guard.py", cmd) == 2
-for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\ill"):
+for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\ill",
+            "p$(true)kill -f x", "p`true`kill -f x",
+            "$(echo pkill) -f x", "cmd=pkill; $cmd -f x"):
     assert rc("pattern-kill-guard.py", cmd) == 2
+assert rc("pattern-kill-guard.py", "echo $(echo pkill)") == 0
 assert rc("commit-trailer-guard.py", "git --no-pager commit -m 'Claude-Session: abc'") == 2
 PY
 
@@ -89,4 +98,14 @@ chmod +x "$T/bin/crss"
 printf '%s\n' '--model SECRET_MODEL' >"$T/secret.env"
 out=$(PATH="$T/bin:$PATH" LAUNCHER_LEDGER="$T/ledger" python3 "$ROOT/scripts/rook-report.py" fleet)
 check "rook-report: a session name with traversal is not used as an env path" bash -c '[ "$1" != *SECRET_MODEL* ] && [[ $1 == *UNAVAILABLE* ]]' _ "$out"
+mkdir -p "$T/bin"
+cat >"$T/bin/bus" <<'EOF'
+#!/bin/sh
+echo "BUS|$1|$2|$3|$4|$BUS_SENDER" >>"$BUSLOG"
+case $1 in post) echo '{"sequence":1,"message_id":"m1"}' ;; esac
+EOF
+chmod +x "$T/bin/bus"
+: >"$T/buslog"
+PATH="$T/bin:$PATH" BUSLOG="$T/buslog" BUS_SENDER=x python3 "$ROOT/scripts/bus-audit.py" audit 'ghp_0123456789abcdefXYZ' refused '' </dev/null >/dev/null 2>&1 || true
+check "bus-audit: a secret target name is withheld" bash -c '! grep -q ghp_ "$1" && grep -q "to=withheld outcome=refused body withheld" "$1"' _ "$T/buslog"
 exit $fail

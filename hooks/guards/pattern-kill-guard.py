@@ -426,9 +426,69 @@ def pattern_kill(cmd, level=0, under=""):
     return False
 
 
+def strip_substs(s):
+    """Shell text with $(...), `...` and ${...} removed, so p$(true)kill reads as pkill."""
+    out, i, n = [], 0, len(s)
+    while i < n:
+        c = s[i]
+        if c == "\\" and i + 1 < n:
+            out.append(c); out.append(s[i + 1]); i += 2; continue
+        if c == "$" and i + 1 < n and s[i + 1] == "(":
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if s[j] == "\\": j += 2; continue
+                if s[j] == "(": depth += 1
+                elif s[j] == ")": depth -= 1
+                j += 1
+            i = j; continue
+        if c == "$" and i + 1 < n and s[i + 1] == "{":
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if s[j] == "\\": j += 2; continue
+                if s[j] == "{": depth += 1
+                elif s[j] == "}": depth -= 1
+                j += 1
+            i = j; continue
+        if c == "`":
+            j = i + 1
+            while j < n and s[j] != "`":
+                if s[j] == "\\": j += 2; continue
+                j += 1
+            i = j + 1; continue
+        out.append(c); i += 1
+    return "".join(out)
+
+def unresolved_head(cmd):
+    """A command word built from a variable or substitution: $K, ${K}, $(...), `...`."""
+    start = True
+    for kind, t, _ in lex(cmd):
+        if kind == "op":
+            if t in ENDS or t in PIPES or t in "(){}":
+                start = True
+            continue
+        if not start:
+            continue
+        if t in KEYWORDS or ASSIGN.match(t):
+            continue
+        if t[:1] == "-" or NUMBER.match(t) or t.rsplit("/", 1)[-1] in WRAPPERS:
+            continue
+        if "$" in t or "`" in t:
+            return True
+        start = False
+    return False
+
 def main():
     cmd = shell_cmd(payload())
-    if cmd and re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", cmd) and pattern_kill(cmd.replace("\\\r\n", "").replace("\\\n", "")):
+    if not cmd:
+        return
+    cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
+    skel = strip_substs(cmd)
+    if not (re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", cmd)
+            or re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", skel)):
+        return
+    if pattern_kill(cmd) or pattern_kill(skel):
+        deny(MSG)
+    if re.search(r"pkill|killall|pgrep", cmd) and unresolved_head(cmd):
         deny(MSG)
 
 
