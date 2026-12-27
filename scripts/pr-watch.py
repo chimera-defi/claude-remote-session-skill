@@ -100,6 +100,8 @@ def final_state(ref):
     oid = (mc or {}).get("oid") or ""
     if not isinstance(oid, str):
         raise ValueError("mergeCommit oid is not a string")
+    if oid and not re.fullmatch(r"[0-9a-fA-F]+", oid):
+        raise ValueError("mergeCommit oid is not a commit sha")
     st = v["state"].lower()
     base = v.get("baseRefName")
     if st == "merged" and not isinstance(base, str):
