@@ -56,8 +56,19 @@ def _stamps(v):
         t = _stamp(x)
         if t is not None: out.append(t)
     return out
+def _entry_state(e):
+    e = dict(e)
+    human = e.get("wake_kind") == "human"  # human rows may be plain strings
+    e["rows"] = [r for r in _items(e.get("rows")) if human or isinstance(r, dict)]
+    # an id whose row was lost is dropped too, so the task can be queued again
+    e["task_ids"] = [x for x in _items(e.get("task_ids")) if x is not None and x in [r.get("task_id") for r in e["rows"] if isinstance(r, dict)]]
+    e["branches"] = [b for b in _items(e.get("branches"))
+                     if isinstance(b, dict) and isinstance(b.get("branch"), str) and "signature" in b]
+    return e
 def _state(s):
-    for k in KEYS: s.setdefault(k, {})
+    if not isinstance(s, dict): s = {}
+    for k in KEYS:
+        if not isinstance(s.get(k), dict): s[k] = {}
     seq = {}
     for m, v in s["last_seq"].items():
         if isinstance(m, str) and isinstance(v, int) and not isinstance(v, bool): seq[m] = v
@@ -79,7 +90,7 @@ def _state(s):
     s["last_wake_ts"] = lw
     pend = {}
     for m, v in s["pending"].items():
-        if isinstance(m, str): pend[m] = [e for e in _items(v) if isinstance(e, dict)]
+        if isinstance(m, str): pend[m] = [_entry_state(e) for e in _items(v) if isinstance(e, dict)]
     s["pending"] = pend
     wh = {}
     for m, v in s["wakes_last_hour"].items():
