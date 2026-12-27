@@ -396,7 +396,7 @@ DECIDE = re.compile(r"\b(?:should (?:i|we)|shall (?:i|we)|may i|can i|do you|wou
                     r"|(?:^|[.!:;]\s+)(?:merge|deploy|ship|delete|push|run|proceed|go ahead|continue|apply|keep|drop|send|publish|land|restart)\b[^.!?]*\?|\bok(?:ay)?\?", re.I)
 COURTESY = re.compile(r"\b(?:anything else|any (?:other |more )?questions)\b", re.I)
 INLINE = re.compile(r"(?<![\w.%#])\(?1\)?(?![\w%]|\.\d).*(?<![\w.%#])\(?2\)?(?![\w%]|\.\d)")  # "reply 1 to merge or 2 to hold"
-DID = re.compile(r"[*_`]*(?:\w+ed|built|ran|wrote|made|sent|set|put|found|done|got|took|kept|left|cut|split)\b", re.I)  # a list of work done, not of options
+DID = re.compile(r"[*_`]*(?:\w+ed|built|ran|wrote|made|sent|found|done|got|took|kept|left)\b", re.I)  # a list of work done, not of options
 
 def wants_options(msg):
     """True when the closing line puts a decision to the user and no numbered options are offered for it. Conservative: when unsure, False."""

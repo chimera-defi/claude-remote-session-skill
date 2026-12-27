@@ -67,6 +67,9 @@ user >"$T/t.jsonl"
 # a numbered list anywhere in the closing block is the reply options; work done plus a question is not
 for m in '1. merge\n2. hold\nWhat do you prefer?' '1. merge\n2. hold\nOK?' '- 1. merge\n- 2. hold\nShould I merge?' '```\n1. merge\n2. hold\n```\nWhich one?' \
   '1. merge now,\n   after the checks\n2. hold until the review\n   lands\nShould I merge?' 'Reply 1 to merge or 2 to hold?'; do out=$(run "$m"); quiet "list: $m"; done
+# verbs that open an option as often as a report do not make the list work done
+for m in '1. Set the cap to 5%\n2. Set it to 10%\nWhich do you prefer?' '1. Split the PR\n2. Cut the scope\nWhich one?' '1. Put it back\n2. Set it aside\nWhich one?'; do out=$(run "$m"); quiet "verb options: $m"; done
+out=$(run "1. Fixed the cap\n2. Tested it\nWhich branch do you want?"); has work-done-list "numbered reply options"
 # needs nothing: when unsure, do not block
 for m in 'Let me know whether that fixes it.' 'The 5% cap was your call and it is applied.' 'Merged and tested. Make sense?' 'I answered the question you left open: why did CI fail?' 'Docs: https://x.y/search?'; do
   out=$(run "$m"); quiet "needs-nothing: $m"; done
