@@ -240,7 +240,7 @@ def pattern_kill(cmd, level=0, under=""):
         name, args = words[i].rsplit("/", 1)[-1], words[i + 1:]
         if name in ("pkill", "killall") and not no_pattern(args):
             return True
-        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, *_ in stack[-1:])):
+        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _, read in stack[-1:] if not read)):
             return True
         if name == "kill" and xargs and piped and not probe(args):
             return True
