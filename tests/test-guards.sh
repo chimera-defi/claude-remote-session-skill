@@ -195,6 +195,73 @@ run repo-public block private-repo-guard.py "$(jcmd 'gh repo create --public org
 run repo-private allow private-repo-guard.py "$(jcmd 'gh repo create --private org/name')"
 run repo-view allow private-repo-guard.py "$(jcmd 'gh pr view 1')"
 
+# private-repo-guard: a merge honours landing.hold (stand-in hold reader; SWARM_REAL=dir runs the real one)
+H=$T/hold; mkdir -p "$H/bin" "$H/swarm/current/src/swarm/core/landing" "$H/tree"
+touch "$H/swarm/current/src/swarm/__init__.py" "$H/swarm/current/src/swarm/core/__init__.py" "$H/swarm/current/src/swarm/core/landing/__init__.py"
+cat > "$H/swarm/current/src/swarm/core/landing/restack.py" <<'PY'
+from datetime import datetime
+def _active_holds(entries, now):
+    out = {}
+    for e in entries:
+        until = datetime.fromisoformat(e["until"].replace("Z", "+00:00")).timestamp()
+        if now <= until:
+            out[(e["repo"], e["branch"]) if "branch" in e else e["repo"]] = {**e, "until": until}
+    return out
+def _hold_for(holds, repo, branch):
+    names = {branch, branch.replace("lane/rv-", "lane/")}
+    return holds.get(repo) or next((holds[(repo, b)] for b in names if (repo, b) in holds), None)
+PY
+for r in frozen partly past open; do
+  git init -q -b main "$H/tree/$r"; git -C "$H/tree/$r" remote add origin "https://github.com/chimera-defi/$r.git"
+  git -C "$H/tree/$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+done
+git -C "$H/tree/frozen" worktree add -q -b lane/f1-swarm "$H/tree/frozen-wt"
+git -C "$H/tree/partly" checkout -q -b lane/p1-swarm
+python3 - "$H" <<'PY'
+import json, os, sys
+h = os.path.realpath(sys.argv[1])
+hold = lambda repo, until="2999-01-01T00:00:00Z", **k: {"repo": f"{h}/tree/{repo}", "owner": "alpha-owner-1221", "until": until, "why": "frozen for a test", **k}
+json.dump({"landing": {"hold": [hold("frozen"), hold("partly", branch="lane/p1-swarm"), hold("past", "2020-01-01T00:00:00Z")]}}, open(h + "/routing.json", "w"))
+PY
+printf '#!/bin/sh\necho "${FAKE_SESSION:-ah_other-1}"\n' > "$H/bin/tmux"
+cat > "$H/bin/gh" <<'SH'
+#!/bin/sh
+case "$3" in 1) echo lane/p1-swarm ;; 2) echo lane/rv-p1-swarm ;; 3) echo lane/p2-swarm ;; *) exit 1 ;; esac
+SH
+chmod +x "$H/bin/tmux" "$H/bin/gh"
+held() { # name want cwd command
+  local j; j=$(python3 -c 'import json, sys; print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[1], "tool_input": {"command": sys.argv[2]}}))' "$3" "$4")
+  PATH="$H/bin:$PATH" TMUX_PANE=%0 CRSS_TMUX="$H/bin/tmux" COLAND_SWARM="${SWARM_REAL:-$H/swarm}" COLAND_ROUTING="$H/routing.json" run "hold-$1" "$2" private-repo-guard.py "$j"
+}
+held repo-api block "$T" 'gh api -X PUT repos/chimera-defi/frozen/pulls/7/merge -f merge_method=merge -f sha=abc'
+held repo-api-quoted block "$T" "set -e; x=\$(gh api --method=PUT 'repos/chimera-defi/'frozen'/pulls/7/merge' --jq .sha)"
+held repo-pr-R block "$T" 'gh pr checks 7 --watch && gh pr merge 7 --merge -R chimera-defi/frozen'
+held repo-pr-url block "$T" 'gh pr merge https://github.com/chimera-defi/frozen/pull/7 --merge'
+held repo-pr-worktree block "$H/tree/frozen-wt" 'gh pr merge --merge'
+held repo-pr-cd block "$T" "cd $H/tree/frozen && gh pr merge 7 --merge"
+held repo-nested block "$T" "bash -c 'gh pr merge 7 -R chimera-defi/frozen'"
+held repo-in-quotes block "$T" 'echo "$(gh pr merge 7 -R chimera-defi/frozen)"'
+held repo-loop block "$T" 'for r in open frozen; do gh api -X PUT repos/chimera-defi/$r/pulls/7/merge; done'
+held repo-coland block "$T" "coland $H/tree/frozen main t1 lane/a lane/b --pr"
+held repo-kland block "$T" "kland $H/tree/frozen lane/a --local"
+held branch-number block "$T" 'gh pr merge 1 --merge -R chimera-defi/partly'
+held branch-api block "$T" 'gh api -X PUT /repos/chimera-defi/partly/pulls/1/merge'
+held branch-review block "$T" 'gh pr merge 2 --merge -R chimera-defi/partly'
+held branch-name block "$T" 'gh pr merge lane/p1-swarm --merge -R chimera-defi/partly'
+held branch-current block "$H/tree/partly" 'gh pr merge --merge'
+held branch-coland block "$T" "coland $H/tree/partly main t1 lane/p2-swarm lane/p1-swarm"
+held branch-unread block "$T" 'gh pr merge 9 --merge -R chimera-defi/partly'
+held branch-other allow "$T" 'gh pr merge 3 --merge -R chimera-defi/partly'
+held expired allow "$T" 'gh pr merge 7 --merge -R chimera-defi/past'
+held not-held allow "$T" 'gh api -X PUT repos/chimera-defi/open/pulls/7/merge'
+held other-org allow "$T" 'gh pr merge 7 -R elsewhere/frozen'
+held read-only allow "$T" 'gh api repos/chimera-defi/frozen/pulls/7/merge; gh pr view 7 -R chimera-defi/frozen --json mergeable'
+held mention allow "$H/tree/frozen" 'git commit -m "gh pr merge 7 comes later"; rg "gh pr merge" .'
+held heredoc allow "$H/tree/frozen" $'cat > brief.md <<\'EOF\'\ngh pr merge 7 --merge\nEOF'
+FAKE_SESSION=ah_alpha-owner-1221 held owner allow "$T" 'gh pr merge 7 -R chimera-defi/frozen'
+FAKE_SESSION=ah_alpha-desk held owner-desk allow "$T" 'gh pr merge 1 -R chimera-defi/partly'
+SWARM_REAL=$T/none held no-swarm allow "$T" 'gh pr merge 7 -R chimera-defi/frozen'
+
 # broker-order-guard
 run broker-submit block broker-order-guard.py "$(jcmd 'python broker.py place_order AAPL 1')"
 run broker-stage block broker-order-guard.py "$(jcmd 'python broker.py stage_order AAPL')"
