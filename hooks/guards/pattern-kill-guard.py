@@ -191,16 +191,16 @@ def killword(i, toks):
     """True when token i runs kill: kill in command position, or a shell or eval whose script argument starts with kill."""
     t = toks[i][0]
     j = i - 1
-    while j >= 0 and (toks[j][0] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
+    while j >= 0 and (toks[j][0].rsplit("/", 1)[-1] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
         j -= 1
     base = "" if j < 0 or toks[j][0] in ENDS or toks[j][0] in PIPES or toks[j][0] in OPENS else toks[j][0].rsplit("/", 1)[-1]
-    if t == "kill":
+    if t.rsplit("/", 1)[-1] == "kill":
         return base in ("", "kill", ")")
     head = t.split()
-    if not head or head[0] not in ("kill", "killall", "pkill"):
+    if not head or head[0].rsplit("/", 1)[-1] not in ("kill", "killall", "pkill"):
         return False
-    prev = toks[i - 1][0] if i else ""
-    prev2 = toks[i - 2][0] if i > 1 else ""
+    prev = toks[i - 1][0].rsplit("/", 1)[-1] if i else ""
+    prev2 = toks[i - 2][0].rsplit("/", 1)[-1] if i > 1 else ""
     return prev in SHELLS or prev == "eval" or re.fullmatch(r"-[a-z]*c[a-z]*", prev) and prev2 in SHELLS
 
 
@@ -223,9 +223,32 @@ def stdin_kill(i, toks):
     while j >= 0:
         if toks[j][0].rsplit("/", 1)[-1] == "xargs":
             return True
-        if not (toks[j][0] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
+        if not (toks[j][0].rsplit("/", 1)[-1] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
             break
         j -= 1
+    return False
+
+
+def heredoc_runs(toks, i):
+    """True when the heredoc whose delimiter is token i feeds a shell: a shell reader, or a pipe from it into a shell."""
+    j = i - 1
+    while j >= 0 and (toks[j][0] in ("<<", "<<-", "\n") or toks[j][0].rsplit("/", 1)[-1] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
+        j -= 1
+    reader = ""
+    if j >= 0 and toks[j][0] not in ENDS and toks[j][0] not in PIPES and toks[j][0] not in OPENS:
+        reader = toks[j][0].rsplit("/", 1)[-1]
+    if reader in SHELLS:
+        return True
+    k = i + 1
+    while k < len(toks) and toks[k][0] not in ENDS and toks[k][0] not in {"done", "do"}:
+        if toks[k][0] in PIPES:
+            m = k + 1
+            while m < len(toks) and toks[m][0] not in ENDS and toks[m][0] not in PIPES:
+                w = toks[m][0]
+                if w[:1] != "-" and not ASSIGN.match(w) and not NUMBER.match(w) and w.rsplit("/", 1)[-1] not in WRAPPERS:
+                    return w.rsplit("/", 1)[-1] in SHELLS
+                m += 1
+        k += 1
     return False
 
 
@@ -243,12 +266,13 @@ def loop_kill(toks):
         if t == "(" and seen:  # >(pgrep-fed loop): the substitution reads this pipeline's output
             piped = True
         if isinstance(inner, tuple) and inner[0] and (loops or depth):  # a heredoc body inside a loop
-            btoks = [(w, []) for _, w, _ in lex(inner[0])]
-            for j, (wt, _) in enumerate(btoks):
-                if killword(j, btoks) and not probe([w for w, _ in btoks[j + 1:j + 3]]):
-                    kills = True
-                    if seen or piped:
-                        return True
+            if heredoc_runs(toks, i):
+                btoks = [(w, []) for _, w, _ in lex(inner[0])]
+                for j, (wt, _) in enumerate(btoks):
+                    if killword(j, btoks) and not probe([w for w, _ in btoks[j + 1:j + 3]]):
+                        kills = True
+                        if seen or piped:
+                            return True
         word = t.rsplit("/", 1)[-1]
         pgrep = start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*(sudo\s+(-\S+\s+)*)?pgrep\b", s) for s in inner)
         if start and t in LOOPS and depth == 0:
