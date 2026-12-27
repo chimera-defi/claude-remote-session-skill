@@ -6,7 +6,7 @@
 Creates a worktree at the swarm work dir, merges each lane --no-ff, runs the
 repo test command, prints the diff shortstat, then fast-forwards <base> (or
 opens and merges a PR with --pr). Appends the lanes to swarm/landed.txt with
-land_ready.mark_landed and removes the worktree. On failure it keeps the
+the swarm's own mark_landed and removes the worktree. On failure it keeps the
 worktree for inspection.
 
 Env: COLAND_SWARM (default ~/.sessions/launcher-ledger/swarm), COLAND_TEST,
@@ -109,10 +109,10 @@ def remove_worktree(repo, wt):
 
 def mark_landed(branches, repo, base):
     p = SWARM / "landed.txt"
-    cur = SWARM / "current"  # the deployed release; older layouts keep land_ready.py in SWARM itself
-    sys.path.insert(0, str(cur if (cur / "land_ready.py").is_file() else SWARM))
+    sys.path.insert(0, str(SWARM / "current/src"))  # the deployed release
     try:
-        import land_ready
+        from swarm import app  # noqa: F401  (sets the landing hooks)
+        from swarm.core.landing import ready as land_ready
     except ImportError:
         old = p.read_text(encoding="utf-8") if p.exists() else ""
         done = set(old.split())

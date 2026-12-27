@@ -16,7 +16,7 @@ git -C "$R" checkout -qb lane1; echo a > "$R/a"; git -C "$R" add a; git -C "$R" 
 git -C "$R" checkout -q main; git -C "$R" checkout -qb lane2; echo b > "$R/b"; git -C "$R" add b; git -C "$R" commit -qm b
 git -C "$R" checkout -q main
 S="$T/swarm"; mkdir -p "$S"
-# no land_ready.py here, so this part tests the plain landed.txt fallback, the same on every host
+# no deployed release here, so this part tests the plain landed.txt fallback, the same on every host
 
 out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t1 lane1 lane2 --local 2>&1); rc=$?
 [ "$rc" = 0 ] || fail "exit $rc: $out"
@@ -78,8 +78,11 @@ grep -q 'RECEIPT: coland PR merged' <<<"$out" || fail "merged PR receipt missing
 grep -qx lane4 "$S/landed.txt" || fail "lane4 not marked landed after merge"
 [ ! -e "$S/work/coland-t5" ] || fail "merged PR worktree not removed"
 
-# with a land_ready.py, coland names the repo and the base that has the lanes, and reports a refused mark
-cat > "$S/land_ready.py" <<'PY'
+# with a deployed release, coland names the repo and the base that has the lanes, and reports a refused mark
+mkdir -p "$S/releases/r1/src/swarm/core/landing"; ln -s releases/r1 "$S/current"
+touch "$S/current/src/swarm/core/landing/__init__.py"
+echo 'import os; open(os.environ["MARK_LOG"], "a").write("app\n")' > "$S/current/src/swarm/app.py"
+cat > "$S/current/src/swarm/core/landing/ready.py" <<'PY'
 import os
 LANDED_F, LANDED = None, set()
 def mark_landed(br, repo=None, main=None):
@@ -94,6 +97,7 @@ git -C "$R" checkout -q main
 out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t6 lane5 lane6 --local 2>&1); rc=$?
 [ "$rc" = 0 ] || fail "land_ready exit $rc: $out"
 grep -qx "lane5 $R main" "$MARK_LOG" || fail "land_ready not given repo and base: $(cat "$MARK_LOG")"
+grep -qx app "$MARK_LOG" || fail "swarm.app, which sets the landing hooks, not imported"
 grep -q 'not marked for lane6' <<<"$out" || fail "refused mark not reported: $out"
 grep -q 'not marked for lane5' <<<"$out" && fail "accepted mark reported as refused"
 git -C "$R" push -q origin main
@@ -148,15 +152,6 @@ git -C "$R" checkout -q main
 out=$(PATH="$T/badgit:$PATH" COLAND_SWARM="$S" COLAND_TEST="$T/write-ignored" "$C" "$R" main t12 lane12 --local 2>&1); rc=$?
 [ "$rc" = 0 ] || fail "failed listing landing exit $rc: $out"
 [ -e "$S/work/coland-t12/artifact.bin" ] || fail "ignored result deleted when git could not list files"
-
-# a deployed release in swarm/current wins over the copy beside it
-mkdir -p "$S/releases/r1"; ln -s releases/r1 "$S/current"
-sed 's/{br} {repo}/current {br} {repo}/' "$S/land_ready.py" > "$S/releases/r1/land_ready.py"
-git -C "$R" checkout -qb lane8 main; echo 8 > "$R/lane8"; git -C "$R" add lane8; git -C "$R" commit -qm lane8
-git -C "$R" checkout -q main
-out=$(COLAND_SWARM="$S" COLAND_TEST=true "$C" "$R" main t8 lane8 --local 2>&1); rc=$?
-[ "$rc" = 0 ] || fail "current land_ready exit $rc: $out"
-grep -qx "current lane8 $R main" "$MARK_LOG" || fail "swarm/current not used: $(cat "$MARK_LOG")"
 
 # --pr tests the lanes on top of what origin has, not only on the local base
 git -C "$R" push -q origin main
