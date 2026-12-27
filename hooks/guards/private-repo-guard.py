@@ -133,7 +133,7 @@ def merges(cmd, cwd):
             cwd, exported = outer.pop() if outer else (cwd, exported)
         elif names[0] == "cd":
             to = next((t for t in seg[1:] if not re.match(r"-.", t)), "~")
-            cwd = os.path.join(cwd, os.path.expanduser(os.path.expandvars(to))) if to != "-" and "$(" not in to else cwd
+            cwd = os.path.join(cwd, os.path.expanduser(os.path.expandvars(to))) if to != "-" and "$(" not in to and to[-1:] != "$" else cwd
         elif "gh" in names:
             args = seg[names.index("gh") + 1:]
             api = next((m for m in map(MERGE_API.fullmatch, args) if m), None)

@@ -268,6 +268,7 @@ HOME=$H/tree held repo-cd-home block "$T" 'cd "$HOME/frozen" && gh pr merge 7'
 held repo-braced-var block "$T" 'repo=frozen; gh api -X PUT "repos/chimera-defi/${repo}/pulls/7/merge"'
 held repo-coland-env block "$T" "COLAND_TEST=./tests/run.sh coland $H/tree/frozen main t1 lane/a --pr"
 held repo-cd-subst block "$H/tree/frozen" 'cd "$(git rev-parse --show-toplevel)" && gh pr merge 7'
+held repo-cd-subst-bare block "$H/tree/frozen" 'cd $(git rev-parse --show-toplevel) && gh pr merge 7'
 held repo-comment-lines block "$H/tree/frozen" $'# Don\'t squash\ngh pr merge 7 --merge\n# Don\'t delete the branch'
 held repo-cd-dashes block "$T" "cd -- $H/tree/frozen && gh pr merge 7"
 held repo-export-scope block "$H/tree/frozen" '(export GH_REPO=elsewhere/open; gh pr list); gh pr merge 7'
