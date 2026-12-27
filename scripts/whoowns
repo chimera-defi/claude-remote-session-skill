@@ -47,8 +47,8 @@ def asks():
         rows = json.loads(read(LEDGER + "/ASKS_OPEN.json"))
     except ValueError:
         return []
-    rows = [r["cells"] for r in rows if isinstance(r, dict) and r.get("open_status") and isinstance(r.get("cells"), list)]
-    return [(f"ASKS {c[0]}", str(c[3]).strip(), str(c[2])) for c in rows if len(c) > 3]
+    rows = [r["cells"] for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict) and r.get("open_status") and isinstance(r.get("cells"), list)]
+    return [(f"ASKS {c[0]}", str(c[3] or "").strip(), str(c[2])) for c in rows if len(c) > 3]
 
 
 def others(live):
@@ -94,7 +94,7 @@ def hint(to, sender, text):
     if not session(to) or not session(sender):
         return ""  # a shared mailbox, or a script reporting
     rows = asks()
-    cited = set(re.findall(r"\bASKS (\w+)", text))
+    cited = set(re.findall(r"\bASKS\s+#?(\w+)", text, re.I))
     hits = [r for r in rows if r[0][5:] in cited] or [d for score, _, d in rank(text, rows)[:3] if score >= 0.3]
     if not hits or not hits[0][1] or any(named(r[1], n) for r in hits for n in (to, sender)):
         return ""
@@ -140,10 +140,10 @@ def dups(hours, until):
     session = lambda n: re.search(r"-\d{4}[a-z]?$", n) or n.endswith(("-desk", "-owner")) or os.path.exists(f"{STATE}/{n}.env")
     msgs = []
     for frm, to, text in rows:
-        m = re.match(r"to=(\S+) outcome=(\S+) (?:part \d+/\d+ )?", text)
+        m = re.match(r"to=(\S+) outcome=(\S+) (?:part (\d+)/\d+ )?", text)
         if m:
-            if m[2] == "refused":
-                continue
+            if m[2] == "refused" or m[3] not in (None, "1"):
+                continue  # never arrived, or the rest of a long message already counted
             to, text = m[1], text[m.end():]
         text = re.sub(r"^/\S+: ", "", text)
         frm, to = (dated.get(n, n) for n in (frm.removeprefix("ah_"), to.removeprefix("ah_")))
@@ -156,7 +156,7 @@ def dups(hours, until):
     for m in msgs:
         for g in groups:
             both = m[3] & g[0][3]
-            if len(both) >= 5 and size(both) >= 0.5 * math.sqrt(size(m[3]) * size(g[0][3])):
+            if (len(both) >= 5 or m[3] == g[0][3]) and size(both) >= 0.5 * math.sqrt(size(m[3]) * size(g[0][3])):
                 if (m[1], m[0]) not in {x[:2] for x in g}:
                     g.append(m)
                 break

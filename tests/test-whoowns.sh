@@ -35,7 +35,7 @@ msg="The payment webhook drops the invoice total again, please fix the retries"
 hint() { BUS_SENDER=$1 "$W" --hint "$2" <<<"$3"; }
 "$C" spawn boss "$T/work" >/dev/null
 check "hint names the row and its owner" has "ASKS 42 (Payment webhook retries drop the invoice total) is owned by pay-owner, not a-owner" "$(hint boss a-owner "$msg")"
-check "a cited row number is enough" has "ASKS 41" "$(hint boss a-owner "ASKS 41: any news?")"
+check "a cited row number is enough" has "ASKS 41" "$(hint boss a-owner "asks #41: any news?")"
 check "no hint to the owner" test -z "$(hint boss pay-owner "$msg")"
 check "no hint to the owner's desk" test -z "$(hint boss pay-desk "$msg")"
 check "no hint when the owner writes" test -z "$(hint pay-owner a-owner "$msg")"
@@ -55,12 +55,13 @@ con = sqlite3.connect(sys.argv[1])
 con.execute("create table coordination_messages(sequence integer primary key, sender, recipient, summary, created_at)")
 t = "The payment webhook drops the invoice total again, please fix the retries"
 rows = [("boss", "a-owner", t), ("boss", "audit", "to=pay-owner outcome=delivered " + t), ("boss", "ah_pay-owner", t),
-        ("boss", "audit", "to=boss outcome=refused " + t), ("boss", "launcher-mail", t), ("some-timer", "pay-desk", t), ("a-owner", "boss", t),
+        ("boss", "audit", "to=boss outcome=refused " + t), ("boss", "launcher-mail", t), ("some-timer", "pay-desk", t), ("a-owner", "boss", t), ("a-owner", "pay-desk", t),
+        ("boss", "audit", "to=pay-owner outcome=delivered part 2/2 " + t),
         ("boss", "pay-desk", "Lunch menu for the office party on Friday, choose soup or salad")]
 con.executemany("insert into coordination_messages(sender, recipient, summary, created_at) values (?,?,?,'2026-01-02T10:00:00+00:00')", rows)
 con.execute("insert into coordination_messages(sender, recipient, summary, created_at) values ('boss','pay-desk',?,'2025-12-30T10:00:00+00:00')", (t,))
 con.commit()
 P
 out=$("$W" --dups 24 --until 2026-01-02T12:00:00+00:00)
-check "counts one topic to two sessions once; replies, refused sends, mailboxes, scripts and older mail do not count" has "5 messages, 1 topics to 2+ sessions, 1 extra copies (20.0%)" "$out"
+check "counts one topic to three sessions once, a forward included; replies, later parts, refused sends, mailboxes, scripts and older mail do not count" has "6 messages, 1 topics to 2+ sessions, 2 extra copies (33.3%)" "$out"
 exit $F
