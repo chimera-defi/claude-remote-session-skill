@@ -92,6 +92,18 @@ pin_note() { # NAME: "pinned by WHO ..." when a pin covers it, else 1. A pin fil
   done <"$CRSS_PINNED"
   return 1
 }
+pin_covers_without_own() { # NAME: still covered once NAME's own row is dropped; an unreadable pin file covers every name
+  local p
+  [ -e "$CRSS_PINNED" ] || return 1
+  [ -f "$CRSS_PINNED" ] && [ -r "$CRSS_PINNED" ] || return 0
+  while IFS=$'\t' read -r p _; do
+    [ "$p" = "$1" ] && continue
+    [[ $p =~ ^[a-z0-9] ]] || continue
+    # shellcheck disable=SC2053 # p may be PREFIX*
+    [[ $1 == $p ]] && return 0
+  done <"$CRSS_PINNED"
+  return 1
+}
 need() { valid_name "$1" || die "bad name: '$1'"; env_ok "$1" || die "no such session: $1$(nosess_hint "$1")"; }
 known() { valid_name "$1" || { echo "crss: no such session: $1" >&2; return 2; }; env_ok "$1" || has_tmux "$1" || { echo "crss: no such session: $1$(nosess_hint "$1")" >&2; return 2; }; } # also ah_* sessions without an env file
 # One env file is edited by more than one crss at a time: the pane's sid poller rewrites SID= every
@@ -1324,7 +1336,8 @@ cmd_reap() {
   if [[ $n == /* ]]; then reap_path "$n" || true; return 0; fi
   if swarm_only "$n"; then swarm_cli reap "$n" --why "$why"; return; fi
   load "$n"
-  if [ -z "$unpin" ] && p=$(pin_note "$n"); then die "$n: not reaped: $p, or crss reap $n --unpin"; fi # --force does not skip it
+  p=$(pin_note "$n") || p=''
+  if [ -n "$p" ] && { [ -z "$unpin" ] || pin_covers_without_own "$n"; }; then die "$n: not reaped: $p, or crss reap $n --unpin"; fi # --force does not skip it
   if working "$n" && [ -z "$force" ]; then die "$n is busy (use --force)"; fi
   reap_session "$n" || return 0 # kept is not an error: reap again later
   echo "$n: reaped"
