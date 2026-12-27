@@ -47,12 +47,14 @@ def searched(part, piped):
     except ValueError:
         words = part.split()
     tool, words = (words or [""])[0].split("/")[-1], words[1:]
+    if tool == "git" and words and words[0] == "grep":
+        tool, words = "git grep", words[1:]
     if tool == "find":
         while words and re.fullmatch(r"-[HLP]|-O\d", words[0]):
             words = words[1:]
         n = next((i for i, w in enumerate(words) if w[:1] in ("-", "(", "!")), len(words))
         return words[:n] or ["."]
-    if tool not in ("rg", "grep", "egrep", "fgrep", "rgrep") or tool not in ("rg", "rgrep") and not any(
+    if tool not in ("rg", "grep", "egrep", "fgrep", "rgrep", "ack", "ag", "git grep") or tool not in ("rg", "rgrep", "ack", "ag", "git grep") and not any(
             re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*|--(dereference-)?recursive", w) for w in words):
         return []
     args, named = [], False
