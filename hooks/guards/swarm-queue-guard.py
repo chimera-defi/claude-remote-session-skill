@@ -95,7 +95,7 @@ def main():
     name, args = tool(p)
     if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         fp = args.get("file_path") or args.get("path") or ""
-        if isinstance(fp, str) and QUEUE.search(fp):
+        if isinstance(fp, str) and (QUEUE.search(fp) or QUEUE.search(os.path.normpath(fp))):
             deny(MSG)
         return
     cmd = shell_cmd(p)

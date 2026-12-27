@@ -21,15 +21,14 @@ as_root() {
 
 apt() { as_root env DEBIAN_FRONTEND=noninteractive "$APT_GET" "$@"; }
 
-mapfile -t packages < <(grep -vE '^[[:space:]]*(#|$)' "$ROOT/deps/apt.txt")
-trimmed=()
-for p in "${packages[@]}"; do
-  p="${p#"${p%%[![:space:]]*}"}"
-  p="${p%"${p##*[![:space:]]}"}"
-  [[ -n $p && $p != \#* ]] || continue
-  trimmed+=("$p")
-done
-packages=("${trimmed[@]}")
+packages=()
+while IFS= read -r line || [[ -n $line ]]; do
+  read -r -a words <<< "${line%$'\r'}"
+  for p in "${words[@]}"; do
+    [[ $p == \#* ]] && break
+    [[ -n $p ]] && packages+=("$p")
+  done
+done < <(grep -vE '^[[:space:]]*(#|$)' "$ROOT/deps/apt.txt")
 if [[ ${#packages[@]} -eq 0 ]]; then
   echo "install-deps: no packages in $ROOT/deps/apt.txt" >&2
   exit 1

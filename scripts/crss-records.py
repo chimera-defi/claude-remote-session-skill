@@ -70,6 +70,9 @@ def records():
             os.kill(int(pid), 0)
         except (OSError, OverflowError):  # OverflowError: too large for a C long
             continue
+        # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
+        if j.get("procStart") not in (None, "") and str(j["procStart"]) != started(pid):
+            continue
         yield pid, j
 
 
@@ -93,9 +96,6 @@ def cmd_live_sid(sid, wt=""):
         same = bool(sid) and j.get("sessionId") == sid
         inside = bool(wt) and isinstance(cwd, str) and (os.path.realpath(cwd) + "/").startswith(wt)
         if not same and not inside:
-            continue
-        # a record left by an unclean stop may name a pid since reused: when it has procStart, it must match
-        if j.get("procStart") not in (None, "") and str(j["procStart"]) != started(pid):
             continue
         print(pid)
         return

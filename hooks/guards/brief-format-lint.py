@@ -6,7 +6,7 @@ import shlex
 import stat
 from _hook import command, deny, payload, tool
 
-SEPARATORS = (";", "&&", "||", "|", "&", "(", ")")
+SEPARATORS = (";", "&&", "||", "|", "&", "(", ")", "\n")
 STDIN_PATHS = ("/dev/stdin", "/dev/fd/0", "/proc/self/fd/0", "/proc/self/fd/stdin")
 VALUE_OPTIONS = {"--repo", "--task", "--lane", "--where", "--run", "--model", "--id", "--by"}
 
@@ -57,8 +57,9 @@ def read_brief(name, args, cwd):
         # '#' inside a word is part of the filename; the second pass is for a quote inside a real comment
         for commenters in ("", "#"):
             try:
-                lex = shlex.shlex(command(args), posix=True, punctuation_chars=True)
+                lex = shlex.shlex(command(args), posix=True, punctuation_chars="();<>|&\n")
                 lex.whitespace_split = True
+                lex.whitespace = " \t\r"
                 lex.commenters = commenters
                 toks = list(lex)
                 break

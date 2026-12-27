@@ -53,4 +53,23 @@ awk '
   /^apt-get install -y .*gh$/ { if (n < 2) bad=1; seen=1 }
   END { exit !(seen && !bad) }
 ' "$log" || fail "gh installed before repo index update"
+
+# deps/apt.txt is whitespace-separated (deps/README uses xargs): padded lines and
+# multiple packages on one line must reach apt-get as separate trimmed arguments.
+mkdir -p "$TMP/proj/scripts" "$TMP/proj/deps"
+cp "$ROOT/scripts/install-deps.sh" "$TMP/proj/scripts/install-deps.sh"
+printf '  tmux jq \r\n' > "$TMP/proj/deps/apt.txt"
+cat > "$S/apt-get" <<'EOS'
+#!/usr/bin/env bash
+printf 'apt-get' >> "$LOG2"
+for a in "$@"; do printf ' <%s>' "$a" >> "$LOG2"; done
+printf '\n' >> "$LOG2"
+EOS
+chmod +x "$S/apt-get"
+LOG2="$TMP/log2" LOG="$TMP/log" PATH="$S" \
+  CRSS_DEPS_ROOT_CMD="$S/root" \
+  CRSS_DEPS_GH_KEYRING="$TMP/keyrings/githubcli-archive-keyring.gpg" \
+  CRSS_DEPS_GH_SOURCES="$TMP/sources/github-cli.list" \
+  bash "$TMP/proj/scripts/install-deps.sh" > "$TMP/out2" 2> "$TMP/err2"
+grep -qx 'apt-get <install> <-y> <tmux> <jq>' "$TMP/log2" || fail "whitespace-separated package line not split into arguments"
 echo "ok install-deps"
