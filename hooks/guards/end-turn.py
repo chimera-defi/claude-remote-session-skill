@@ -457,7 +457,7 @@ def main():
                 why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay" % ("; ".join("%s %s" % x for x in ps[:8]), " ".join(p for p, _ in ps[:8])))
         why += part(lambda: keep_going(cfg, sess, h.get("session_id")), [])
         if not (headless or waiting or OPWAIT.search(msg)) and part(lambda: wants_options(full), False):
-            why.append("your message leaves something open: unless it is on the ask list (spend, credentials/wallets, broker orders, force-push, deleting others' unlanded work, posting outside own repos, shared bus deploys), a new gate or a held message, start or queue it now and say what you decided; if it is, give numbered reply options, recommended first")
+            why.append("your message leaves something open: unless it is on the ask list (spend, credentials/wallets, broker orders, force-push, deleting others' unlanded work, posting outside own repos, shared bus deploys), a new gate, a held message or a choice the user asked to make, start or queue it now and say what you decided; if it is, give numbered reply options, recommended first")
         block(ps, sess, footer)
     except Exception:
         pass  # never break a session's stop
