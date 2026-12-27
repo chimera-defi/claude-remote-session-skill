@@ -11,7 +11,8 @@ DONE = re.compile(r"^[\s>*_-]*(cleaned up:|kept running:|waiting on (the )?(oper
 OPWAIT = re.compile(r"^(?:[^\S\n]|[>*_-])*waiting on (the )?(operator|user)\b", re.I | re.M)  # a DONE-style wait line: a form or signature is half filled
 QUOTED = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''', re.S)
 BGCMD = re.compile(r"\bcrss spawn\b|\bcodex exec\b|\bagy\b|\bnohup\b|\bsetsid\b|(?<![&<>|])&(?![&>])")
-BRANCH = re.compile(r"\bgit(?:\s+-C\s+(\S+))?\s+(?:switch\s+-c|checkout\s+-b|branch)\s+([^\s-]\S*)")
+ARG = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\S+)"""
+BRANCH = re.compile(r"\bgit(?:\s+-C\s+(" + ARG + r"))?\s+(?:switch\s+-c|checkout\s+-b|branch)\s+(" + ARG + r")")
 TMPB = re.compile(r"(?<![a-z])(tmp|temp|scratch|wip|throwaway)(?![a-z])", re.I)
 SCRATCH = re.compile(r"^(tmp|temp|scratch)[-_.]|\.(tmp|temp|bak|orig|rej|swp)$|~$", re.I)  # prefix or suffix only: review 12-14 found word matches on real notes
 CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell", "chrome-headless-shell"}
@@ -180,6 +181,13 @@ def turn_uses(h, tail=4 << 20):
 def command(b):
     return (b.get("input") or {}).get("command") or ""
 
+def word(raw):
+    try:
+        p = shlex.split(raw)
+        return p[0] if len(p) == 1 else raw
+    except ValueError:
+        return raw
+
 def worked(uses, failed):
     bg = lambda b: (b.get("input") or {}).get("run_in_background")
     return any(b.get("name") in ("Edit", "Write", "NotebookEdit") or (b.get("name") == "Bash" and (bg(b) or BGCMD.search(QUOTED.sub(" ", command(b))))) or (b.get("name") == "Agent" and bg(b)) for b in uses if b.get("id") not in failed)
@@ -207,7 +215,15 @@ def contract(h, msg, turn):
                     left.append("rm " + shlex.quote(fp))
                 if b.get("name") != "Bash":
                     continue
-                for d, n in BRANCH.findall(QUOTED.sub("Q", command(b))):
+                cmd = command(b)
+                quoted = [(m.start(), m.end()) for m in QUOTED.finditer(cmd)]
+                for m in BRANCH.finditer(cmd):
+                    if any(a <= m.start() < z for a, z in quoted):
+                        continue
+                    d = word(m.group(1)) if m.group(1) else ""
+                    n = word(m.group(2))
+                    if n.startswith("-"):
+                        continue
                     d = os.path.abspath(os.path.join(h.get("cwd") or "/", d))
                     if TMPB.search(n) and git(d, "rev-parse", "--verify", "-q", "refs/heads/" + n):
                         k = git(d, "rev-list", "--count", n, "--not", "--remotes")

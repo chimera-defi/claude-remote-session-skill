@@ -117,6 +117,7 @@ branch_error | chk failed-branch quiet x
   result created false
 } | chk successful-branch block "branch -d wip-y"
 { echo "$U"; use Bash "{\"command\":\"git -C $R branch wip-x\"}"; } | chk branch-C block "branch -d wip-x" "ok\ncleaned up: none"
+{ echo "$U"; use Bash "{\"command\":\"git -C \\\"$R\\\" branch wip-x\"}"; } | chk quoted-C-dir block "branch -d wip-x" "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git checkout -b feature/login"}'; } | chk feature-branch quiet x "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git branch -D wip-x"}'; } | chk delete-flag quiet x "ok\ncleaned up: none"
 { echo "$U"; use Bash '{"command":"git switch -c wip-gone"}'; } | chk branch-missing quiet x "ok\ncleaned up: none"
