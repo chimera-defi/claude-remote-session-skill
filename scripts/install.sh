@@ -108,7 +108,8 @@ cmd_link() {  # .claude/commands/create-session.md symlink
   src=$ROOT/$rel
   # a linked worktree can be removed right after the install: link to the main checkout's copy instead
   common=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
-  if [[ $common == */.git && -f ${common%/.git}/$rel ]]; then src=${common%/.git}/$rel; fi
+  if [[ $common == */.git ]]; then src=${common%/.git}/$rel; fi
+  if [[ ! -f $src ]]; then printf 'SKIP commands/create-session.md: not in the main checkout, pull it first\n'; return; fi
   if [[ -d $dst && ! -L $dst ]]; then
     echo "install: $dst is a directory; refusing to link into it" >&2
     exit 2

@@ -31,6 +31,10 @@ fi
 git clone -q "$ROOT" "$TMP/repo"; git -C "$TMP/repo" worktree add -q --detach "$TMP/wt" HEAD
 cp "$ROOT/scripts/install.sh" "$TMP/wt/scripts/install.sh"
 for n in 1 2; do CRSS_CLAUDE_DIR="$TMP/claude-wt" bash "$TMP/wt/scripts/install.sh" --apply > "$TMP/wt$n"; done
+mv "$TMP/repo/.claude/commands/create-session.md" "$TMP/held"
+CRSS_CLAUDE_DIR="$TMP/claude-no" bash "$TMP/wt/scripts/install.sh" --apply > "$TMP/wt3"
+grep -q '^SKIP commands/create-session.md' "$TMP/wt3" && [[ ! -L $TMP/claude-no/commands/create-session.md ]] || fail "no link into a worktree when the main checkout lacks the file"
+mv "$TMP/held" "$TMP/repo/.claude/commands/create-session.md"
 git -C "$TMP/repo" worktree remove --force "$TMP/wt"
 [[ $(readlink "$TMP/claude-wt/commands/create-session.md") == "$(cd "$TMP/repo" && pwd -P)/.claude/commands/create-session.md" ]] || fail "link from a worktree goes to the main checkout"
 grep -q '^same commands/create-session.md' "$TMP/wt2" || fail "second apply from a worktree is clean"
