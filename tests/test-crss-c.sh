@@ -42,6 +42,7 @@ git -C "$T/repo" merge -q --no-ff -m merged session/r3
 git -C "$T/repo" push -q origin main
 "$C" spawn r3 "$T/repo" --worktree >/dev/null
 check "spawn --worktree: reuses a branch already merged into origin/main" bash -c "[ -d '$(wt r3)' ] && [ \"\$(git -C '$(wt r3)' rev-parse --abbrev-ref HEAD)\" = session/r3 ]"
+check "spawn --worktree: a reused merged branch starts at origin/main" [ "$(git -C "$(wt r3)" rev-parse HEAD)" = "$(git -C "$T/repo" rev-parse origin/main)" ]
 "$C" spawn r4 "$T/repo" --worktree >/dev/null; git -C "$(wt r4)" commit -q --allow-empty -m unmerged
 "$C" reap r4 >/dev/null
 out=$("$C" spawn r4 "$T/repo" --worktree 2>&1); rc=$?

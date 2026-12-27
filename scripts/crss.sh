@@ -451,9 +451,12 @@ cmd_spawn() {
           die "worktree $wtp exists but is not on session/$n; move it aside first"
         [ "$(git -C "$wtp" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)" ] ||
           die "worktree $wtp belongs to another repository; move it aside first"
+        [ "$(git -C "$wtp" rev-parse HEAD)" = "$(git -C "$dir" rev-parse "$base")" ] ||
+          [ -n "$(git -C "$wtp" status --porcelain --untracked-files=no 2>/dev/null)" ] ||
+          git -C "$wtp" reset -q --hard "$base" || die "cannot move session/$n to $base"
       else
         [ ! -e "$wtp" ] || die "worktree $wtp already exists; move it aside first"
-        git -C "$dir" worktree add -q "$wtp" "session/$n" ||
+        git -C "$dir" worktree add -q -B "session/$n" "$wtp" "$base" ||
           die "cannot check session/$n out at $wtp; free the branch or move it aside first"
       fi
     else
