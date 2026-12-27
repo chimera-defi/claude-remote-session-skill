@@ -35,7 +35,7 @@ def expand(path):
 
 
 def roots_of(base):
-    """The folders a commit message file may live in: the command's cwd, its repository, and $HOME."""
+    """The folders a commit message file may live in: the command's cwd, its repository, $HOME and the temp folders."""
     roots = [os.path.realpath(base)]
     try:
         top = subprocess.run(["git", "-C", base, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5)
@@ -43,8 +43,8 @@ def roots_of(base):
             roots.append(os.path.realpath(top.stdout.strip()))
     except (OSError, subprocess.SubprocessError):
         pass
-    home = os.path.realpath(os.path.expanduser("~"))
-    roots.append(home)
+    roots.append(os.path.realpath(os.path.expanduser("~")))
+    roots += [os.path.realpath(v) for v in ["/tmp"] + [os.environ.get(k) for k in ("TMPDIR", "TMP", "TEMP")] if v]
     return roots
 
 

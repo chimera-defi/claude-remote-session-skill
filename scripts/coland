@@ -16,7 +16,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -198,14 +197,8 @@ def main(argv=None):
         cmd = test_cmd(repo, a.test)
         tail = "skipped (no test)"
         if cmd:
-            argv = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
-            extra = {}
-            while argv and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", argv[0]):
-                k, v = argv.pop(0).split("=", 1)
-                extra[k] = v
             try:
-                t = subprocess.run(argv, shell=False, cwd=str(wt), capture_output=True, text=True, timeout=1800,
-                                   env={**os.environ, **extra} if extra else None)
+                t = subprocess.run(cmd, shell=True, cwd=str(wt), capture_output=True, text=True, timeout=1800)
             except (subprocess.SubprocessError, OSError) as e:
                 raise RuntimeError(f"test `{cmd}` failed: {e}")
             out = (t.stdout + t.stderr).strip().splitlines()
