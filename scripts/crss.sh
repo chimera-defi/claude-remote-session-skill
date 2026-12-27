@@ -733,12 +733,12 @@ cmd_peek() { # exit 2 when there is no such session
 cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
   local n=${1:-} k=${2:-3} f='' msg h orig=("$@")
   if [ "$*" = --push ]; then case ${CRSS_SUGGEST:-0} in haiku | codex) (suggest_push) >/dev/null 2>&1 || true ;; esac; return 0; fi
+  if swarm_only "$n"; then swarm_cli suggest "${orig[@]}"; return; fi
   case ${CRSS_SUGGEST:-0} in
     haiku | codex) ;;
     0) echo "crss: suggest is off: set CRSS_SUGGEST=haiku (or codex) in $cfg" >&2; return 2 ;;
     *) echo "crss: bad CRSS_SUGGEST: $CRSS_SUGGEST (haiku, codex or 0)" >&2; return 2 ;;
   esac
-  if swarm_only "$n"; then swarm_cli suggest "${orig[@]}"; return; fi
   h=$(helper suggest-next); [ -n "$h" ] || die "suggest-next not found beside $SELF: run scripts/install.sh --apply"
   [ "$*" != --check ] || return 0
   [[ $# -ge 1 && $# -le 2 && $k =~ ^[123]$ ]] || { echo "crss: usage: crss suggest NAME [1|2|3] | --check" >&2; return 2; }
