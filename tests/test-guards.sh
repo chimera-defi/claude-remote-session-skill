@@ -194,6 +194,10 @@ run repo-bare block private-repo-guard.py "$(jcmd 'gh repo create org/name')"
 run repo-public block private-repo-guard.py "$(jcmd 'gh repo create --public org/name')"
 run repo-private allow private-repo-guard.py "$(jcmd 'gh repo create --private org/name')"
 run repo-view allow private-repo-guard.py "$(jcmd 'gh pr view 1')"
+run repo-api-field block private-repo-guard.py "$(jcmd 'gh api user/repos -f name=test')"
+run repo-api-hash block private-repo-guard.py "$(jcmd 'gh api user/repos -H X-Tag:a#b -f name=test')"
+run repo-api-hash-get allow private-repo-guard.py "$(jcmd 'gh api user/repos -f q=a#b -X GET')"
+run repo-api-comment allow private-repo-guard.py "$(jcmd 'gh api user/repos # -f name=test')"
 
 # private-repo-guard: a merge honours landing.hold (stand-in hold reader; SWARM_REAL=dir runs the real one)
 H=$T/hold; mkdir -p "$H/bin" "$H/swarm/current/src/swarm/core/landing" "$H/tree"

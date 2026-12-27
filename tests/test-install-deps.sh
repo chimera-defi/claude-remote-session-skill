@@ -58,7 +58,7 @@ awk '
 # multiple packages on one line must reach apt-get as separate trimmed arguments.
 mkdir -p "$TMP/proj/scripts" "$TMP/proj/deps"
 cp "$ROOT/scripts/install-deps.sh" "$TMP/proj/scripts/install-deps.sh"
-printf '  tmux jq \n' > "$TMP/proj/deps/apt.txt"
+printf '  tmux jq \r\n' > "$TMP/proj/deps/apt.txt"
 cat > "$S/apt-get" <<'EOS'
 #!/usr/bin/env bash
 printf 'apt-get' >> "$LOG2"

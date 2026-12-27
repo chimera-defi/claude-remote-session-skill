@@ -255,9 +255,10 @@ def main():
         rest = m.group(1)
         # gh api defaults to POST when given fields or a request body.
         try:
-            args = shlex.split(rest, comments=True)
+            args = shlex.split(rest)
         except ValueError:
             args = rest.split()
+        args = args[:next((i for i, t in enumerate(args) if t.startswith("#")), len(args))]  # a comment, not a#b
         post = any(t.startswith(("-f", "-F", "--field=", "--raw-field=", "--input="))
                    or t in ("--field", "--raw-field", "--input") for t in args)
         for i, t in enumerate(args):

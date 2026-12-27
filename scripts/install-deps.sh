@@ -23,7 +23,7 @@ apt() { as_root env DEBIAN_FRONTEND=noninteractive "$APT_GET" "$@"; }
 
 packages=()
 while IFS= read -r line || [[ -n $line ]]; do
-  read -r -a words <<< "$line"
+  read -r -a words <<< "${line%$'\r'}"
   for p in "${words[@]}"; do
     [[ $p == \#* ]] && break
     [[ -n $p ]] && packages+=("$p")
