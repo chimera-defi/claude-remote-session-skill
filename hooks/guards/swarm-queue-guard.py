@@ -3,7 +3,7 @@
 import os
 import re
 import shlex
-from _hook import HEREDOC, deny, payload, shell_cmd, tool
+from _hook import deny, drop_heredocs, payload, shell_cmd, tool
 
 QUEUE = re.compile(
     r"(?:\.sessions/launcher-ledger/swarm/queue|(?:^|[\s'\"=:/])swarm/queue)(?:/|\b)"
@@ -15,36 +15,7 @@ REDIR = re.compile(r"(?:>>?|\btee(?:\s+-a)?)\s*['\"]?[^\s;&|]*queue")
 WRITE_OPEN = re.compile(r"\bopen\s*\([^\n;]*queue[^\n;]*['\"](?:w|a|wb|ab)['\"]")
 COPY = re.compile(r"\b(?:cp|mv|install|touch|truncate|ln)\b([^\n;&|]*)")
 REDIRECTION = re.compile(r"\d*>&[\d-]|(?:&|\d*)(?:>>?|<)\s*[^\s;&|<>]+")
-# a heredoc that one of these can read may be executed
-SHELL_WORD = re.compile(r"\b(?:bash|sh|zsh|dash|su|ssh|tmux|watch|eval|xargs|source)\b")
-QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 MSG = "queue swarm work with `swarm add FILE`; caps belong to the fleet's swarm queue (no direct opencode run or hand-written queue files)"
-
-
-def drop_heredocs(cmd):
-    """The command without the heredoc bodies that nothing in their segment can execute."""
-    lines = cmd.split("\n")
-    last = {line.strip(): n for n, line in enumerate(lines)}
-    out, n, head = [], 0, ""  # head: earlier lines of a still-open quote
-    while n < len(lines):
-        line, n = lines[n], n + 1
-        out.append(line)
-        text = head + line
-        # separators inside quotes do not end a segment
-        masked = QUOTED.sub(lambda m: "_" * len(m[0]), text)
-        head = text + "\n" if "'" in masked or '"' in masked else ""
-        for h in HEREDOC.finditer(line):
-            quote, word = h.groups()
-            if last.get(word, -1) < n:
-                continue
-            end = next(i for i in range(n, len(lines)) if lines[i].strip() == word)
-            start = max([s.end() for s in re.finditer(r";|&&|\|\|", masked[:len(text) - len(line) + h.start()])], default=0)
-            body = "\n".join(lines[n:end])
-            # an unquoted delimiter lets the shell run substitutions in the body
-            if SHELL_WORD.search(text[start:]) or (not quote and ("$(" in body or "`" in body)):
-                out += lines[n:end + 1]
-            n = end + 1
-    return "\n".join(out)
 
 
 def runs_opencode(cmd, depth=0, executed=False):
