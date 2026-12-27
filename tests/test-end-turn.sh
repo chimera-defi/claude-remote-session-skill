@@ -89,10 +89,12 @@ user >"$T/t.jsonl"
 proc() { mkdir -p "$T/proc/$1"; printf '%s (%s) S %s 0\n' "$1" "$3" "$2" >"$T/proc/$1/stat"; echo "$3" >"$T/proc/$1/comm"; printf "$4" >"$T/proc/$1/cmdline"; }
 rows='echo "31 $END_TURN_SESSION row"'
 own() { rm -rf "$T/state"; out=$(env -u END_TURN_SESSION AH_SESSION=ah_me CLAUDE_PID=900 END_TURN_ROWS="$rows" bash -c "$(declare -f run); T='$T' H='$H'; run \"\$1\"" _ "$1"); }
-proc 900 1 claude 'claude\0'; own x; has own-pane "31 me row"
+proc 900 1 claude 'claude\0'; own x; has own-pane "31 me row"; hasnt pane-short-retry "full final answer"
 proc 900 800 claude 'claude\0'; proc 800 1 claude 'claude\0'; own x; quiet nested-claude
 proc 900 1 claude 'claude\0-p\0'; own x; quiet headless-rows
 own "Should I merge?"; quiet headless-options
+# a -p run prints only its last message: a block there asks for the whole answer again
+END_TURN_LINT="$block" own x; has headless-full-answer "full final answer again"
 rm -rf "$T/proc/900" "$T/proc/800"
 # out of time: what was already found is still emitted
 mkdir -p "$T/proc/77"; mkfifo "$T/proc/77/stat"
