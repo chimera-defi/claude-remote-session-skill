@@ -17,7 +17,7 @@ def usage(code=2):
 
 def parse_limit(v):
     try:
-        if not re.fullmatch(r"\d+", v):
+        if not re.fullmatch(r"[0-9]+", v):
             return None
         return int(v)
     except ValueError:
