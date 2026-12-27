@@ -11,7 +11,7 @@ file on the fix tree. No source or test files were changed.
 - Test file: `tests/test-chrome-tabs-stop.sh`
 - Command: `bash tests/test-chrome-tabs-stop.sh`
 - Failing test: `gone-close-quoted`
-- Source: `hooks/chrome-tabs-stop.py:66-69`
+- Source: `hooks/guards/end-turn.py (tabs)`
 
 A failed close-tab call whose error content is structured rather than a plain
 string is not recognized as the "tab already gone" error, so the Stop hook still
@@ -24,7 +24,7 @@ blocks even though the tab is closed.
 - Test file: `tests/test-chrome-tabs-stop.sh`
 - Command: `bash tests/test-chrome-tabs-stop.sh`
 - Failing tests: `failed-create`, `failed-navigate`, `failed-close`
-- Source: `hooks/chrome-tabs-stop.py:51-79, 86, 109`
+- Source: `hooks/guards/end-turn.py (tabs)`
 
 Failed Chrome tool calls in the transcript are treated the same as successful
 ones: a failed create/navigate can leave the hook blocking, and a failed close

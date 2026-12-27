@@ -3,7 +3,8 @@
 set -u
 # shellcheck disable=SC1090,SC1091
 . "$(dirname "$0")/lib/no-live-model.sh"
-H="$(cd "$(dirname "$0")/.." && pwd)/hooks/chrome-tabs-stop.py"
+H="$(cd "$(dirname "$0")/.." && pwd)/hooks/guards/end-turn.py"
+export END_TURN_CONFIG=/dev/null END_TURN_SESSION=
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export CRSS_PROC_ROOT="$T/proc" CLAUDE_PID=10; mkdir -p "$T/proc"
 mk() { # pid ppid comm tag(me|other|-) argv...
@@ -36,6 +37,9 @@ mk 53 50 chrome-headless-shell me chrome-headless-shell --headless; chk shell-ma
 mk 60 1 chrome - "chrome --headless=new --no-first-run"; mk 61 60 cat me cat; chk orphan-chrome block 60  # one-string argv, as live Chrome shows it
 mk 62 60 chrome - "chrome --type=renderer --lang=en";                          chk joined-helper-not-charged block 60
 mk 61 60 cat other cat;                                   chk orphan-chrome-other quiet
+mk 80 1 node me node x.js; mk 81 80 chrome other chrome --headless; chk foreign-chrome quiet; rm -rf "$T/proc/80" "$T/proc/81"
+# a nested claude inherits our tag; its own shell is foreign: its Chrome is not ours to kill
+mk 82 1 claude me claude --resume; mk 83 82 bash other bash; mk 84 83 chrome - chrome --headless; chk nested-claude-chrome quiet; rm -rf "$T/proc/82" "$T/proc/83" "$T/proc/84"
 rm -rf "$T/proc/50" "$T/proc/51" "$T/proc/60" "$T/proc/61" "$T/proc/62"; mk 20 1 python3 me python3 -m http.server 8765
 chk keep quiet x "The render is kept running on purpose until 06:00Z."
 chk stopped-block block 20 "Done. I stopped the server; nothing is running."

@@ -34,7 +34,7 @@ if (( apply )) && [[ ${CRSS_INSTALL_ANY_REF:-0} != 1 ]]; then
     exit 3
   fi
 fi
-differs=0 units_changed=0 guards_refused=0
+differs=0 units_changed=0 guards_refused=0 stamp=$(date +%Y%m%d-%H%M%S)
 one() {  # source target mode
   local src=$1 dst=$2 mode=$3 name=${2##*/} curmode=''
   if [[ -d $dst && ! -L $dst ]]; then
@@ -59,29 +59,43 @@ one() {  # source target mode
   fi
   return 0
 }
-guards() {  # update a live guard only when its content is a version this repo had; anything else is somebody's own patch
-  local src=$ROOT/hooks/guards dst=$CLAUDE_DIR/hooks/guards f n base past bk verb=UPDATE
-  bk=${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}/guards-backup/$(date +%Y%m%d-%H%M%S)
+# A live hook is replaced only when its content is a version this repo had; anything else is somebody's own patch.
+checked() {  # source target label repo-path...
+  local f=$1 dst=$2 label=$3 past bk base verb=UPDATE
+  shift 3
+  if cmp -s -- "$f" "$dst"; then printf 'same %s\n' "$label"; return; fi
+  bk=${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}/guards-backup/$stamp
   (( ! apply )) || verb=UPDATED
   base=$(git -C "$ROOT" rev-parse -q --verify origin/main) || base=HEAD
+  past=$(git -C "$ROOT" rev-list --objects "$base" -- "$@")
+  if ! grep -q "^$(git hash-object --no-filters -- "$dst") " <<<"$past"; then
+    printf 'LIVE-PATCH %s\n' "$label"; diff -u -- "$dst" "$f" || true; guards_refused=1; return
+  fi
+  printf '%s %s (backup %s)\n' "$verb" "$label" "$bk/${dst##*/}"
+  diff -u -- "$dst" "$f" || true
+  differs=1
+  if (( apply )); then
+    mkdir -p -- "$bk"; install -m "$(stat -Lc %a -- "$dst")" -- "$f" "$dst.new.$$"
+    # the backup is the live file itself where a hard link works, so an edit saved during this run is in it;
+    # the rename means no session ever runs a half-written guard
+    ln -L -- "$dst" "$bk/${dst##*/}" 2>/dev/null || cp -p -- "$dst" "$bk/${dst##*/}"
+    mv -f -- "$dst.new.$$" "$dst"
+  fi
+}
+guards() {
+  local src=$ROOT/hooks/guards dst=$CLAUDE_DIR/hooks/guards f n
+  local stop=$CLAUDE_DIR/hooks/end-turn/end-turn.py
+  # end-turn is the one Stop hook, in its own folder; its history includes the name it was moved from
+  if [[ -f $stop ]] && ! cmp -s -- "$src/end-turn.py" "$stop"; then
+    checked "$src/end-turn.py" "$stop" end-turn.py hooks/guards/end-turn.py hooks/chrome-tabs-stop.py
+  else
+    one "$src/end-turn.py" "$stop" 755
+  fi
   for f in "$src"/*.py; do
     n=${f##*/}
+    [[ $n != end-turn.py ]] || continue
     if [[ ! -e $dst/$n ]]; then printf 'ABSENT guards/%s\n' "$n"; continue; fi
-    if cmp -s -- "$f" "$dst/$n"; then printf 'same guards/%s\n' "$n"; continue; fi
-    past=$(git -C "$ROOT" rev-list --objects "$base" -- "hooks/guards/$n")
-    if ! grep -q "^$(git hash-object --no-filters -- "$dst/$n") " <<<"$past"; then
-      printf 'LIVE-PATCH guards/%s\n' "$n"; diff -u -- "$dst/$n" "$f" || true; guards_refused=1; continue
-    fi
-    printf '%s guards/%s (backup %s)\n' "$verb" "$n" "$bk/$n"
-    diff -u -- "$dst/$n" "$f" || true
-    differs=1
-    if (( apply )); then
-      mkdir -p -- "$bk"; install -m "$(stat -Lc %a -- "$dst/$n")" -- "$f" "$dst/$n.new.$$"
-      # the backup is the live file itself where a hard link works, so an edit saved during this run is in it;
-      # the rename means no session ever runs a half-written guard
-      ln -L -- "$dst/$n" "$bk/$n" 2>/dev/null || cp -p -- "$dst/$n" "$bk/$n"
-      mv -f -- "$dst/$n.new.$$" "$dst/$n"
-    fi
+    checked "$f" "$dst/$n" "guards/$n" "hooks/guards/$n"
   done
   for f in "$dst"/*.py; do
     n=${f##*/}
@@ -134,7 +148,6 @@ one "$ROOT/scripts/cf2.py" "$BIN/cf2" 755
 one "$ROOT/scripts/owner-live" "$BIN/owner-live" 755
 one "$ROOT/scripts/whoowns" "$BIN/whoowns" 755
 one "$ROOT/scripts/asks.py" "$BIN/asks" 755
-one "$ROOT/hooks/chrome-tabs-stop.py" "$CLAUDE_DIR/hooks/chrome-tabs-stop/stop.py" 755
 shopt -s nullglob
 for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done
 for f in "$ROOT"/agents/*.md; do one "$f" "$CLAUDE_DIR/agents/${f##*/}" 644; done
