@@ -412,12 +412,14 @@ def wants_options(msg):
     return len(items) < 2 or all(DID.match(i) for i in items)
 
 def main():
-    why = []
+    why, headless = [], False
     def block(ps=(), sess="", footer=False):
         if why:
             reason = "; and ".join(why)
             if footer or ps:
                 reason += part(lambda: paste_ready(sess, ps), "")
+            if headless:  # only the last message is read: a short retry would replace the answer
+                reason += "; this is a -p run, so end by giving your full final answer again, with the fix"
             print(json.dumps({"decision": "block", "reason": reason}), flush=True)
     def late(*_):  # out of time: hand over what was found so far
         part(block)
