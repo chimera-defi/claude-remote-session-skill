@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """end-turn, the one Stop hook: at most one block per turn, listing every fix at once, so one retry satisfies it (stop_hook_active ends it). A failing part is skipped; any other error lets the turn end.
 Cleanup: Chrome tabs left open (more tabs_create_mcp than tabs_close_mcp calls, or a tab touched after the last close); servers/render workers/Chrome this session still owns (env CLAUDE_CODE_SESSION_ID in /proc/PID/environ, root override CRSS_PROC_ROOT; excused by a "kept running" line; MCP servers and the hook's ancestors are skipped); a turn that did work must end with "cleaned up:" or "kept running:", and its untracked scratch files and tmp/wip branches are named. A block for these adds paste-ready footer lines from this session's own processes and the crss sessions it started.
-Settings come from env or a JSON object at END_TURN_CONFIG (default ~/.config/crss/end-turn.json); a missing one skips its part. END_TURN_LINT: command fed the same stdin, printing a Stop block JSON (run with END_TURN_UNCHANGED=1 when the turn changed nothing and asked nothing). END_TURN_ROWS: command printing one open row per line, id first, that this session can move now; pushed once per distinct id set. END_TURN_STATE: state dir. END_TURN_SESSION: session name, else tmux.
+Settings come from env or a JSON object at END_TURN_CONFIG (default ~/.config/crss/end-turn.json); a missing one skips its part. END_TURN_LINT: command fed the same stdin, printing a Stop block JSON (run with END_TURN_UNCHANGED=1 when the turn changed nothing and asked nothing). END_TURN_ROWS: command printing one open row per line, id first, that this session can move now; pushed once per distinct id set. END_TURN_STATE: state dir. END_TURN_SESSION: session name, else tmux. END_TURN_ASK_LIST: what waits for the user's yes, named in the ask text.
 A closing question or choice to the user with no numbered options asks for them, even when it is the only finding."""
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
@@ -17,7 +17,8 @@ TMPB = re.compile(r"(?<![a-z])(tmp|temp|scratch|wip|throwaway)(?![a-z])", re.I)
 SCRATCH = re.compile(r"^(tmp|temp|scratch)[-_.]|\.(tmp|temp|bak|orig|rej|swp)$|~$", re.I)  # prefix or suffix only: review 12-14 found word matches on real notes
 CHROME = {"chrome", "chromium", "chromium-browser", "headless_shell", "chrome-headless-shell"}
 SCRIPT = re.compile(r"^(render|probe|live_check).*\.(js|mjs|cjs)$")
-KEYS = ("END_TURN_LINT", "END_TURN_ROWS", "END_TURN_STATE", "END_TURN_SESSION")
+KEYS = ("END_TURN_LINT", "END_TURN_ROWS", "END_TURN_STATE", "END_TURN_SESSION", "END_TURN_ASK_LIST")
+ASK_LIST = "spend, credentials, force-push, deleting others' work, posting in the user's name"  # what still waits for a yes
 ENDQ = re.compile(r"""\?[\s*_"')\]]*$""", re.M)
 NUMBERED = re.compile(r"^[^\S\n]*(?:[-*+>][^\S\n]+)?(?:\*\*)?\(?\d[.)](?:\*\*)?\s+(.*)")
 # foreground commands that change something: the turn is not a "changed nothing" one for the lint
@@ -473,7 +474,7 @@ def main():
                 why.append("still running from this session: %s; kill by PID (kill %s) before you finish, or say \"kept running\" and why if they must stay" % ("; ".join("%s %s" % x for x in ps[:8]), " ".join(p for p, _ in ps[:8])))
         why += part(lambda: keep_going(cfg, sess, h.get("session_id")), [])
         if not (headless or waiting or OPWAIT.search(msg)) and part(lambda: wants_options(full), False):
-            why.append("your message leaves something open: unless it is on the ask list (spend, credentials/wallets, broker orders, force-push, deleting others' unlanded work, posting outside own repos, shared bus deploys), a new gate, a held message or a choice the user asked to make, start or queue it now and say what you decided; if it is, give numbered reply options, recommended first")
+            why.append("your message leaves something open: unless it is on the ask list (%s), a new gate, a held message or a choice the user asked to make, start or queue it now and say what you decided; if it is, give numbered reply options, recommended first" % (cfg.get("END_TURN_ASK_LIST") or ASK_LIST))
         block(ps, sess, footer)
     except Exception:
         pass  # never break a session's stop
