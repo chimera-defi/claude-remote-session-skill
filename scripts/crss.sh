@@ -891,6 +891,13 @@ bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
   BUS_SENDER=${s:-crss} python3 "$helper" "$route" "$1" "${4:-refused}" "$3" <"$2" >/dev/null || return 0
 }
 
+owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has another owner; the send goes on either way
+  local s bin=${SELF%/*}/whoowns
+  [ -x "$bin" ] && [[ ! $(<"$2") =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] && ! watcher_send || return 0
+  s=$(session_name "${BUS_SENDER:-${CRSS_NAME:-$(caller)}}")
+  BUS_SENDER=$s CRSS_STATE=$CRSS_STATE timeout -k 1 3 "$bin" --hint "$1" <"$2" >&2 2>/dev/null || true
+}
+
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   local n=${1:-} argc=$# f='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline orig=("$@")
   if swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
@@ -947,7 +954,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
     return 2
   fi
-  acked() { bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; } # only once delivery is seen: an acked row is never re-delivered
+  acked() { bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; owner_hint "$n" "$tmp"; } # only once delivery is seen: an acked row is never re-delivered
   case $before in busy | shell) acked queued; echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }

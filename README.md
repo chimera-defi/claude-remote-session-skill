@@ -10,7 +10,7 @@ crash, restart or reboot. State is one env file per session in `~/.local/state/c
 run and isn't and compacts a big idle one once before its cache expires. It then retries the cleanup
 of sessions `crss reap` marked but kept, once idle over 7 days. The repo also ships a
 compatibility shim (`scripts/crss-compat.sh`), ledger row queries (`scripts/crss-ledger.py`), launcher and
-audit tools (`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/owner-live`, `scripts/reap-idle-report.sh`), a Stop hook
+audit tools (`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr-watch.py`, `scripts/cf2.py`, `scripts/owner-live`, `scripts/whoowns`, `scripts/reap-idle-report.sh`), a Stop hook
 (`hooks/`), systemd units and an example host overlay (`examples/`).
 
 ```bash

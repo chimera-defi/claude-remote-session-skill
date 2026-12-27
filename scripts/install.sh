@@ -132,6 +132,7 @@ one "$ROOT/scripts/pr-watch.py" "$BIN/crss-pr-watch" 755
 one "$ROOT/scripts/rook-report.py" "$BIN/rook-report" 755
 one "$ROOT/scripts/cf2.py" "$BIN/cf2" 755
 one "$ROOT/scripts/owner-live" "$BIN/owner-live" 755
+one "$ROOT/scripts/whoowns" "$BIN/whoowns" 755
 one "$ROOT/scripts/asks.py" "$BIN/asks" 755
 one "$ROOT/hooks/chrome-tabs-stop.py" "$CLAUDE_DIR/hooks/chrome-tabs-stop/stop.py" 755
 shopt -s nullglob
