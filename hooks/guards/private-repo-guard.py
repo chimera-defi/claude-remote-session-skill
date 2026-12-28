@@ -32,6 +32,29 @@ WRAPPER_VALUE_FLAGS = {
 WRAPPERS = frozenset(WRAPPER_VALUE_FLAGS) | {"builtin", "command", "nohup", "setsid", "rtk", "proxy"}
 
 
+def env_split(words, i):
+    """(split-string, index after it) for an env -S/--split-string option, including attached and clustered forms."""
+    t = words[i]
+    if t == "-S" or t == "--split-string":
+        return (words[i + 1] if i + 1 < len(words) else None), i + 2
+    if t.startswith("-S"):
+        return t[2:], i + 1
+    if t.startswith("--"):
+        opt, eq, val = t.partition("=")
+        if len(opt) >= 3 and "--split-string".startswith(opt):
+            return (val if eq else (words[i + 1] if i + 1 < len(words) else None)), (i + 1 if eq else i + 2)
+        return None
+    if t.startswith("-") and len(t) > 1:
+        for j, c in enumerate(t[1:], 1):
+            if c == "S":
+                if j + 1 < len(t):
+                    return t[j + 1:], i + 1
+                return (words[i + 1] if i + 1 < len(words) else None), i + 2
+            if c in "uC":
+                return None  # its value follows or is attached; either way no -S in this token
+    return None
+
+
 def command_index(words, found=None, depth=0):
     """Index of the command word after leading assignments and wrappers (with their options), or None."""
     i = 0
@@ -44,11 +67,14 @@ def command_index(words, found=None, depth=0):
             i += 1
             while i < len(words):
                 t = words[i]
-                if base == "env" and t in ("-S", "--split-string"):
-                    rest = words[i + 1:]
-                    if rest and found is not None:
-                        found.extend(create_arg_list(" ".join(rest), depth + 1, True))
-                    return None  # env splits the rest into one string and runs it
+                if base == "env":
+                    split = env_split(words, i)
+                    if split is not None:
+                        val, nxt = split
+                        rest = ([val] if val is not None else []) + words[nxt:]
+                        if rest and found is not None:
+                            found.extend(create_arg_list(" ".join(rest), depth + 1, True))
+                        return None  # env splits the rest into one string and runs it
                 if os.path.basename(t) in WRAPPERS:
                     break
                 if t.startswith("-"):

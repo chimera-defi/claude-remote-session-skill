@@ -404,6 +404,7 @@ def run(ref, body):
 assert not run("fakeorg/r#7", "agent-skills PR 7")
 assert not run("fakeorg/r#7", "push #7")
 assert not run("fakeorg/r#7", "https://github.com/fakeorg/repo/pull/7")
+assert not run("fakeorg/r#7", "[PR 7](https://github.com/fakeorg/repo/pull/7)")
 assert run("fakeorg/r#7", "ship PR 7")[0].startswith("possible: ASKS")
 assert run("fakeorg/r#7", "other PR 7")[0].startswith("possible: ASKS")
 assert run("fakeorg/r#7", "follow up #7 in r")[0].startswith("ASKS")
