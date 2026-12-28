@@ -16,14 +16,15 @@ ev = dict(hook_event_name="PermissionRequest", session_id="demo", cwd="/work",
 for cmd in ("bash -O extglob -c '/bin/+([r])m -f x'", "/bin/r[^g-i] -f x", "/bin/r[[.m.]] -f x",
             "/bin/r'[a-\\z]' -f x", "find . -exec $(echo r)m -f x \\;", "find . -exec sh -c 'r$@m -f x' \\;",
             "su -c \"$(echo r)m -f x\"", "time -p $(echo r)m -f x", "coproc $(echo r)m -f x",
-            "shopt -s expand_aliases\nalias x=$(printf r; printf m)\nx -rf ."):
+            "shopt -s expand_aliases\nalias x=$(printf r; printf m)\nx -rf .", "alias x=$(command -v rm); x -rf .",
+            "find . -name alias -exec $(printf r; printf m) {} \\;"):
     try:
         tg.prompt(dict(ev, tool_input={"command": cmd}))
     except ValueError:
         continue
     raise SystemExit("allowed: " + cmd)
 tg.prompt(dict(ev, tool_input={"command": "echo make test"}))
-for cmd in ("env ROOT=$(pwd) printenv ROOT", 'alias "$name"'):
+for cmd in ("env ROOT=$(pwd) printenv ROOT", 'alias "$name"', 'alias python="$(command -v python3)"', "alias ll='ls -l'"):
     tg.prompt(dict(ev, tool_input={"command": cmd}))
 PY
 
