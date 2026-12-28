@@ -299,7 +299,7 @@ def cmd_trust(folder):
     if common.endswith("/.git"):
         root, top = os.path.dirname(common), git("rev-parse", "--show-toplevel")
         # a .git file can name any repo: trust its root only if folder is in that repo or in a worktree it lists
-        known = [root] + [x[9:] for x in git("worktree", "list", "--porcelain").splitlines() if x.startswith("worktree ")]
+        known = [root] + [x[9:] for x in git("worktree", "list", "--porcelain").split("\n") if x.startswith("worktree ")]
         if top and os.path.realpath(top) in map(os.path.realpath, known):
             keys.add(root)
     for _ in range(6):

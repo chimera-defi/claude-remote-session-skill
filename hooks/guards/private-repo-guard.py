@@ -38,8 +38,8 @@ def command_index(words):
     while i < len(words):
         w = words[i]
         base = os.path.basename(w)
-        if base == "command" and words[i + 1:i + 2] in (["-v"], ["-V"]):
-            return None
+        if base == "command" and re.match(r"(?:-p )*-p*[vV]", " ".join(words[i + 1:i + 4])):
+            return None  # a lookup, runs nothing
         if base in WRAPPERS:
             i += 1
             while i < len(words):
