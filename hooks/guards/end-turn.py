@@ -3,7 +3,17 @@
 Cleanup: Chrome tabs left open (more tabs_create_mcp than tabs_close_mcp calls, or a tab touched after the last close); servers/render workers/Chrome this session still owns (env CLAUDE_CODE_SESSION_ID in /proc/PID/environ, root override CRSS_PROC_ROOT; excused by a "kept running" line; MCP servers and the hook's ancestors are skipped); a turn that did work must end with "cleaned up:" or "kept running:", and its untracked scratch files and tmp/wip branches are named. A block for these adds paste-ready footer lines from this session's own processes and the crss sessions it started.
 Settings come from env or a JSON object at END_TURN_CONFIG (default ~/.config/crss/end-turn.json); a missing one skips its part. END_TURN_LINT: command fed the same stdin, printing a Stop block JSON (run with END_TURN_UNCHANGED=1 when the turn changed nothing and asked nothing). END_TURN_ROWS: command printing one open row per line, id first, that this session can move now; pushed once per distinct id set. END_TURN_STATE: state dir. END_TURN_SESSION: session name, else tmux. END_TURN_ASK_LIST: what waits for the user's yes, named in the ask text.
 A closing question or choice to the user with no numbered options asks for them, even when it is the only finding."""
-import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
+import atexit, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
+_codex_tmp = None
+def _drop_codex_tmp():
+    global _codex_tmp
+    if _codex_tmp:
+        try:
+            os.unlink(_codex_tmp)
+        except OSError:
+            pass
+        _codex_tmp = None
+atexit.register(_drop_codex_tmp)
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 KEEP_NEG = re.compile(r"\b(?:no|not|nothing|never)\b[^.!?;\n,:]{0,80}\b(?:kept running|keep(?:s|ing)? (?:it |them )?running|running in the background|will be notified|until it (?:finishes|exits|completes))\b", re.I)
@@ -433,6 +443,95 @@ def wants_options(msg):
     items = [m.group(1) for m in map(NUMBERED.match, msg[-2500:].split("\n")) if m]
     return len(items) < 2 or all(DID.match(i) for i in items)
 
+def norm_text(b):
+    t = b.get("text") if isinstance(b, dict) else None
+    return t if isinstance(t, str) else ""
+
+def norm_blocks(content):
+    out = []
+    for b in content if isinstance(content, list) else []:
+        if not isinstance(b, dict):
+            continue
+        k = b.get("type")
+        if k in ("input_text", "output_text"):
+            out.append({"type": "text", "text": norm_text(b)})
+        elif k == "input_image":
+            out.append({"type": "image"})
+        else:
+            out.append({"type": k})
+    return out
+
+def norm(path):
+    """A Codex rollout JSONL (envelope records) read as a Claude transcript: same checks, Claude files untouched."""
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            head = f.read(65536)
+        first = head.split(b"\n", 1)[0]
+        try:
+            probe = json.loads(first)
+        except ValueError:
+            return None
+        if not isinstance(probe, dict) or not isinstance(probe.get("payload"), dict):
+            return None
+    except OSError:
+        return None
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix="end-turn-codex-", suffix=".jsonl")
+    status = {}
+    def emit(row):
+        os.write(fd, (json.dumps(row) + "\n").encode())
+    try:
+        with open(path, "rb") as f:
+            for raw in f:
+                try:
+                    r = json.loads(raw)
+                except ValueError:
+                    continue
+                py = r.get("payload") if isinstance(r, dict) else None
+                if not isinstance(py, dict):
+                    continue
+                k = py.get("type")
+                if k == "message":
+                    role = py.get("role")
+                    if role in ("assistant", "user", "developer"):
+                        emit({"type": role, "message": {"content": norm_blocks(py.get("content"))}})
+                elif k in ("custom_tool_call", "function_call"):
+                    cid = py.get("call_id") or py.get("id")
+                    status[cid] = py.get("status")
+                    inp = py.get("input")
+                    if k == "function_call":
+                        try:
+                            inp = json.loads(py.get("arguments")) if isinstance(py.get("arguments"), str) else py.get("arguments")
+                        except ValueError:
+                            inp = {}
+                    if not isinstance(inp, dict):
+                        inp = {}
+                    emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": cid or py.get("id"), "name": py.get("name"), "input": inp}]}})
+                elif k in ("custom_tool_call_output", "function_call_output"):
+                    op = py.get("output")
+                    if isinstance(op, list):
+                        text = "\n".join(norm_text(b) for b in op if isinstance(b, dict))[:20000]
+                    elif isinstance(op, str):
+                        text = op[:20000]
+                    else:
+                        text = ""
+                    err = status.get(py.get("call_id")) not in (None, "completed", "success")
+                    emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": py.get("call_id"), "content": text, "is_error": err}]}})
+                elif k == "task_complete" and r.get("type") == "event_msg":
+                    last = py.get("last_agent_message")
+                    if isinstance(last, str) and last:
+                        emit({"type": "assistant", "message": {"content": [{"type": "text", "text": last}]}})
+        os.close(fd)
+        global _codex_tmp
+        _codex_tmp = tmp
+        return tmp
+    except Exception:
+        part(lambda: os.close(fd))
+        part(lambda: os.unlink(tmp))
+        return None
+
 def main():
     why, headless = [], False
     def block(ps=(), sess="", footer=False):
@@ -445,12 +544,16 @@ def main():
             print(json.dumps({"decision": "block", "reason": reason}), flush=True)
     def late(*_):  # out of time: hand over what was found so far
         part(block)
+        _drop_codex_tmp()
         os._exit(0)
     try:
         signal.signal(signal.SIGALRM, late)
         signal.alarm(12)
         raw = sys.stdin.read()
         h = json.loads(raw)
+        tp = part(lambda: norm(h.get("transcript_path")))
+        if tp:
+            h["transcript_path"] = tp
         if h.get("stop_hook_active"):
             return
         full = h.get("last_assistant_message") or last_said(h)  # before any check reads the closing lines
