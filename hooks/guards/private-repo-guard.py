@@ -104,7 +104,12 @@ def visibility_flags(tokens):
         t = tokens[i]
         if t == "--":
             break
-        seen.append(t)
+        if t.startswith("--") and "=" in t:
+            name, val = t.split("=", 1)
+            if val.lower() not in ("false", "0"):
+                seen.append(name)
+        else:
+            seen.append(t)
         i += 2 if t in CREATE_VALUE_FLAGS else 1
     return seen
 
