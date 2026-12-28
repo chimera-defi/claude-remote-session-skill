@@ -477,18 +477,87 @@ def unresolved_head(cmd):
         start = False
     return False
 
+
+KILLWORD = re.compile(r"pkill|killall|pgrep")
+HINT = re.compile(r"(?:^|[^A-Za-z0-9_-])(?:p?kill|killall|pgrep)")
+
+def killword_head(cmd):
+    """The kill word sits in a command word position (head, wrapper value or assignment), not a mention."""
+    start = True
+    for kind, t, inner in lex(cmd):
+        if kind == "op":
+            if t in ENDS or t in PIPES or t in "(){}":
+                start = True
+            continue
+        if not start:
+            continue
+        if t in KEYWORDS:
+            continue
+        texts = [t]
+        if isinstance(inner, (list, tuple)):
+            texts += [s for s in inner if isinstance(s, str)]
+        elif isinstance(inner, str):
+            texts.append(inner)
+        for s in texts:
+            if KILLWORD.search(s) or KILLWORD.search(strip_substs(s)) or HINT.search(s):
+                return True
+        if t[:1] == "-" or NUMBER.match(t) or t.rsplit("/", 1)[-1] in WRAPPERS or t in SHELLS or t == "eval" or ASSIGN.match(t):
+            continue
+        start = False
+    return False
+
+
+def headsubst_killword(cmd):
+    """The kill word sits inside the $(...) of a command word itself: $(echo pkill) -f x runs pkill."""
+    toks = lex(cmd)
+    start = True
+    i = 0
+    while i < len(toks):
+        kind, t, _ = toks[i]
+        if kind == "op":
+            if t in ENDS or t in PIPES or t in "(){}":
+                start = True
+            i += 1
+            continue
+        if not start:
+            i += 1
+            continue
+        if t == "$" and i + 1 < len(toks) and toks[i + 1][0] == "op" and toks[i + 1][1] == "(":
+            depth, j, body = 1, i + 2, []
+            while j < len(toks) and depth:
+                k2, t2, _ = toks[j]
+                if k2 == "op":
+                    if t2 == "(":
+                        depth += 1
+                    elif t2 == ")":
+                        depth -= 1
+                        if not depth:
+                            break
+                body.append(t2)
+                j += 1
+            if any(KILLWORD.search(b) or KILLWORD.search(strip_substs(b)) or HINT.search(b) for b in body):
+                return True
+            i = j
+            continue
+        if t[:1] == "-" or NUMBER.match(t) or t.rsplit("/", 1)[-1] in WRAPPERS or t in SHELLS or t == "eval" or ASSIGN.match(t) or t in KEYWORDS:
+            i += 1
+            continue
+        start = False
+        i += 1
+    return False
+
 def main():
     cmd = shell_cmd(payload())
     if not cmd:
         return
     cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
     skel = strip_substs(cmd)
-    if not (re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", cmd)
-            or re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", skel)):
+    if not (re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep|kill", cmd)
+            or re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep|kill", skel)):
         return
     if pattern_kill(cmd) or pattern_kill(skel):
         deny(MSG)
-    if re.search(r"pkill|killall|pgrep", cmd) and unresolved_head(cmd):
+    if (killword_head(cmd) or headsubst_killword(cmd)) and unresolved_head(cmd):
         deny(MSG)
 
 

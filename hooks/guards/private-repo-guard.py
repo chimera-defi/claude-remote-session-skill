@@ -256,7 +256,14 @@ def main():
     # repo or create|new assembled through a substitution or variable is still a repo create
     for m in re.finditer(r"\bgh\b[^\n;]*?\b(?:create|new)\b", cmd, re.S):
         if re.search(r"\$\(|`|\$(?:[A-Za-z_]|\{)", m.group(0)) and re.search(r"\brepo\b", cmd):
-            deny(MSG)
+            rest = re.split(r"[;&|\n]", cmd[m.end():])[0]
+            try:
+                toks = shlex.split(rest, posix=True)
+            except ValueError:
+                toks = rest.split()
+            flags = visibility_flags(toks)
+            if "--private" not in flags or "--public" in flags:
+                deny(MSG)
     # gh api POSTs to a repo-creation endpoint make the same choice
     for m in re.finditer(r"\bgh\s+api\b([^\n;&|]*)", cmd):
         rest = m.group(1)

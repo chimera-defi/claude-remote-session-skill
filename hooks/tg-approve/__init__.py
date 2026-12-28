@@ -537,7 +537,7 @@ def runs_unresolved(cmd, depth=0):
         else:
             word, i, subs = shell_word(cmd, i)
             if (head or wrapped) and not (word.isdigit() and i < n and cmd[i] in "<>"):
-                if re.match(r"[A-Za-z_]\w*=", word) and not wrapped:
+                if re.match(r"[A-Za-z_]\w*=", word) and not (wrapped and ("$(" in word or "`" in word)):
                     pass
                 elif "$" in word or "`" in word:
                     return True
