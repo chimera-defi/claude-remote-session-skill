@@ -7,8 +7,8 @@ from _hook import deny, payload, resolve, scripts, shell_cmd
 
 MSG = "pattern-kill blocked: record the PID at start and kill only that PID (no pkill -f, killall, or pgrep | xargs kill)"
 LEX = re.compile(r"""(?P<sp>[ \t\r]+)|(?P<arith>\$?\(\((?:[^()\n;]|\([^()\n;]*\))*\)\))|(?P<op>\d*[<>]&[\d-]*|&>>?|<<<|<<-?|\d*>>|\|\||&&|\|&|;;|\d*[<>]|[;&|\n()])"""
-                 r"""|'(?P<sq>[^']*)'?|"(?P<dq>(?:\\.|\$\((?:[^()]|\([^()]*\))*\)|[^"\\])*)"?|`(?P<bq>[^`]*)`?|\\(?P<esc>.)"""
-                 r"""|(?P<w>(?:\$\{[^}\n]{0,200}\}|\{\}|[^\s'"`\\;&|(){}<>\d]|\d+(?![\d<>]))+|\d+)|(?P<brace>[{}])|.""", re.S)
+                 r"""|\$?'(?P<sq>[^']*)'?|\$?"(?P<dq>(?:\\.|\$\((?:[^()]|\([^()]*\))*\)|[^"\\])*)"?|`(?P<bq>[^`]*)`?|\\(?P<esc>.)"""
+                 r"""|(?P<w>(?:\$\{[^}\n]{0,200}\}|\$\w+|\$[@*#?!$-]|\$(?!['"])|\{\}|[^\s'"`\\;&|(){}<>\d$]|\d+(?![\d<>]))+|\d+)|(?P<brace>[{}])|.""", re.S)
 ENDS = {";", ";;", "&", "&&", "||", "\n"}
 PIPES = {"|", "|&"}
 KEYWORDS = {"!", "if", "then", "else", "elif", "do", "while", "until", "{", "}"}
