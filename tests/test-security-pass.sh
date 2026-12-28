@@ -50,6 +50,9 @@ assert all(rc(c) == 2 for c in ("gh repo new foo --public", "gh repo create foo 
                                 "su -c 'gh repo create org/name --public'",
                                 "gh repo $(echo create) org/name --public", "gh $([ x ] && echo repo) create org/name --public",
                                 "gh repo create org/name --private --public=true",
+                                "c='gh repo create org/name --public'; $c",
+                                "c='gh repo create org/name --public'; eval \"$c\"",
+                                "c='gh repo create org/name --public'; bash -c \"$c\"",
                                 "R=repo; gh $R create org/name --public"))
 assert rc("gh repo new --private org/name") == 0
 assert rc("gh repo create org/name --private=true") == 0

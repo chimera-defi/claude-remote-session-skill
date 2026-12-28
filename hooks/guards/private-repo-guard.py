@@ -301,11 +301,23 @@ def check_holds(cmd, cwd):
             deny(f"held: {what}, by {hold['owner']}{until}: {' '.join(hold['why'].split())} (landing.hold; its owner merges it or lifts the hold)")
 
 
+def filled_cmds(cmd):
+    """cmd with uses of a variable holding a quoted command line (c='gh repo create x --public'; $c) filled in."""
+    vals = {}
+    for m in re.finditer(r"""(?<![\w$])([A-Za-z_]\w*)=(['"])((?:\\.|(?!\2).)*)\2""", cmd, re.S):
+        if re.search(r"\s", m[3]):
+            vals[m[1]] = re.sub(r"\\([\\$`\"])", r"\1", m[3])
+    if not vals:
+        return cmd
+    return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", lambda m: vals.get(m[1] or m[2], m[0]), cmd)
+
+
 def main():
     p = payload()
     cmd = shell_cmd(p)
     if cmd is None:
         return
+    cmd = filled_cmds(cmd)
     # also with gh repo $(echo create) or R=repo; gh $R filled in
     for rest in [r for c in dict.fromkeys((cmd, *(resolve(s, "gh|repo|create|new") for s in (cmd, *scripts(cmd))))) for r in create_arg_list(c, strict=c != cmd)]:
         flags = visibility_flags(rest)
