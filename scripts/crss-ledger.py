@@ -253,7 +253,7 @@ def cmd_asks(args):
 
 ZONES = {"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0}
 DUE = re.compile(r"(?<![\d-])(?:(\d{4})-)?(\d\d)-(\d\d)(?![\d-])(?:[ T]+(\d{1,2}):(\d\d))?"
-                 r"(?:\s*(CEST|CET|UTC|GMT|Z)(?![A-Za-z])(?:([+-][01]?\d)(?!\d))?|(?:\s+([+-][01]\d)(?::?(\d\d))?|((?:(?<=\d)\+[01]\d|(?<!\d)[+-][01]\d)))(?![\d:-]))?")  # a range end glued to a time (09:00-17) is not an offset
+                 r"(?:\s*(CEST|CET|UTC|GMT|Z)(?![A-Za-z])(?:([+-][01]?\d)(?!\d))?|(?:\s+([+-][01]\d)(?::?(\d\d))?|((?:(?<=\d)(?:\+[01]\d|-(?:0\d|1[0-2]))|(?<!\d)[+-][01]\d)))(?![\d:-]))?")  # a range end glued to a time (09:00-17) is not an offset
 
 
 def operator_zone():
