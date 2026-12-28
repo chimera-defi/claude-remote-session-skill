@@ -18,6 +18,20 @@ REDIRECTION = re.compile(r"\d*>&[\d-]|(?:&|\d*)(?:>>?|<)\s*[^\s;&|<>]+")
 MSG = "queue swarm work with `swarm add FILE`; caps belong to the fleet's swarm queue (no direct opencode run or hand-written queue files)"
 
 
+def flat(s):
+    """The path spelling the shell means: quotes and backslashes gone, slashes collapsed."""
+    v = s.replace("\\", "").replace('"', "").replace("'", "")
+    return os.path.normpath(v)
+
+
+def qhit(s):
+    return bool(QUEUE.search(s) or QUEUE.search(flat(s)))
+
+
+def attq(s):
+    return bool(ATTACHED_QUEUE.search(s) or ATTACHED_QUEUE.search(flat(s)))
+
+
 def runs_opencode(cmd, depth=0, executed=False):
     """True when the command executes it; a quoted mention (grep, commit message) does not count."""
     cmd = cmd.replace("\\\n", "")
@@ -63,29 +77,29 @@ def writes_queue(cmd):
                 dests.append(t.split("=", 1)[1])
             elif t.startswith("-t"):
                 dests.append(t[2:].lstrip("="))
-        if any(QUEUE.search(d) for d in dests):
+        if any(qhit(d) for d in dests):
             return True
     for m in re.finditer(r"\bdd\b[^\n;&|]*\bof=([^\s;&|]+)", cmd):
-        if QUEUE.search(m.group(1)):
+        if qhit(m.group(1)):
             return True
     for m in re.finditer(r"\brsync\b([^\n;&|]*)", cmd):
         pos = [t for t in m.group(1).split() if not t.startswith("-")]
-        if len(pos) >= 2 and any(QUEUE.search(t) for t in pos[1:]):
+        if len(pos) >= 2 and any(qhit(t) for t in pos[1:]):
             return True
     for tool, flags in (("unzip", ("-d", "--directory")), ("tar", ("-C", "--directory"))):
         for flag in flags:
             sep = r"(?:=|\s+)" if flag.startswith("--") else r"(?:\s+|=|(?=\S))"
             for m in re.finditer(r"\b" + tool + r"\b[^\n;&|]*?(?:^|\s)" + re.escape(flag) + sep, cmd):
                 rest = cmd[m.end():].lstrip("= ").split()
-                if rest and QUEUE.search(rest[0]):
+                if rest and qhit(rest[0]):
                     return True
     for m in re.finditer(r"\bunzip\b([^\n;&|]*)", cmd):
         toks = [t for t in m.group(1).split() if not t.startswith("-")]
-        if toks and not re.search(r"(?:^|\s)(?:-l|-Z|-p|-t)(?:\s|$)", m.group(1)) and any(QUEUE.search(t) for t in toks):
+        if toks and not re.search(r"(?:^|\s)(?:-l|-Z|-p|-t)(?:\s|$)", m.group(1)) and any(qhit(t) for t in toks):
             return True
     for m in re.finditer(r"\btar\b([^\n;&|]*)", cmd):
         toks = [t for t in m.group(1).split() if not t.startswith("-")]
-        if toks and re.search(r"(?:^|\s)-[a-zA-Z]*[xXeE][a-zA-Z]*|--extract|--get", m.group(1)) and any(QUEUE.search(t) for t in toks):
+        if toks and re.search(r"(?:^|\s)-[a-zA-Z]*[xXeE][a-zA-Z]*|--extract|--get", m.group(1)) and any(qhit(t) for t in toks):
             return True
     return False
 
@@ -95,7 +109,7 @@ def main():
     name, args = tool(p)
     if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         fp = args.get("file_path") or args.get("path") or ""
-        if isinstance(fp, str) and (QUEUE.search(fp) or QUEUE.search(os.path.normpath(fp))):
+        if isinstance(fp, str) and qhit(fp):
             deny(MSG)
         return
     cmd = shell_cmd(p)
@@ -103,7 +117,7 @@ def main():
         return
     if runs_opencode(cmd):
         deny(MSG)
-    if (QUEUE.search(cmd) or ATTACHED_QUEUE.search(cmd)) and writes_queue(cmd):
+    if (qhit(cmd) or attq(cmd)) and writes_queue(cmd):
         deny(MSG)
 
 
