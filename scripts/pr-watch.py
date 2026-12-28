@@ -226,7 +226,7 @@ def open_asks(ref):
             tok = tok_before(l, m)
             if is_target(tok):
                 matched = True; break
-            if other_url:
+            if other_url and not names_repo:
                 continue
             if re.search(r"[-/_]", tok):
                 continue
