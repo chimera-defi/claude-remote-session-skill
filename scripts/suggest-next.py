@@ -16,6 +16,14 @@ and do not use tools. If the message only reports that the work is finished and 
 leaves open nothing, reply with exactly NONE and nothing else."""
 
 
+def plain_line(text):
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+
+
+def fail(message):
+    sys.exit("suggest-next: " + plain_line(message))
+
+
 def haiku(system, message, cwd):
     cmd = ["claude", "-p", "--model", "claude-haiku-5-5", "--system-prompt", system,
            "--tools", "", "--safe-mode", "--strict-mcp-config", "--setting-sources", "",
@@ -23,7 +31,7 @@ def haiku(system, message, cwd):
     out = run(cmd, message, cwd)
     d = json.loads(out)
     if d.get("is_error"):
-        sys.exit("suggest-next: " + " ".join(str(d.get("result")).split())[:300])
+        fail(str(d.get("result"))[:300])
     u = d.get("usage", {})
     stats = {"in": u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
              "cached": u.get("cache_read_input_tokens", 0),
@@ -55,13 +63,12 @@ def codex(system, message, cwd):
 def run(cmd, stdin, cwd):
     p = subprocess.run(cmd, input=stdin, cwd=cwd, capture_output=True, text=True, timeout=90)
     if p.returncode:
-        sys.exit("suggest-next: %s exit %d: %s" % (cmd[0], p.returncode,
-                 (p.stderr or p.stdout).strip()[-300:]))
+        fail("%s exit %d: %s" % (cmd[0], p.returncode, (p.stderr or p.stdout).strip()[-300:]))
     return p.stdout
 
 
 def parse(text, n):
-    lines = [" ".join("".join(c if c.isprintable() else " " for c in l).split()) for l in text.splitlines()]  # no terminal codes
+    lines = [plain_line(l) for l in text.splitlines()]
     lines = [re.sub(r"^\s*(?:[-*]|\d+[.)])(?:\s+|$)", "", l).strip().strip('"') for l in lines]
     lines = [l for l in lines if l]
     if lines and lines[0].rstrip(".").upper() == "NONE":  # nothing to suggest, whatever follows
@@ -77,7 +84,7 @@ def main():
     ap.add_argument("--stats", action="store_true", help="latency and tokens on stderr")
     a = ap.parse_args()
     if a.lane not in ("haiku", "codex"):
-        sys.exit("suggest-next: bad lane %s (haiku, codex)" % a.lane)
+        fail("bad lane %s (haiku, codex)" % a.lane)
     message = sys.stdin.read().strip()[-6000:]
     if not message:
         return
@@ -88,11 +95,11 @@ def main():
             text, stats = {"haiku": haiku, "codex": codex}[a.lane](PROMPT.format(n=a.n), message, cwd)
             replies = parse(text, a.n)
         except subprocess.TimeoutExpired:
-            sys.exit("suggest-next: no answer from %s in 90 s" % a.lane)
+            fail("no answer from %s in 90 s" % a.lane)
         except (ValueError, AttributeError, TypeError) as e:
-            sys.exit("suggest-next: unexpected output from %s: %s" % (a.lane, e))
+            fail("unexpected output from %s: %s" % (a.lane, e))
         except OSError as e:
-            sys.exit("suggest-next: %s not usable: %s" % (a.lane, e))
+            fail("%s not usable: %s" % (a.lane, e))
     if a.stats:
         print(json.dumps({"seconds": round(time.monotonic() - start, 2), **stats}), file=sys.stderr)
     for line in replies:
