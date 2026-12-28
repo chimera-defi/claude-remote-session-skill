@@ -70,10 +70,12 @@ chk "year wrap past december is overdue" 0 "- 608 | 2026-12-19 | 16d late | delt
 NOW=2026-12-26T12:00 OUT=$(CRSS_NOW=$NOW "$C" asks --overdue --help 2>&1); RC=$?
 chk "overdue in asks help" 0 "--overdue"
 # A time range is not an offset; UTC-5 is one; an impossible offset does not stop the list.
-printf '[%s]' '{"line":1,"cells":["701","12-01","range","rook","us","OPEN","","12-26 09:00-17:00"],"open_status":"OPEN"},{"line":2,"cells":["702","12-01","behind utc","rook","us","OPEN","","12-26 09:00 UTC-5"],"open_status":"OPEN"},{"line":3,"cells":["703","12-01","odd","rook","us","OPEN","","12-25 09:00 +99"],"open_status":"OPEN"}' >"$T/led/ASKS_OPEN.json"
+printf '[%s]' '{"line":1,"cells":["701","12-01","range","rook","us","OPEN","","12-26 09:00-17:00"],"open_status":"OPEN"},{"line":2,"cells":["702","12-01","behind utc","rook","us","OPEN","","12-26 09:00 UTC-5"],"open_status":"OPEN"},{"line":3,"cells":["703","12-01","odd","rook","us","OPEN","","12-25 09:00 +99"],"open_status":"OPEN"},{"line":4,"cells":["704","12-01","glued negative early","rook","us","OPEN","","12-26 06:00-05"],"open_status":"OPEN"},{"line":5,"cells":["705","12-01","short range","rook","us","OPEN","","12-26 13:00-17"],"open_status":"OPEN"}' >"$T/led/ASKS_OPEN.json"
 NOW=2026-12-26T12:00 run
-chk "range and odd offset" 0 "2 overdue open asks"
+chk "range and odd offset" 0 "3 overdue open asks"
 chk "range start counts" 0 "- 701 | 2026-12-26 09:00 | 3h late"
+chk "glued -05 shifts UTC and is 1h late" 0 "- 704 | 2026-12-26 06:00 | 1h late"
 no "UTC-5 is 14:00 UTC, not late yet" "- 702"
+no "short range end is not an offset" "- 705"
 [ "$fail" = 0 ] && { echo "test-asks-overdue: PASS"; exit 0; }
 echo "test-asks-overdue: FAIL"; exit 1
