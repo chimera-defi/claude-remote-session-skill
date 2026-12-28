@@ -141,6 +141,8 @@ out=$(CRSS_SWARM=$SWARM "$C" ls wren-owner-1221 2>&1); rc=$?
 check "swarm_job: a name only in by is not a swarm job" bash -c '[ "$1" = 2 ] && grep -q "no such session" <<<"$2"' _ "$rc" "$out"
 out=$(CRSS_SWARM=$SWARM "$C" ls sw9 zz-nope --json 2>"$T/ls.err"); rc=$?
 check "ls: a swarm job prints its own row only, and an unknown name beside it is named" bash -c '[ "$1" = 2 ] && [ "$(jq -r "map(.id) | join(\",\")" <<<"$2")" = sw9 ] && grep -q "no such session: zz-nope" "$3"' _ "$rc" "$out" "$T/ls.err"
+CRSS_SWARM=$SWARM "$C" ls sw9 --json >/dev/full 2>/dev/null; rc=$?; CRSS_SWARM=$SWARM "$C" ls sw9 >/dev/full 2>/dev/null
+check "ls: a failed write of a swarm job's row is not exit 0" [ "$rc/$?" = 3/3 ]
 check "spawn --via-swarm: a conversation id is registered as its session name" bash -c 'grep -qx "notify add sw3 --to orch9" "$1" && grep -qx "source: orch9" "$2"' _ "$FAKE_LOG.swarm" "$FAKE_LOG.brief"
 out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw4 "$T/work" --via-swarm -- inline task after --)
 check "spawn --via-swarm: task after -- becomes the brief body" bash -c '[[ $1 == queued* ]] && grep -qx "inline task after --" "$2" && ! grep -q "^source: $" "$2"' _ "$out" "$FAKE_LOG.brief"

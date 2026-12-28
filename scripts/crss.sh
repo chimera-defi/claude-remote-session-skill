@@ -360,7 +360,7 @@ swarm_rows() { # JSON NAME...: ls rows for swarm jobs (swarm ls takes no names);
   o=$(swarm_cli ls --json 2>/dev/null | jq -c '[.[] | select(.id | IN($ARGS.positional[]))]' --args "$@" 2>/dev/null) || return 1
   [ "${o:-[]}" != '[]' ] || return 1
   if [ -n "$json" ]; then printf '%s\n' "$o"
-  else jq -r '.[] | "\(.id)  \(.state // "-")  swarm:\(.lane // "-")  \(.by // "-")"' <<<"$o"; fi
+  else jq -r '.[] | "\(.id)  \(.state // "-")  swarm:\(.lane // "-")  \(.by // "-")"' <<<"$o"; fi || return 3 # a failed write; callers' || turns errexit off here
   for a; do jq -e --arg n "$a" 'any(.[]; .id == $n)' <<<"$o" >/dev/null || { echo "crss: no such session: $a" >&2; rc=2; }; done
   return "$rc"
 }
