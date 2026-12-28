@@ -86,6 +86,7 @@ pgrep x | xargs -I {} kill {}
 p\\kill x
 $'pkill' x
 p$'k'ill x
+$'\\x70kill' x
 $\"pkill\" x
 (pkill x)
 pkill -P 123 -f x
