@@ -30,6 +30,9 @@ for raw in '"Push it"' 'oops' '{"result": {"text": "x"}}'; do
   rc=0; got=$(printf x | FAKE_RAW=$raw PATH="$tmp/r:$PATH" python3 "$here/scripts/suggest-next.py" 2>&1) || rc=$?
   [[ $rc = 1 && $got == "suggest-next: unexpected output"* && $got != *Traceback* ]] || { echo "FAIL odd output $raw: rc=$rc $got"; exit 1; }
 done
+rc=0
+got=$(printf x | FAKE_RAW='{"is_error":true,"result":"bad\u001b[31m input\u0007"}' PATH="$tmp/r:$PATH" python3 "$here/scripts/suggest-next.py" 2>&1) || rc=$?
+[[ $rc = 1 && $got == 'suggest-next: bad [31m input' ]] || { printf 'FAIL unsafe error: %q\n' "$got"; exit 1; }
 got=$(FAKE_REPLY='should not appear' run "")
 [ -z "$got" ] || { echo "FAIL empty input: $got"; exit 1; }
 echo "ok suggest-next"

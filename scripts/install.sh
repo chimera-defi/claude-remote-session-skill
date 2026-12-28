@@ -35,12 +35,20 @@ if (( apply )) && [[ ${CRSS_INSTALL_ANY_REF:-0} != 1 ]]; then
   fi
 fi
 differs=0 units_changed=0 guards_refused=0 stamp=$(date +%Y%m%d-%H%M%S)
-one() {  # source target mode
-  local src=$1 dst=$2 mode=$3 name=${2##*/} curmode=''
+refuse_target() {  # path install|link
+  local dst=$1 action=${2:-install}
   if [[ -d $dst && ! -L $dst ]]; then
-    echo "install: $dst is a directory; refusing to install into it" >&2
+    echo "install: $dst is a directory; refusing to $action into it" >&2
     exit 2
   fi
+  if [[ -e $dst && ! -d $dst && ! -f $dst ]]; then
+    echo "install: $dst is not a regular file; refusing to $action over it" >&2
+    exit 2
+  fi
+}
+one() {  # source target mode
+  local src=$1 dst=$2 mode=$3 name=${2##*/} curmode=''
+  refuse_target "$dst" install
   if [[ -e $dst || -L $dst ]]; then
     curmode=$(stat -c %a -- "$dst" 2>/dev/null || true)
     if [[ ! -L $dst && -f $dst && $curmode == "$mode" ]] && cmp -s -- "$src" "$dst"; then
@@ -63,6 +71,7 @@ one() {  # source target mode
 checked() {  # source target label repo-path...
   local f=$1 dst=$2 label=$3 past bk base verb=UPDATE
   shift 3
+  refuse_target "$dst" install
   if cmp -s -- "$f" "$dst"; then printf 'same %s\n' "$label"; return; fi
   bk=${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}/guards-backup/$stamp
   (( ! apply )) || verb=UPDATED
@@ -110,10 +119,7 @@ cmd_link() {  # .claude/commands/create-session.md symlink
   common=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
   if [[ $common == */.git ]]; then src=${common%/.git}/$rel; fi
   if [[ ! -f $src ]]; then printf 'SKIP commands/create-session.md: not in the main checkout, pull it first\n'; return; fi
-  if [[ -d $dst && ! -L $dst ]]; then
-    echo "install: $dst is a directory; refusing to link into it" >&2
-    exit 2
-  fi
+  refuse_target "$dst" link
   if [[ $dst -ef $src || ( ! -L $dst && $dst -ef $ROOT/$rel ) ]]; then  # linked, or commands/ itself is the repo's folder
     printf 'same commands/create-session.md\n'; return
   fi
@@ -128,10 +134,7 @@ cmd_link() {  # .claude/commands/create-session.md symlink
 }
 link() {  # name -> crss-compat
   local dst=$BIN/$1
-  if [[ -d $dst && ! -L $dst ]]; then
-    echo "install: $dst is a directory; refusing to link into it" >&2
-    exit 2
-  fi
+  refuse_target "$dst" link
   if [[ -L $dst && $(readlink -- "$dst") == crss-compat ]]; then printf 'same %s\n' "$1"; return; fi
   printf 'LINK %s -> crss-compat\n' "$1"; differs=1
   (( apply )) && ln -sfn crss-compat "$dst"

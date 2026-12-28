@@ -30,7 +30,7 @@ clean_name() { # NAME -> a crss session name
 }
 
 new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--task-type T] [--task-file F] [--dry-run]
-  local dry='' folder='' type=auto alias='' tier='' brief='' launcher='' dir base name n0 k=1 taken m wt=() b=()
+  local dry='' folder='' type=auto alias='' tier='' brief='' launcher='' dir base name n0 k=1 taken m wt=() b=() rows lstat
   while [ $# -gt 0 ]; do
     case $1 in
       --alias | --tier | --task-type | --task-file | --launcher | --tier-reason)
@@ -66,7 +66,8 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   [ -n "$name" ] || name=session
   name=$name-$(date +%m%d-%H%M); n0=$name
   [ ${#name} -le 195 ] || die "name too long (max 195)" # spawn takes 200; leave room for a -N suffix
-  taken=$'\n'$(ls_json | jq -r '.[].name')$'\n' # add -2, -3 if live, down or kept as a branch
+  rows=$(ls_json)
+  taken=$'\n'$(jq -r '.[].name' <<<"$rows")$'\n' # add -2, -3 if live, down or kept as a branch
   while [[ $taken == *$'\n'$name$'\n'* ]] || git -C "$dir" rev-parse -q --verify "session/$name" >/dev/null 2>&1; do
     k=$((k + 1)); name=$n0-$k
   done
@@ -88,9 +89,10 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
     m=(--model "$CLAUDE_SESSION_MODEL"); [[ $CLAUDE_SESSION_MODEL == *opus* ]] && m+=(--effort medium)
   fi
   git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 && wt=(--worktree)
-  # a launcher that is a session gets reports back; any other says how in the brief
+  # a launcher that is a live session gets reports back; any other says how in the brief
   lb=$(base "$launcher")
-  if [ -n "$brief" ] && [ -n "$launcher" ] && [[ $taken == *$'\n'"$lb"$'\n'* ]]; then
+  lstat=$(jq -r --arg n "$lb" '[.[] | select(.name == $n) | .status | strings] | .[0] // ""' <<<"$rows")
+  if [ -n "$brief" ] && [ -n "$launcher" ] && [ -n "$lstat" ] && [ "$lstat" != down ]; then
     t=$(mktemp); trap 'rm -f "$t"' EXIT; { printf 'Launcher: %s. Send questions and your final report with: session-send %s --file F\n\n' "$launcher" "$launcher"; cat -- "$brief"; } >"$t"; brief=$t
   fi
   if [ -n "$brief" ]; then b=(--brief "$brief"); fi
