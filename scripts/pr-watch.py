@@ -218,6 +218,14 @@ def open_asks(ref):
         names_repo = short in l
         if not (pat.search(l) if names_repo else matches_unnamed(l)):
             continue
+        def tok_before(m):
+            before = l[:m.start()].rstrip()
+            return before.rsplit(None, 1)[-1].strip("`'\"()[]<>.,:;|") if before else ""
+        other = next((tok_before(m) for m in pat.finditer(l)
+                      if re.search(r"[-/_]", tok_before(m)) and tok_before(m) not in (repo, short)), None)
+        if other and not any(tok_before(m) in (repo, short) or not re.search(r"[-/_]", tok_before(m))
+                             for m in pat.finditer(l)):
+            continue
         cells = c[state_idx:state_idx + 1] if state_idx is not None else c
         if any(re.match(CLOSED, x, re.I) for x in cells):
             continue
