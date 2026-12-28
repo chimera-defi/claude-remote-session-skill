@@ -3,7 +3,17 @@
 Cleanup: Chrome tabs left open (more tabs_create_mcp than tabs_close_mcp calls, or a tab touched after the last close); servers/render workers/Chrome this session still owns (env CLAUDE_CODE_SESSION_ID in /proc/PID/environ, root override CRSS_PROC_ROOT; excused by a "kept running" line; MCP servers and the hook's ancestors are skipped); a turn that did work must end with "cleaned up:" or "kept running:", and its untracked scratch files and tmp/wip branches are named. A block for these adds paste-ready footer lines from this session's own processes and the crss sessions it started.
 Settings come from env or a JSON object at END_TURN_CONFIG (default ~/.config/crss/end-turn.json); a missing one skips its part. END_TURN_LINT: command fed the same stdin, printing a Stop block JSON (run with END_TURN_UNCHANGED=1 when the turn changed nothing and asked nothing). END_TURN_ROWS: command printing one open row per line, id first, that this session can move now; pushed once per distinct id set. END_TURN_STATE: state dir. END_TURN_SESSION: session name, else tmux. END_TURN_ASK_LIST: what waits for the user's yes, named in the ask text.
 A closing question or choice to the user with no numbered options asks for them, even when it is the only finding."""
-import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
+import atexit, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
+_codex_tmp = None
+def _drop_codex_tmp():
+    global _codex_tmp
+    if _codex_tmp:
+        try:
+            os.unlink(_codex_tmp)
+        except OSError:
+            pass
+        _codex_tmp = None
+atexit.register(_drop_codex_tmp)
 WAIT = re.compile(r"\bwaiting (on|for) you\b|\b(please|need you to)\b.{0,60}\b(sign[- ]?in|log[- ]?in|2fa|(verification|login|2fa) code)\b|\b(sign[- ]?in|log[- ]?in|2fa|verification code) (is )?(needed|required|pending)\b|\b(tell me|let me know) when you(?! (want|need)\b)[^.!?\n]{0,40}\b(sign(ed)?|log(ged)?)[- ]?in\b|\b(sign|log)[- ]?in\b[^.!?\n]{0,30}\b(tell me|let me know)\b(?! (if|what|whether|when you (need|want))\b)|\b(tell me|let me know)\W{0,3}(signed|logged) in\b", re.I)
 KEEP = re.compile(r"\bkept running\b|\bkeep(s|ing)? (it |them )?running\b|\brunning in the background\b|\bwill be notified\b|\buntil it (finishes|exits|completes)\b", re.I)
 KEEP_NEG = re.compile(r"\b(?:no|not|nothing|never)\b[^.!?;\n,:]{0,80}\b(?:kept running|keep(?:s|ing)? (?:it |them )?running|running in the background|will be notified|until it (?:finishes|exits|completes))\b", re.I)
@@ -514,9 +524,12 @@ def norm(path):
                     if isinstance(last, str) and last:
                         emit({"type": "assistant", "message": {"content": [{"type": "text", "text": last}]}})
         os.close(fd)
+        global _codex_tmp
+        _codex_tmp = tmp
         return tmp
     except Exception:
         part(lambda: os.close(fd))
+        part(lambda: os.unlink(tmp))
         return None
 
 def main():
@@ -531,6 +544,7 @@ def main():
             print(json.dumps({"decision": "block", "reason": reason}), flush=True)
     def late(*_):  # out of time: hand over what was found so far
         part(block)
+        _drop_codex_tmp()
         os._exit(0)
     try:
         signal.signal(signal.SIGALRM, late)
