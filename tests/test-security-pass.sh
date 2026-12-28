@@ -24,7 +24,8 @@ for cmd in ("bash -O extglob -c '/bin/+([r])m -f x'", "/bin/r[^g-i] -f x", "/bin
         continue
     raise SystemExit("allowed: " + cmd)
 tg.prompt(dict(ev, tool_input={"command": "echo make test"}))
-for cmd in ("env ROOT=$(pwd) printenv ROOT", 'alias "$name"', 'alias python="$(command -v python3)"', "alias ll='ls -l'"):
+for cmd in ("env ROOT=$(pwd) printenv ROOT", 'alias "$name"', 'alias python="$(command -v python3 2>/dev/null || command -v python)"',
+            'alias root="cd $(git rev-parse --show-toplevel)"', "alias ll='ls -l'"):
     tg.prompt(dict(ev, tool_input={"command": cmd}))
 PY
 

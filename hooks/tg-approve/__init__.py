@@ -494,7 +494,7 @@ def names_rm(words):
 WRAPPERS = frozenset(("sudo", "doas", "su", "env", "command", "builtin", "exec", "eval", "nice", "nohup", "ionice",
                       "setsid", "stdbuf", "timeout", "xargs", "find", "coproc", "time", "sh", "bash", "dash", "zsh", "ksh"))
 KEYWORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"))
-FINDS = re.compile(r"\s*(?:command\s+-v|which)\s+(?!(?:\S*/)?rm\s*$)[\w./-]+\s*")  # names a program other than rm
+BUILDS = re.compile(r"\b(?:echo|printf|rm)\b")  # an alias value spelled out by one of these hides what it runs
 def shell_word(cmd, i):
     """(raw word starting at i, index after it, raw bodies of the $(...) and `...` inside it)."""
     n, j, quoted, subs = len(cmd), i, False, []
@@ -538,8 +538,8 @@ def runs_unresolved(cmd, depth=0):
         else:
             word, i, subs = shell_word(cmd, i)
             if (head or wrapped) and not (word.isdigit() and i < n and cmd[i] in "<>"):
-                if wrapped == "alias":  # only a value built by a command hides what the alias runs
-                    if re.match(r"[A-Za-z_]\w*=", word) and not all(FINDS.fullmatch(s) for s in subs):
+                if wrapped == "alias":
+                    if re.match(r"[A-Za-z_]\w*=", word) and any(map(BUILDS.search, subs)):
                         return True
                 elif re.match(r"[A-Za-z_]\w*=", word):
                     pass
