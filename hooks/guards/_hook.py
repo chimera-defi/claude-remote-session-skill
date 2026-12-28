@@ -65,3 +65,12 @@ def drop_heredocs(cmd):
 def deny(reason):
     sys.stderr.write(reason.strip().splitlines()[0] + "\n")
     raise SystemExit(2)
+
+
+def resolve(cmd, words):
+    """cmd with $(... echo WORD), `echo WORD` and variables set to WORD replaced by WORD (words: a regex of the ones that matter)."""
+    word = rf"""(['"]?)((?:[\w.-]*/)*(?:{words}))"""
+    cmd = re.sub(rf"\$\((?:[^()\n]*[\s;&|])?(?:echo|printf|which|command\s+-v)\s+{word}\1\s*\)", r"\2", cmd)
+    cmd = re.sub(rf"`(?:[^`\n]*[\s;&|])?(?:echo|printf|which|command\s+-v)\s+{word}\1\s*`", r"\2", cmd)
+    names = {m[1]: m[3] for m in re.finditer(rf"(?<![\w$])([A-Za-z_]\w*)={word}\2(?![\w./-])", cmd)}
+    return re.sub(r"\$(?:(\w+)|\{(\w+)\})", lambda m: names.get(m[1] or m[2], m[0]), cmd) if names else cmd

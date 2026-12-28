@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import sys
 import time
-from _hook import deny, drop_heredocs, payload, shell_cmd
+from _hook import deny, drop_heredocs, payload, resolve, shell_cmd
 
 MSG = "gh repo create needs --private; new GitHub repos start private (only the operator publicizes after leak scan and review)"
 CREATE_VALUE_FLAGS = {"-d", "--description", "-g", "--gitignore", "-h", "--homepage",
@@ -249,21 +249,11 @@ def main():
     cmd = shell_cmd(p)
     if cmd is None:
         return
-    for rest in create_arg_list(cmd):
+    # also with gh repo $(echo create) or R=repo; gh $R filled in
+    for rest in create_arg_list(cmd) + create_arg_list(resolve(cmd, "repo|create|new")):
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
             deny(MSG)
-    # repo or create|new assembled through a substitution or variable is still a repo create
-    for m in re.finditer(r"\bgh\b[^\n;]*?\b(?:create|new)\b", cmd, re.S):
-        if re.search(r"\$\(|`|\$(?:[A-Za-z_]|\{)", m.group(0)) and re.search(r"\brepo\b", cmd):
-            rest = re.split(r"[;&|\n]", cmd[m.end():])[0]
-            try:
-                toks = shlex.split(rest, posix=True)
-            except ValueError:
-                toks = rest.split()
-            flags = visibility_flags(toks)
-            if "--private" not in flags or "--public" in flags:
-                deny(MSG)
     # gh api POSTs to a repo-creation endpoint make the same choice
     for m in re.finditer(r"\bgh\s+api\b([^\n;&|]*)", cmd):
         rest = m.group(1)

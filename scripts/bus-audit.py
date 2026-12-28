@@ -12,7 +12,7 @@ import signal
 import sys
 
 # Same patterns as self-improve/redact.py, kept standalone for public installs.
-SECRET = re.compile(
+KEY = (
     r"(?<![A-Za-z0-9_-])(?:(?:sk-|gsk_|xai-|ghp_|gho_|github_pat_|AIza|AKIA|hf_|csk-|nvapi-|vck_|fw_|(?:sk|rk)_(?:live|test)_|xox[abcdeoprs]-|glpat-|npm_(?=[A-Za-z0-9]{30})|pypi-Ag|SG\.)[A-Za-z0-9_.-]{16,}(?<!\.)"
     # AWS secret access key: exactly 40 characters, mixed case and digits, with a / or +.
     # A leading slash or three slashes reads as a file path and stays.
@@ -28,7 +28,10 @@ SECRET = re.compile(
     r"""|(?i:(?<![A-Za-z0-9])(?:(?:api|access|private|secret)[_-]?key|apikey|secret|token|passw(?:or)?d)["']?\s*[:=]\s*["']?[^\s"',;&]{8,})"""
     r"""|(?i:(?<![A-Za-z0-9])authorization["']?\s*[:=]\s*["']?(?:token|basic)\s+[A-Za-z0-9._~+/=-]{8,})"""
     r"""|(?<=://)[^\s:/@"']+:[^\s/@"']{8,}(?=@)"""
-    r"|^[ \t]*(?=\S*[0-9])(?=\S*[A-Za-z])[A-Za-z0-9_+=-]{20,}[ \t]*$", re.M)
+)
+# A session name or id is often a bare word of 20+ letters and digits, so only message text is read as a bare key line.
+NAME_SECRET = re.compile(KEY)
+SECRET = re.compile(KEY + r"|^[ \t]*(?=\S*[0-9])(?=\S*[A-Za-z])[A-Za-z0-9_+=-]{20,}[ \t]*$", re.M)
 
 
 def summaries(header, body):
@@ -49,9 +52,9 @@ def mirror(name, outcome, body, sender, registered=False, path="", via="crss sen
         outcome_note = "delivered"  # history counts delivered mirrors by this note
     else:
         outcome_note = outcome
-    if isinstance(name, str) and SECRET.search(name):
+    if isinstance(name, str) and NAME_SECRET.search(name):
         name, registered, body = "withheld", False, "body withheld"
-    if sender and SECRET.search(str(sender)):
+    if sender and NAME_SECRET.search(str(sender)):
         sender = "withheld"
     os.environ["BUS_SENDER"] = re.sub(r"[^A-Za-z0-9._-]", "-", sender or "crss")[:64]
 

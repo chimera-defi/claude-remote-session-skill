@@ -41,6 +41,9 @@ assert all(rc(c) == 2 for c in ("gh repo new foo --public", "gh repo create foo 
 assert rc("gh repo new --private org/name") == 0
 assert rc("bash -c 'gh repo create org/name --private'") == 0
 assert rc("gh repo $(echo view) foo") == 0
+assert rc("gh repo $(echo create) org/name --private") == 0
+assert rc("R=repo; gh $R create org/name --private") == 0
+assert rc("cat > p.txt <<'E'\nrun `gh pr view N` in the repo\nor `gh pr view $N` under a new heading\nE") == 0
 PY
 
 check "guards: quoted briefs, camelCase orders, escaped kills and git flag forms are blocked" python3 -IB - "$ROOT" <<'PY'
@@ -59,9 +62,11 @@ for cmd in ("python broker.py placeOrderAsync AAPL", "python broker.py placeOrde
     assert rc("broker-order-guard.py", cmd) == 2
 for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\ill",
             "p$(true)kill -f x", "p`true`kill -f x",
-            "$(echo pkill) -f x", "cmd=pkill; $cmd -f x"):
-    assert rc("pattern-kill-guard.py", cmd) == 2
-assert rc("pattern-kill-guard.py", "echo $(echo pkill)") == 0
+            "$(echo pkill) -f x", "cmd=pkill; $cmd -f x", "bash -c 'k=pkill; ${k} -f x'", "K=kill; pgrep -f x | xargs $K"):
+    assert rc("pattern-kill-guard.py", cmd) == 2, cmd
+for cmd in ("echo $(echo pkill)", "k=pkill; echo $k", 'kill $PID; "$BIN" --version', "$V -m py_compile a.py; pgrep -af x",
+            "for p in $(pgrep -f x | head -3); do readlink /proc/$p/cwd; renice -n 19 -p $p; done"):
+    assert rc("pattern-kill-guard.py", cmd) == 0, cmd
 assert rc("commit-trailer-guard.py", "git --no-pager commit -m 'Claude-Session: abc'") == 2
 PY
 
@@ -108,4 +113,7 @@ chmod +x "$T/bin/bus"
 : >"$T/buslog"
 PATH="$T/bin:$PATH" BUSLOG="$T/buslog" BUS_SENDER=x python3 "$ROOT/scripts/bus-audit.py" audit 'ghp_0123456789abcdefXYZ' refused '' </dev/null >/dev/null 2>&1 || true
 check "bus-audit: a secret target name is withheld" bash -c '! grep -q ghp_ "$1" && grep -q "to=withheld outcome=refused body withheld" "$1"' _ "$T/buslog"
+: >"$T/buslog"
+printf hello | PATH="$T/bin:$PATH" BUSLOG="$T/buslog" BUS_SENDER=rules-check-owner-1226 python3 "$ROOT/scripts/bus-audit.py" registered hooks-parity-owner-1226 delivered '' >/dev/null 2>&1 || true
+check "bus-audit: a long dated session name keeps its own mailbox" grep -qF 'BUS|post|hooks-parity-owner-1226|hello|note|rules-check-owner-1226' "$T/buslog"
 exit $fail
