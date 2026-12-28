@@ -591,6 +591,11 @@ chk "non-append edit message" 1 "changed since build"
 fresh m5; printf '| 950 | 12-09 | outside ask | rook | us | OPEN | e | - |\n|---|---|---|---|---|---|---|---|\n' >>"$D/ASKS.md"
 run render --db "$D/db" --out "$D"; chk "separator append merges" 0 "merged 1"
 eq "separator append kept" "$(grep -c '^|---' "$D/ASKS.md")" 2
+fresh m6; setcell 1 5 DONE
+printf '|---|---|---|---|---|---|---|---|\n' >>"$D/ASKS.md"
+run render --db "$D/db" --out "$D"; chk "separator append beside a DB edit" 0 "render"
+grep -q '^| 1 |.*| DONE |' "$D/ASKS.md" || { echo "FAIL DB edit lost beside separator append"; fail=1; }
+eq "separator beside DB edit kept" "$(grep -c '^|---' "$D/ASKS.md")" 2
 
 # 5b. An append rendered to another folder is consumed once, not merged twice.
 fresh m4; setcell 1 5 DONE
