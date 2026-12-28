@@ -50,6 +50,10 @@ check "spawn --worktree: an unmerged kept branch is refused with how to proceed"
 "$C" spawn r5 "$T/repo" --worktree >/dev/null; echo keep >"$(wt r5)/keep"; "$C" reap r5 >/dev/null
 "$C" spawn r5 "$T/repo" --worktree >/dev/null
 check "spawn --worktree: reuses a kept worktree on a merged branch" bash -c "[ -f '$(wt r5)/keep' ] && [ -e '$CRSS_STATE/r5.env' ]"
+"$C" reap r5 >/dev/null
+echo base-version >"$T/repo/keep"; git -C "$T/repo" add keep; git -C "$T/repo" commit -q -m tracked-keep; git -C "$T/repo" push -q origin main
+"$C" spawn r5 "$T/repo" --worktree >/dev/null
+check "spawn --worktree: reuse does not overwrite an untracked file the base tracks" [ "$(cat "$(wt r5)/keep")" = keep ]
 
 # 3b. reap by worktree path: worktrees made outside crss (a plain git worktree add)
 mkdir -p "$T/plain"
