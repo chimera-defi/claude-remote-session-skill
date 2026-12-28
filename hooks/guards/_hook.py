@@ -67,9 +67,14 @@ def deny(reason):
     raise SystemExit(2)
 
 
+SCRIPT = re.compile(r"""(\b(?:ba|z|da|k)?sh\s+-[a-z]*c\s+)"((?:\\.|[^"\\])*)"|'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.S)
+
+
 def resolve(cmd, words):
     """cmd with $(... echo WORD), `echo WORD` and uses of a variable last set to WORD replaced by WORD, without its
     path (words: a regex of the ones that matter)."""
+    # bash -c "k=pkill; \$k": the script as bash gets it, still one quoted word; other quoted text is left alone
+    cmd = SCRIPT.sub(lambda m: m[1] + "'" + re.sub(r"\\([\\$`\"])", r"\1", m[2]).replace("'", "'\\''") + "'" if m[1] else m[0], cmd)
     say = rf"""[\s;&|])?(?:echo|printf|which|command\s+-v)\s+(['"]?)(?:[\w.-]*/)*({words})\1\s*"""
     cmd = re.sub(rf"\$\((?:(?:(?!echo|printf)[^()\n])*{say}\)", r"\2", cmd)
     cmd = re.sub(rf"`(?:(?:(?!echo|printf)[^`\n])*{say}`", r"\2", cmd)
@@ -77,7 +82,12 @@ def resolve(cmd, words):
 
     def fill(m):
         if m["set"]:
-            names[m["set"]] = m["val"]
+            name = m["set"]
+            if m["val"] is not None:
+                names[name] = m["val"]
+            else:
+                ref = re.match(r"""['"]?\$(?:(\w+)|\{(\w+)\})""", m.string[m.end():])
+                names[name] = names.get(ref.group(1) or ref.group(2)) if ref else None
             return m[0]
         return names.get(m["use"] or m["brace"]) or m[0]
     return re.sub(rf"""(?<![\w$"])(?P<set>[A-Za-z_]\w*)=(?:(?P<q>['"]?)(?:[\w.-]*/)*(?P<val>{words})(?P=q)(?![\w./-]))?"""

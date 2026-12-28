@@ -494,7 +494,13 @@ def names_rm(words):
 WRAPPERS = frozenset(("sudo", "doas", "su", "env", "command", "builtin", "exec", "eval", "nice", "nohup", "ionice",
                       "setsid", "stdbuf", "timeout", "xargs", "find", "coproc", "time", "sh", "bash", "dash", "zsh", "ksh"))
 KEYWORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"))
-SPELLED = re.compile(r"""[A-Za-z_]\w*=["']?(?:\$\(|`)\s*(?:echo|printf)\b""")  # alias x=$(printf r; printf m): what x runs is hidden
+SPELLED = re.compile(r"(?:\$\(|`)\s*(?:echo|printf)\b")
+QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)""", re.S)
+def hidden_alias(word, depth):
+    """alias x=$(printf r; printf m), quoted any way or after a ; in the value: the command x runs is spelled out by echo or printf."""
+    word = QUOTED.sub(lambda m: m[1] or m[3] or re.sub(r"\\([\\$`\"])", r"\1", m[2] or ""), word)
+    value = word.partition("=")[2]
+    return bool(SPELLED.search(value)) and runs_unresolved(value, depth + 1)
 def shell_word(cmd, i):
     """(raw word starting at i, index after it, raw bodies of the $(...) and `...` inside it)."""
     n, j, quoted, subs = len(cmd), i, False, []
@@ -539,7 +545,7 @@ def runs_unresolved(cmd, depth=0):
             word, i, subs = shell_word(cmd, i)
             if (head or wrapped) and not (word.isdigit() and i < n and cmd[i] in "<>"):
                 if wrapped == "alias":
-                    if SPELLED.match(word):
+                    if hidden_alias(word, depth):
                         return True
                 elif re.match(r"[A-Za-z_]\w*=", word):
                     pass
