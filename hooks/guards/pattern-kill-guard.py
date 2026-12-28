@@ -52,6 +52,8 @@ def ansi_decode(s):
     out, i = [], 0
     while i < len(s):
         if s[i] != "\\":
+            if s[i] == "\x00":
+                break
             out.append(s[i]); i += 1; continue
         i += 1
         if i >= len(s):
@@ -86,6 +88,9 @@ def ansi_decode(s):
             out.append("\x7f" if ch == "?" else chr(ord(ch.upper()) ^ 0x40 if ch.isascii() and ch.isalpha() else ord(ch) & 0x1f))
         else:
             out.append(c)
+        if out and out[-1] == "\x00":
+            out.pop()
+            break
     return "".join(out)
 
 
