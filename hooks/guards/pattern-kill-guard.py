@@ -470,6 +470,8 @@ def pattern_kill(cmd, level=0, under=""):
                 continue
             if runs():
                 return True
+            if t in PIPES and (text := said(words)):
+                bodies = [text]
             piped = t in PIPES and (piped or name_of(words) == "pgrep")
             keep = t in PIPES and not reads_script(words) or bd > 0 or t in "{}" or stack
             bodies = bodies if keep else []
@@ -482,6 +484,28 @@ def pattern_kill(cmd, level=0, under=""):
             target = t if "&" not in t or t[0] == "&" else False
             hs = t == "<<<"
     return False
+
+
+def said(words):
+    """Text echo or printf prints from literal arguments, "" for anything else."""
+    i, _ = command_at(words)
+    if i is None or words[i].rsplit("/", 1)[-1] not in ("echo", "printf"):
+        return ""
+    name, args = words[i].rsplit("/", 1)[-1], [a for a in words[i + 1:] if not re.fullmatch(r"-[neE]+", a)]
+    if name == "printf" and len(args) > 1 and "%" in args[0]:
+        args = args[1:]
+    return " ".join(args)
+
+
+def filled_cmds(cmd):
+    """cmd with uses of a variable holding a quoted command line (c='pkill -f x'; $c) filled in."""
+    vals = {}
+    for m in re.finditer(r"""(?<![\w$])([A-Za-z_]\w*)=(['"])((?:\\.|(?!\2).)*)\2""", cmd, re.S):
+        if re.search(r"\s", m[3]):
+            vals[m[1]] = re.sub(r"\\([\\$`\"])", r"\1", m[3])
+    if not vals:
+        return cmd
+    return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", lambda m: vals.get(m[1] or m[2], m[0]), cmd)
 
 
 def strip_substs(s):
@@ -533,6 +557,7 @@ def main():
     if not cmd:
         return
     cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
+    cmd = filled_cmds(cmd)
     # as written, with p$(true)kill joined up, and with $(echo pkill) or k=pkill; $k filled in
     readings = dict.fromkeys((cmd, strip_substs(cmd), *(resolve(c, r"p?kill|killall|pgrep") for c in (cmd, *scripts(cmd)))))
     if (any(re.search(r"k\W*i\W*l\W*l", c) for c in (cmd, strip_substs(cmd), ansi_words(cmd)))
