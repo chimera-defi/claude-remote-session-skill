@@ -20,7 +20,7 @@ MSG = "queue swarm work with `swarm add FILE`; caps belong to the fleet's swarm 
 
 def flat(s):
     """The path spelling the shell means: quotes and backslashes gone, slashes collapsed."""
-    v = s.replace("\\", "").replace('"', "/").replace("'", "/")
+    v = s.replace("\\", "").replace('"', "").replace("'", "")
     return os.path.normpath(v)
 
 
