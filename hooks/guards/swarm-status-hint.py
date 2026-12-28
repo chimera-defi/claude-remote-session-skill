@@ -47,6 +47,29 @@ def reads_status(seg):
     return bool(TOOLS.search(masked) and NAME.search(seg))
 
 
+def claim_marker(sid):
+    """Create this session's marker; True if new, False if it existed, None if the dir is unusable."""
+    name = hashlib.sha256(sid.encode("utf-8")).hexdigest()
+    try:
+        os.makedirs(DIR, mode=0o700, exist_ok=True)
+        dfd = os.open(DIR, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        os.fchmod(dfd, 0o700)  # mode= is ignored on a dir that already exists
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                     0o600, dir_fd=dfd)
+    except FileExistsError:
+        return False
+    except OSError:
+        return None
+    finally:
+        os.close(dfd)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("1\n")
+    return True
+
+
 def main():
     try:
         p = payload()
@@ -55,18 +78,11 @@ def main():
             return
         sid = p.get("session_id")
         sid = sid if isinstance(sid, str) and sid else ""
-        marker = os.path.join(DIR, hashlib.sha256(sid.encode("utf-8")).hexdigest())
         hit = any(reads_status(s) for s in segments(cmd))
         if not hit:
             return
-        try:
-            os.makedirs(DIR, mode=0o700, exist_ok=True)
-            with open(marker, "x", encoding="utf-8") as fh:
-                fh.write("1\n")
-        except FileExistsError:
+        if claim_marker(sid) is False:
             return
-        except OSError:
-            pass
         sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": MSG}}) + "\n")
     except Exception:
         pass
