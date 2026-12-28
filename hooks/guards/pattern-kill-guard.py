@@ -247,12 +247,13 @@ def stdin_cat(toks, i):
 def killword(i, toks):
     """True when token i runs kill: kill in command position, or a shell or eval whose script argument starts with kill."""
     t = toks[i][0]
-    j = i - 1
-    while j >= 0 and (toks[j][0].rsplit("/", 1)[-1] in WRAPPERS or ASSIGN.match(toks[j][0]) or toks[j][0][:1] == "-" or NUMBER.match(toks[j][0])):
-        j -= 1
-    base = "" if j < 0 or toks[j][0] in ENDS or toks[j][0] in PIPES or toks[j][0] in OPENS else toks[j][0].rsplit("/", 1)[-1]
     if t.rsplit("/", 1)[-1] == "kill":
-        return base in ("", "kill", ")", "<<", "<<<")
+        stop = ENDS | PIPES | KEYWORDS | {"(", ")", "<<", "<<<"}
+        start = i
+        while start > 0 and toks[start - 1][0] not in stop:
+            start -= 1
+        words = [w for w, _ in toks[start:i + 1]]
+        return command_at(words)[0] == len(words) - 1
     head = t.split()
     if not head or head[0].rsplit("/", 1)[-1] not in ("kill", "killall", "pkill"):
         return False
