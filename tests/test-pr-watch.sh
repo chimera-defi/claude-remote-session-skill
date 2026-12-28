@@ -389,4 +389,24 @@ for case in feature-a:0 main:1; do
   [ "$got" = "${case#*:}" ] || { echo "FAIL merged into ${case%:*}: deploy flags: got '$got', want '${case#*:}'"; fail=1; }
 done
 rm -f "$F2/base"
+# ASKS rows that do not name the merged repo: a bare #n or another repo's "name PR n" is not a match
+cat >"$T/asks-unrelated.md" <<'X'
+| id | what | status |
+|---|---|---|
+| 1084 | agent-skills PR 7 | open |
+| 1061 | push #7 | open |
+| 2000 | ship PR 7 | open |
+| 2001 | follow up #7 in r | open |
+X
+PR_WATCH_ASKS="$T/asks-unrelated.md" python3 - "$S" <<'PY' || fail=1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("prwatch", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+got = m.open_asks("o/r#7")
+assert all("1084" not in x for x in got), got
+assert all("1061" not in x for x in got), got
+assert any("2000" in x and x.startswith("possible: ASKS") for x in got), got
+assert any("2001" in x and x.startswith("ASKS") for x in got), got
+PY
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail
