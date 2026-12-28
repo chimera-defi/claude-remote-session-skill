@@ -7,8 +7,8 @@ from _hook import deny, payload, resolve, scripts, shell_cmd
 
 MSG = "pattern-kill blocked: record the PID at start and kill only that PID (no pkill -f, killall, or pgrep | xargs kill)"
 LEX = re.compile(r"""(?P<sp>[ \t\r]+)|(?P<arith>\$?\(\((?:[^()\n;]|\([^()\n;]*\))*\)\))|(?P<op>\d*[<>]&[\d-]*|&>>?|<<<|<<-?|\d*>>|\|\||&&|\|&|;;|\d*[<>]|[;&|\n()])"""
-                 r"""|'(?P<sq>[^']*)'?|"(?P<dq>(?:\\.|\$\((?:[^()]|\([^()]*\))*\)|[^"\\])*)"?|`(?P<bq>[^`]*)`?|\\(?P<esc>.)"""
-                 r"""|(?P<w>(?:\$\{[^}\n]{0,200}\}|\{\}|[^\s'"`\\;&|(){}<>\d]|\d+(?![\d<>]))+|\d+)|(?P<brace>[{}])|.""", re.S)
+                 r"""|\$'(?P<ansic>(?:\\.|[^'\\])*)'?|'(?P<sq>[^']*)'?|\$?"(?P<dq>(?:\\.|\$\((?:[^()]|\([^()]*\))*\)|[^"\\])*)"?|`(?P<bq>[^`]*)`?|\\(?P<esc>.)"""
+                 r"""|(?P<w>(?:\$\{[^}\n]{0,200}\}|\$\w+|\$[@*#?!$-]|\$(?!['"])|\{\}|[^\s'"`\\;&|(){}<>\d$]|\d+(?![\d<>]))+|\d+)|(?P<brace>[{}])|.""", re.S)
 ENDS = {";", ";;", "&", "&&", "||", "\n"}
 PIPES = {"|", "|&"}
 KEYWORDS = {"!", "if", "then", "else", "elif", "do", "while", "until", "{", "}"}
@@ -40,6 +40,53 @@ def substitutions(s):
             out.append(s[i:end])
             i = end
     return out
+
+
+SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r",
+          "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+HEX = set("0123456789abcdefABCDEF")
+
+
+def ansi_decode(s):
+    """The text bash's $'...' gives: escapes are resolved, so $'\\x70kill' is pkill."""
+    out, i = [], 0
+    while i < len(s):
+        if s[i] != "\\":
+            out.append(s[i]); i += 1; continue
+        i += 1
+        if i >= len(s):
+            break
+        c, i = s[i], i + 1
+        if c in SIMPLE:
+            out.append(SIMPLE[c])
+        elif c in "xX":
+            j = i
+            while j < len(s) and j < i + 2 and s[j] in HEX:
+                j += 1
+            out.append(chr(int(s[i:j], 16)) if j > i else "\\" + c); i = j
+        elif c in "01234567":
+            j = i
+            while j < len(s) and j < i + 2 and s[j] in "01234567":
+                j += 1
+            out.append(chr(int(c + s[i:j], 8) & 0xff)); i = j
+        elif c in "uU":
+            n, j = (4 if c == "u" else 8), i
+            while j < len(s) and j < i + n and s[j] in HEX:
+                j += 1
+            if j > i:
+                try:
+                    out.append(chr(int(s[i:j], 16)))
+                except (ValueError, OverflowError):
+                    pass
+            else:
+                out.append("\\" + c)
+            i = j
+        elif c == "c" and i < len(s):
+            ch, i = s[i], i + 1
+            out.append("\x7f" if ch == "?" else chr(ord(ch.upper()) ^ 0x40 if ch.isascii() and ch.isalpha() else ord(ch) & 0x1f))
+        else:
+            out.append(c)
+    return "".join(out)
 
 
 def lex(cmd):
@@ -78,8 +125,10 @@ def lex(cmd):
                     i = end.end() if end else len(cmd)
                 late = []
             continue
+        if kind == "ansic":
+            text = ansi_decode(text)
         word = (word or "") + text
-        quoted = quoted or kind in ("sq", "dq", "esc")
+        quoted = quoted or kind in ("sq", "dq", "esc", "ansic")
         if kind == "dq":
             inner += substitutions(text)
         elif kind == "bq":
@@ -465,6 +514,11 @@ def strip_substs(s):
     return "".join(out)
 
 
+def ansi_words(cmd):
+    """The command with each $'...' body decoded, for the cheap mention test."""
+    return re.sub(r"\$'((?:\\.|[^'\\])*)'?", lambda m: ansi_decode(m[1]), cmd)
+
+
 def main():
     cmd = shell_cmd(payload())
     if not cmd:
@@ -472,7 +526,8 @@ def main():
     cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
     # as written, with p$(true)kill joined up, and with $(echo pkill) or k=pkill; $k filled in
     readings = dict.fromkeys((cmd, strip_substs(cmd), *(resolve(c, r"p?kill|killall|pgrep") for c in (cmd, *scripts(cmd)))))
-    if any(re.search(r"k\W*i\W*l\W*l", c) and pattern_kill(c) for c in readings):
+    if (any(re.search(r"k\W*i\W*l\W*l", c) for c in (cmd, strip_substs(cmd), ansi_words(cmd)))
+            and any(pattern_kill(c) for c in readings)):
         deny(MSG)
 
 
