@@ -302,7 +302,7 @@ def main():
     if cmd is None:
         return
     # also with gh repo $(echo create) or R=repo; gh $R filled in
-    for rest in [r for c in dict.fromkeys((cmd, *(resolve(s, "repo|create|new") for s in (cmd, *scripts(cmd))))) for r in create_arg_list(c, strict=c != cmd)]:
+    for rest in [r for c in dict.fromkeys((cmd, *(resolve(s, "gh|repo|create|new") for s in (cmd, *scripts(cmd))))) for r in create_arg_list(c, strict=c != cmd)]:
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
             deny(MSG)
