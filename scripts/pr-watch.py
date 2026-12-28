@@ -193,7 +193,18 @@ def deploy_check(dep, flags, cache):
 def open_asks(ref):
     repo, _, n = ref.rpartition("#")
     if not ASKS or not os.path.exists(ASKS): return []
+    short = repo.rpartition("/")[2]
     pat = re.compile(rf"\bPR ?#?{re.escape(n)}\b|(?<![\w/])#{re.escape(n)}\b|/pull/{re.escape(n)}\b")
+    unnamed_pat = re.compile(rf"\bPR ?#?{re.escape(n)}\b|/pull/{re.escape(n)}\b")
+    def matches_unnamed(row):
+        for m in unnamed_pat.finditer(row):
+            if m.group(0).startswith("PR"):
+                before = row[:m.start()].rstrip()
+                tok = before.rsplit(None, 1)[-1].strip("`'\"()[]<>.,") if before else ""
+                if re.search(r"[-/_]", tok):
+                    continue
+            return True
+        return False
     out, state_idx = [], None
     for l in open(ASKS, errors="replace"):
         if not l.lstrip().startswith("|"):
@@ -204,12 +215,21 @@ def open_asks(ref):
         if c[0].lower() == "id":
             state_idx = next((i for i, x in enumerate(c) if x.lower() in ("state", "status")), None)
             continue
-        if not pat.search(l):
+        names_repo = short in l
+        if not (pat.search(l) if names_repo else matches_unnamed(l)):
+            continue
+        def tok_before(m):
+            before = l[:m.start()].rstrip()
+            return before.rsplit(None, 1)[-1].strip("`'\"()[]<>.,:;|") if before else ""
+        other = next((tok_before(m) for m in pat.finditer(l)
+                      if re.search(r"[-/_]", tok_before(m)) and tok_before(m) not in (repo, short)), None)
+        if other and not any(tok_before(m) in (repo, short) or not re.search(r"[-/_]", tok_before(m))
+                             for m in pat.finditer(l)):
             continue
         cells = c[state_idx:state_idx + 1] if state_idx is not None else c
         if any(re.match(CLOSED, x, re.I) for x in cells):
             continue
-        out.append(f"ASKS {c[0]} still open after {ref} merged" if repo.rpartition("/")[2] in l else
+        out.append(f"ASKS {c[0]} still open after {ref} merged" if names_repo else
                    f"possible: ASKS {c[0]} still open after {ref} merged (row names no repo)")
     return out[:3]
 
