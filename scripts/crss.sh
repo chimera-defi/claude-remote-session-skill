@@ -349,7 +349,8 @@ swarm_job() { # NAME: a swarm job when no crss session has that name
   [ -n "$1" ] || return 1
   local o
   o=$(swarm_cli ls --json 2>/dev/null) || return 1
-  jq -e --arg n "$1" 'any(.[]; .id? == $n)' >/dev/null 2>&1 <<<"$o"
+  [ -n "${o//[[:space:]]/}" ] || return 1 # empty output: jq -e exits 0 without reading input
+  jq -e --arg n "$1" 'type == "array" and any(.[]; .id? == $n)' >/dev/null 2>&1 <<<"$o"
 }
 swarm_only() { # NAME...: none is a crss session and the first names a swarm job
   local a; for a; do known "$a" 2>/dev/null && return 1; done; swarm_job "$1"
