@@ -427,8 +427,14 @@ def pattern_kill(cmd, level=0, under=""):
 
 
 def strip_substs(s):
-    """Shell text with $(...), `...` and ${...} removed, so p$(true)kill reads as pkill."""
+    """Shell text with $(...), `...` and ${...} removed, so p$(true)kill reads as pkill; one that is a whole word reads as _."""
     out, i, n = [], 0, len(s)
+
+    def cut(j):
+        if (not out or out[-1] in " \t\n;&|(") and (j >= n or s[j] in " \t\n;&|)"):
+            out.append("_")
+        return j
+
     while i < n:
         c = s[i]
         if c == "\\" and i + 1 < n:
@@ -440,7 +446,7 @@ def strip_substs(s):
                 if s[j] == "(": depth += 1
                 elif s[j] == ")": depth -= 1
                 j += 1
-            i = j; continue
+            i = cut(j); continue
         if c == "$" and i + 1 < n and s[i + 1] == "{":
             depth, j = 1, i + 2
             while j < n and depth:
@@ -448,13 +454,13 @@ def strip_substs(s):
                 if s[j] == "{": depth += 1
                 elif s[j] == "}": depth -= 1
                 j += 1
-            i = j; continue
+            i = cut(j); continue
         if c == "`":
             j = i + 1
             while j < n and s[j] != "`":
                 if s[j] == "\\": j += 2; continue
                 j += 1
-            i = j + 1; continue
+            i = cut(j + 1); continue
         out.append(c); i += 1
     return "".join(out)
 
@@ -465,7 +471,8 @@ def main():
         return
     cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
     # as written, with p$(true)kill joined up, and with $(echo pkill) or k=pkill; $k filled in
-    if any(re.search(r"k\W*i\W*l\W*l", c) and pattern_kill(c) for c in dict.fromkeys((cmd, strip_substs(cmd), resolve(cmd, r"p?kill|killall|pgrep")))):
+    readings = dict.fromkeys((cmd, strip_substs(cmd), resolve(cmd, r"p?kill|killall|pgrep")))
+    if any(re.search(r"k\W*i\W*l\W*l", c) and pattern_kill(c) for c in readings):
         deny(MSG)
 
 

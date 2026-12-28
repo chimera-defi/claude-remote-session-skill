@@ -12,8 +12,9 @@ import signal
 import sys
 
 # Same patterns as self-improve/redact.py, kept standalone for public installs.
+PREFIXED = r"(?:sk-|gsk_|xai-|ghp_|gho_|github_pat_|AIza|AKIA|hf_|csk-|nvapi-|vck_|fw_|(?:sk|rk)_(?:live|test)_|xox[abcdeoprs]-|glpat-|npm_(?=[A-Za-z0-9]{30})|pypi-Ag|SG\.)[A-Za-z0-9_.-]{16,}(?<!\.)"
 KEY = (
-    r"(?<![A-Za-z0-9_-])(?:(?:sk-|gsk_|xai-|ghp_|gho_|github_pat_|AIza|AKIA|hf_|csk-|nvapi-|vck_|fw_|(?:sk|rk)_(?:live|test)_|xox[abcdeoprs]-|glpat-|npm_(?=[A-Za-z0-9]{30})|pypi-Ag|SG\.)[A-Za-z0-9_.-]{16,}(?<!\.)"
+    r"(?<![A-Za-z0-9_-])(?:" + PREFIXED +
     # AWS secret access key: exactly 40 characters, mixed case and digits, with a / or +.
     # A leading slash or three slashes reads as a file path and stays.
     r"|(?<![A-Za-z0-9/+])(?!/)(?!(?:[A-Za-z0-9+]*/){3})(?=[A-Za-z0-9]{0,39}[/+])(?=[A-Za-z/+]{0,39}[0-9])(?=[0-9A-Z/+]{0,39}[a-z])(?=[0-9a-z/+]{0,39}[A-Z])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])"
@@ -29,8 +30,8 @@ KEY = (
     r"""|(?i:(?<![A-Za-z0-9])authorization["']?\s*[:=]\s*["']?(?:token|basic)\s+[A-Za-z0-9._~+/=-]{8,})"""
     r"""|(?<=://)[^\s:/@"']+:[^\s/@"']{8,}(?=@)"""
 )
-# A session name or id is often a bare word of 20+ letters and digits, so only message text is read as a bare key line.
-NAME_SECRET = re.compile(KEY)
+# Session names and ids are long words of letters and digits themselves, so in a name only a known key prefix counts.
+NAME_SECRET = re.compile(r"(?<![A-Za-z0-9_-])" + PREFIXED)
 SECRET = re.compile(KEY + r"|^[ \t]*(?=\S*[0-9])(?=\S*[A-Za-z])[A-Za-z0-9_+=-]{20,}[ \t]*$", re.M)
 
 

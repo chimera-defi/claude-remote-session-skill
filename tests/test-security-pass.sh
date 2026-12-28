@@ -23,6 +23,7 @@ for cmd in ("bash -O extglob -c '/bin/+([r])m -f x'", "/bin/r[^g-i] -f x", "/bin
         continue
     raise SystemExit("allowed: " + cmd)
 tg.prompt(dict(ev, tool_input={"command": "echo make test"}))
+tg.prompt(dict(ev, tool_input={"command": "env ROOT=$(pwd) printenv ROOT"}))
 PY
 
 check "private-repo-guard: creates via alias or flag value are blocked" python3 -IB - "$ROOT" <<'PY'
@@ -43,6 +44,9 @@ assert rc("bash -c 'gh repo create org/name --private'") == 0
 assert rc("gh repo $(echo view) foo") == 0
 assert rc("gh repo $(echo create) org/name --private") == 0
 assert rc("R=repo; gh $R create org/name --private") == 0
+assert rc('echo bash "gh repo create demo"') == 0
+assert rc("timeout 9 bash -c 'gh repo create org/name --public'") == 2
+assert rc("x=" + "a" * 300 + "/repo; echo " + "$x " * 60000) == 0  # one short word per use, so the text does not grow
 assert rc("cat > p.txt <<'E'\nrun `gh pr view N` in the repo\nor `gh pr view $N` under a new heading\nE") == 0
 PY
 
@@ -64,7 +68,7 @@ for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\i
             "p$(true)kill -f x", "p`true`kill -f x",
             "$(echo pkill) -f x", "cmd=pkill; $cmd -f x", "bash -c 'k=pkill; ${k} -f x'", "K=kill; pgrep -f x | xargs $K"):
     assert rc("pattern-kill-guard.py", cmd) == 2, cmd
-for cmd in ("echo $(echo pkill)", "k=pkill; echo $k", 'kill $PID; "$BIN" --version', "$V -m py_compile a.py; pgrep -af x",
+for cmd in ("echo $(echo pkill)", "k=pkill; echo $k", "k=pkill; k=echo; $k hello", "cmd=echo; ${cmd} pkill -f foo", 'kill $PID; "$BIN" --version', "$V -m py_compile a.py; pgrep -af x",
             "for p in $(pgrep -f x | head -3); do readlink /proc/$p/cwd; renice -n 19 -p $p; done"):
     assert rc("pattern-kill-guard.py", cmd) == 0, cmd
 assert rc("commit-trailer-guard.py", "git --no-pager commit -m 'Claude-Session: abc'") == 2
@@ -115,5 +119,9 @@ PATH="$T/bin:$PATH" BUSLOG="$T/buslog" BUS_SENDER=x python3 "$ROOT/scripts/bus-a
 check "bus-audit: a secret target name is withheld" bash -c '! grep -q ghp_ "$1" && grep -q "to=withheld outcome=refused body withheld" "$1"' _ "$T/buslog"
 : >"$T/buslog"
 printf hello | PATH="$T/bin:$PATH" BUSLOG="$T/buslog" BUS_SENDER=rules-check-owner-1226 python3 "$ROOT/scripts/bus-audit.py" registered hooks-parity-owner-1226 delivered '' >/dev/null 2>&1 || true
+for n in agent_host_integration_review_1228 Agent-Host-Integration-Review-1228 9a6ea2bb-9d72-4add-94d6-34215bdb5737; do
+  printf hello | PATH="$T/bin:$PATH" BUSLOG="$T/buslog" BUS_SENDER=x python3 "$ROOT/scripts/bus-audit.py" registered "$n" delivered '' >/dev/null 2>&1 || true
+done
+check "bus-audit: long names and ids are not read as keys" bash -c '[ "$(grep -c "|hello|" "$1")" = 4 ]' _ "$T/buslog"
 check "bus-audit: a long dated session name keeps its own mailbox" grep -qF 'BUS|post|hooks-parity-owner-1226|hello|note|rules-check-owner-1226' "$T/buslog"
 exit $fail

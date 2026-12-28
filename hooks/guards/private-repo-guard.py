@@ -26,7 +26,7 @@ def create_arg_list(cmd, depth=0):
         toks = list(lex)
     except ValueError:
         toks = cmd.split()
-    found, seg, runner = [], [], False
+    found, seg, runner, lead = [], [], False, True
     def scan(words):
         for j, t in enumerate(words):
             if t == "repo" and j + 1 < len(words) and words[j + 1] in ("create", "new"):
@@ -34,13 +34,14 @@ def create_arg_list(cmd, depth=0):
     # single pass: split on separators, then read each command's arguments after repo create|new
     for tok in toks:
         if tok in SEPARATORS:
-            scan(seg); seg, runner = [], False
+            scan(seg); seg, runner, lead = [], False, True
             continue
         # a shell or eval runs its quoted string argument as a command of its own
         if runner and depth < 3 and re.search(r"\s", tok):
             found.extend(create_arg_list(tok, depth + 1)); runner = False
-        elif os.path.basename(tok) in RUNNERS:
+        elif lead and os.path.basename(tok) in RUNNERS:
             runner = True
+        lead = lead and bool(LEAD_WORD.fullmatch(tok))
         seg.append(tok)
     scan(seg)
     return found
@@ -250,7 +251,7 @@ def main():
     if cmd is None:
         return
     # also with gh repo $(echo create) or R=repo; gh $R filled in
-    for rest in create_arg_list(cmd) + create_arg_list(resolve(cmd, "repo|create|new")):
+    for rest in [r for c in dict.fromkeys((cmd, resolve(cmd, "repo|create|new"))) for r in create_arg_list(c)]:
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
             deny(MSG)

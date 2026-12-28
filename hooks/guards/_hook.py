@@ -68,9 +68,17 @@ def deny(reason):
 
 
 def resolve(cmd, words):
-    """cmd with $(... echo WORD), `echo WORD` and variables set to WORD replaced by WORD (words: a regex of the ones that matter)."""
-    word = rf"""(['"]?)((?:[\w.-]*/)*(?:{words}))"""
-    cmd = re.sub(rf"\$\((?:[^()\n]*[\s;&|])?(?:echo|printf|which|command\s+-v)\s+{word}\1\s*\)", r"\2", cmd)
-    cmd = re.sub(rf"`(?:[^`\n]*[\s;&|])?(?:echo|printf|which|command\s+-v)\s+{word}\1\s*`", r"\2", cmd)
-    names = {m[1]: m[3] for m in re.finditer(rf"(?<![\w$])([A-Za-z_]\w*)={word}\2(?![\w./-])", cmd)}
-    return re.sub(r"\$(?:(\w+)|\{(\w+)\})", lambda m: names.get(m[1] or m[2], m[0]), cmd) if names else cmd
+    """cmd with $(... echo WORD), `echo WORD` and uses of a variable last set to WORD replaced by WORD, without its
+    path (words: a regex of the ones that matter)."""
+    say = rf"""[\s;&|])?(?:echo|printf|which|command\s+-v)\s+(['"]?)(?:[\w.-]*/)*({words})\1\s*"""
+    cmd = re.sub(rf"\$\((?:[^()\n]*{say}\)", r"\2", cmd)
+    cmd = re.sub(rf"`(?:[^`\n]*{say}`", r"\2", cmd)
+    names = {}
+
+    def fill(m):
+        if m["set"]:
+            names[m["set"]] = m["val"]
+            return m[0]
+        return names.get(m["use"] or m["brace"]) or m[0]
+    return re.sub(rf"""(?<![\w$])(?P<set>[A-Za-z_]\w*)=(?:(?P<q>['"]?)(?:[\w.-]*/)*(?P<val>{words})(?P=q)(?![\w./-]))?"""
+                  r"""|\$(?:(?P<use>\w+)|\{(?P<brace>\w+)\})""", fill, cmd)
