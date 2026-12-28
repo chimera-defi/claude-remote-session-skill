@@ -37,7 +37,7 @@ fi
 apt update
 apt install -y "${packages[@]}"
 
-if ! command -v gh >/dev/null 2>&1; then
+if ! command -v gh >/dev/null 2>&1 || [[ ! -f "$GH_KEYRING" || ! -f "$GH_SOURCES" ]]; then
   arch=$(dpkg --print-architecture)
   as_root mkdir -p -m 755 -- "$(dirname -- "$GH_KEYRING")"
   curl -fsSL -- "$GH_KEY_URL" | as_root tee -- "$GH_KEYRING" >/dev/null
