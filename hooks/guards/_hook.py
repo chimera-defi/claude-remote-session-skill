@@ -67,14 +67,14 @@ def deny(reason):
     raise SystemExit(2)
 
 
-# bash -c "..." whose every $ and backquote is escaped (group 2), or any other quoted text
-SCRIPT = re.compile(r"""(\b(?:ba|z|da|k)?sh\s+-[a-z]*c\s+)"((?:\\.|[^"\\$`])*)"|'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.S)
+# bash -c "..." run as a command, its every $ and backquote escaped (group 2), or any other quoted text
+SCRIPT = re.compile(r"""((?:^|[;&|\n(])[ \t]*(?:[\w./-]*/)?(?:ba|z|da|k)?sh\s+-[a-z]*c\s+)"((?:\\.|[^"\\$`])*)"(?=[\s;&|)]|$)|'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.S)
 COPY = re.compile(r"""("?)\$(?:(\w+)|\{(\w+)\})\1(?=[\s;&|)`]|$)""")  # the value in k=$j
 
 
 def scripts(cmd):
-    """The scripts of its bash -c "...", as bash gets them; each is a shell of its own, so read it apart from cmd."""
-    return [re.sub(r"\\([\\$`\"])", r"\1", m[2]) for m in SCRIPT.finditer(cmd) if m[1]]
+    """The scripts of its bash -c "...\\$k..." as bash gets them; each is a shell of its own, so read it apart from cmd."""
+    return [re.sub(r"\\([\\$`\"])", r"\1", m[2]) for m in SCRIPT.finditer(cmd) if m[1] and "\\$" in m[2]]
 
 
 def resolve(cmd, words):
