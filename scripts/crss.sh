@@ -354,6 +354,16 @@ swarm_job() { # NAME: a swarm job when no crss session has that name
 swarm_only() { # NAME...: none is a crss session and the first names a swarm job
   local a; for a; do known "$a" 2>/dev/null && return 1; done; swarm_job "$1"
 }
+swarm_rows() { # JSON NAME...: ls rows for swarm jobs (swarm ls takes no names); 1: a crss session or no job among them, 2: some NAME is no job
+  local json=$1 a o rc=0; shift
+  for a; do known "$a" 2>/dev/null && return 1; done
+  o=$(swarm_cli ls --json 2>/dev/null | jq -c '[.[] | select(.id | IN($ARGS.positional[]))]' --args "$@" 2>/dev/null) || return 1
+  [ "${o:-[]}" != '[]' ] || return 1
+  if [ -n "$json" ]; then printf '%s\n' "$o"
+  else jq -r '.[] | "\(.id)  \(.state // "-")  swarm:\(.lane // "-")  \(.by // "-")"' <<<"$o"; fi
+  for a; do jq -e --arg n "$a" 'any(.[]; .id == $n)' <<<"$o" >/dev/null || { echo "crss: no such session: $a" >&2; rc=2; }; done
+  return "$rc"
+}
 
 spawn_via_swarm() { # NAME DIR LANE WAIT BRIEF [TASK...]
   local n=$1 dir=$2 lane=${3:-any} wait=$4 brief=$5 body src by
@@ -654,7 +664,7 @@ cmd_adopt() { # SID NAME [DIR]
 }
 
 cmd_ls() {
-  local n r st v x s json='' filt=() rows='' rc=0 a b c d e f g all='' hrs=30 tmp='' orows='' orig=("$@")
+  local n r st v x s json='' filt=() rows='' rc=0 a b c d e f g all='' hrs=30 tmp='' orows=''
   local by title mark pend=() qsids=() US=$'\x1f'
   while [ $# -gt 0 ]; do
     case $1 in
@@ -666,7 +676,11 @@ cmd_ls() {
     shift
   done
   [ -z "$all" ] || [ ${#filt[@]} -eq 0 ] || die "ls: --all takes no NAME"
-  if [ ${#filt[@]} -gt 0 ] && swarm_only "${filt[@]}"; then swarm_cli ls "${orig[@]}"; return; fi
+  if [ ${#filt[@]} -gt 0 ]; then
+    swarm_rows "$json" "${filt[@]}" || rc=$?
+    [ "$rc" = 1 ] || return "$rc"
+    rc=0
+  fi
   want() { [ ${#filt[@]} -eq 0 ] || [[ " ${filt[*]} " == *" $1 "* ]]; }
   load_ptree # one ps for all rows' cpid lookups
   _load_tmsnap # one list-sessions + one list-panes for all rows
