@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import sys
 import time
-from _hook import deny, drop_heredocs, payload, resolve, shell_cmd
+from _hook import deny, drop_heredocs, payload, resolve, scripts, shell_cmd
 
 MSG = "gh repo create needs --private; new GitHub repos start private (only the operator publicizes after leak scan and review)"
 CREATE_VALUE_FLAGS = {"-d", "--description", "-g", "--gitignore", "-h", "--homepage",
@@ -22,7 +22,7 @@ SEPARATORS = (";", "&&", "||", "|", "&", "(", ")")
 WRAPPER_VALUE_FLAGS = {
     "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R", "--user", "--group", "--chdir",
              "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"},
-    "doas": {"-u", "-C"}, "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
+    "doas": {"-u", "-C"}, "env": {"-u", "-C", "--unset", "--chdir"},
     "nice": {"-n", "--adjustment"}, "ionice": {"-c", "-n", "-p", "-P", "-u", "--class", "--classdata"},
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
     "timeout": {"-s", "-k", "--signal", "--kill-after"}, "exec": {"-a"}, "time": {"-f", "-o"},
@@ -38,7 +38,7 @@ def command_index(words):
     while i < len(words):
         w = words[i]
         base = os.path.basename(w)
-        if base == "command" and re.match(r"(?:-p )*-p*[vV]", " ".join(words[i + 1:i + 4])):
+        if base == "command" and re.match(r"(?:-p+ )*-p*[vV]", " ".join(words[i + 1:i + 9])):
             return None  # a lookup, runs nothing
         if base in WRAPPERS:
             i += 1
@@ -297,7 +297,7 @@ def main():
     if cmd is None:
         return
     # also with gh repo $(echo create) or R=repo; gh $R filled in
-    for rest in [r for c in dict.fromkeys((cmd, resolve(cmd, "repo|create|new"))) for r in create_arg_list(c, strict=c != cmd)]:
+    for rest in [r for c in dict.fromkeys((cmd, *(resolve(s, "repo|create|new") for s in (cmd, *scripts(cmd))))) for r in create_arg_list(c, strict=c != cmd)]:
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
             deny(MSG)

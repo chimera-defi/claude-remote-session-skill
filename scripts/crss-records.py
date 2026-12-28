@@ -294,7 +294,7 @@ def cmd_trust(folder):
     keys = {folder}
     def git(*args):
         return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false",
-                               "-C", folder, *args], capture_output=True, text=True, errors="replace").stdout.strip()
+                               "-C", folder, *args], capture_output=True, text=True, errors="replace").stdout.removesuffix("\n")
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     if common.endswith("/.git"):
         root, top = os.path.dirname(common), git("rev-parse", "--show-toplevel")

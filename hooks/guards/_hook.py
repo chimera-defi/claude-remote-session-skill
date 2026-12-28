@@ -69,14 +69,17 @@ def deny(reason):
 
 # bash -c "..." whose every $ and backquote is escaped (group 2), or any other quoted text
 SCRIPT = re.compile(r"""(\b(?:ba|z|da|k)?sh\s+-[a-z]*c\s+)"((?:\\.|[^"\\$`])*)"|'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.S)
-COPY = re.compile(r"""(['"]?)\$(?:(\w+)|\{(\w+)\})\1(?![\w./$'"{-])""")  # the value in k=$j
+COPY = re.compile(r"""("?)\$(?:(\w+)|\{(\w+)\})\1(?=[\s;&|)`]|$)""")  # the value in k=$j
+
+
+def scripts(cmd):
+    """The scripts of its bash -c "...", as bash gets them; each is a shell of its own, so read it apart from cmd."""
+    return [re.sub(r"\\([\\$`\"])", r"\1", m[2]) for m in SCRIPT.finditer(cmd) if m[1]]
 
 
 def resolve(cmd, words):
     """cmd with $(... echo WORD), `echo WORD` and uses of a variable last set to WORD replaced by WORD, without its
     path (words: a regex of the ones that matter)."""
-    # bash -c "k=pkill; \$k": the script as bash gets it, still one quoted word; other quoted text is left alone
-    cmd = SCRIPT.sub(lambda m: m[1] + "'" + re.sub(r"\\([\\$`\"])", r"\1", m[2]).replace("'", "'\\''") + "'" if m[1] else m[0], cmd)
     say = rf"""[\s;&|])?(?:echo|printf|which|command\s+-v)\s+(['"]?)(?:[\w.-]*/)*({words})\1\s*"""
     cmd = re.sub(rf"\$\((?:(?:(?!echo|printf)[^()\n])*{say}\)", r"\2", cmd)
     cmd = re.sub(rf"`(?:(?:(?!echo|printf)[^`\n])*{say}`", r"\2", cmd)
