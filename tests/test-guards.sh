@@ -378,6 +378,7 @@ run swarm-queue-redir2 block swarm-queue-guard.py "$(jcmd 'mv /tmp/brief.md swar
 run swarm-queue-read-redir allow swarm-queue-guard.py "$(jcmd 'cp swarm/queue/x.md /tmp/y 2>&1')"
 run other-queue-file allow swarm-queue-guard.py "$(jcmd 'date > logs/queue.log; sed -i s/a/b/ src/queue.py')"
 run swarm-queue-tdir block swarm-queue-guard.py "$(jcmd 'cp -t swarm/queue /tmp/b.md')"
+run swarm-queue-dslash block swarm-queue-guard.py "$(jcmd 'cp a swarm//queue/x.md')"
 
 # brief-format-lint
 printf 'cwd: /tmp/work\nlane: any\nTask: do a small thing.\nLine budget: 20 lines.\nTest: bash tests/test-x.sh\n' >"$T/good.md"

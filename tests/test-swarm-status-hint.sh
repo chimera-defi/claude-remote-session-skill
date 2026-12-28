@@ -54,6 +54,14 @@ h=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).h
 [ -f "$T/state/crss/swarm-status-hint/$h" ] || { echo "FAIL marker S1 missing"; fail=1; }
 h2=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' S2)
 [ -f "$T/state/crss/swarm-status-hint/$h2" ] || { echo "FAIL marker S2 missing"; fail=1; }
+# a marker dir left permissive by an old version is tightened
+mkdir -p "$T/loose/crss/swarm-status-hint"; chmod 755 "$T/loose/crss/swarm-status-hint"
+run loose "$(hintjson SL 'grep STATUS.tsv x')" hint "$T/loose"
+[ "$(stat -c %a "$T/loose/crss/swarm-status-hint")" = 700 ] || { echo "FAIL loose dir not tightened"; fail=1; }
+# a symlinked marker dir is not followed
+mkdir -p "$T/link/crss" "$T/link-target"; ln -s "$T/link-target" "$T/link/crss/swarm-status-hint"
+run linked "$(hintjson SM 'grep STATUS.tsv x')" hint "$T/link"
+[ -z "$(ls -A "$T/link-target")" ] || { echo "FAIL marker written through symlink"; fail=1; }
 # unwritable marker dir still exits 0
 mkdir "$T/ro"; chmod 000 "$T/ro"
 out=$(printf '%s' "$(hintjson SZ 'grep STATUS.tsv x')" | XDG_STATE_HOME="$T/ro/sub" python3 "$G/swarm-status-hint.py" 2>"$T/err2"); rc=$?
