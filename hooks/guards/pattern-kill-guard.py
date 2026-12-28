@@ -3,7 +3,7 @@
 kill $(pgrep ...)). Only words the shell would run count, also inside $(...), bash -c, eval, ssh and a heredoc fed to
 a shell; a mention in a search, an echo, a message or a brief passes."""
 import re
-from _hook import deny, payload, resolve, shell_cmd
+from _hook import deny, payload, resolve, scripts, shell_cmd
 
 MSG = "pattern-kill blocked: record the PID at start and kill only that PID (no pkill -f, killall, or pgrep | xargs kill)"
 LEX = re.compile(r"""(?P<sp>[ \t\r]+)|(?P<arith>\$?\(\((?:[^()\n;]|\([^()\n;]*\))*\)\))|(?P<op>\d*[<>]&[\d-]*|&>>?|<<<|<<-?|\d*>>|\|\||&&|\|&|;;|\d*[<>]|[;&|\n()])"""
@@ -471,7 +471,7 @@ def main():
         return
     cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
     # as written, with p$(true)kill joined up, and with $(echo pkill) or k=pkill; $k filled in
-    readings = dict.fromkeys((cmd, strip_substs(cmd), resolve(cmd, r"p?kill|killall|pgrep")))
+    readings = dict.fromkeys((cmd, strip_substs(cmd), *(resolve(c, r"p?kill|killall|pgrep") for c in (cmd, *scripts(cmd)))))
     if any(re.search(r"k\W*i\W*l\W*l", c) and pattern_kill(c) for c in readings):
         deny(MSG)
 

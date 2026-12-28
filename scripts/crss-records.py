@@ -292,11 +292,16 @@ def cmd_trust(folder):
     """A worktree's trust is keyed by its main repo root, and running claudes rewrite the file: re-read until it holds."""
     path = f"{HOME}/.claude.json"
     keys = {folder}
-    git = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false",
-                          "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                         capture_output=True, text=True, errors="replace").stdout.strip()
-    if git.endswith("/.git"):
-        keys.add(os.path.dirname(git))
+    def git(*args):
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false",
+                               "-C", folder, *args], capture_output=True, text=True, errors="replace").stdout.removesuffix("\n")
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common.endswith("/.git"):
+        root, top = os.path.dirname(common), git("rev-parse", "--show-toplevel")
+        # a .git file can name any repo: trust its root only if folder is in that repo or in a worktree it lists
+        known = [root] + [x[9:] for x in git("worktree", "list", "--porcelain").split("\n") if x.startswith("worktree ")]
+        if top and os.path.realpath(top) in map(os.path.realpath, known):
+            keys.add(root)
     for _ in range(6):
         try:
             with open(path) as fh:

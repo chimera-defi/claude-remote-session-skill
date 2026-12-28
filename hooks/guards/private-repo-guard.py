@@ -10,13 +10,55 @@ import shlex
 import subprocess
 import sys
 import time
-from _hook import deny, drop_heredocs, payload, resolve, shell_cmd
+from _hook import deny, drop_heredocs, payload, resolve, scripts, shell_cmd
 
 MSG = "gh repo create needs --private; new GitHub repos start private (only the operator publicizes after leak scan and review)"
 CREATE_VALUE_FLAGS = {"-d", "--description", "-g", "--gitignore", "-h", "--homepage",
                       "-l", "--license", "-r", "--remote", "-s", "--source",
                       "-t", "--team", "-p", "--template"}
 SEPARATORS = (";", "&&", "||", "|", "&", "(", ")")
+
+
+WRAPPER_VALUE_FLAGS = {
+    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R", "--user", "--group", "--chdir",
+             "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"},
+    "doas": {"-u", "-C"}, "env": {"-u", "-C", "--unset", "--chdir"},
+    "nice": {"-n", "--adjustment"}, "ionice": {"-c", "-n", "-p", "-P", "-u", "--class", "--classdata"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"}, "exec": {"-a"}, "time": {"-f", "-o"},
+    "watch": {"-n", "--interval"},
+    "su": {"-c", "--command", "-g", "--group", "-G", "--supp-group", "-s", "--shell", "-w", "--whitelist-environment"},
+}
+WRAPPERS = frozenset(WRAPPER_VALUE_FLAGS) | {"builtin", "command", "nohup", "setsid", "rtk", "proxy"}
+
+
+def command_index(words):
+    """Index of the command word after leading assignments and wrappers (with their options), or None."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        base = os.path.basename(w)
+        if base == "command" and re.match(r"(?:-p+ )*-p*[vV]", " ".join(words[i + 1:i + 9])):
+            return None  # a lookup, runs nothing
+        if base in WRAPPERS:
+            i += 1
+            while i < len(words):
+                t = words[i]
+                if os.path.basename(t) in WRAPPERS:
+                    break
+                if t.startswith("-"):
+                    i += 2 if t in WRAPPER_VALUE_FLAGS.get(base, ()) else 1
+                    continue
+                if LEAD_WORD.fullmatch(t):
+                    i += 1
+                    continue
+                break
+            continue
+        if LEAD_WORD.fullmatch(w):
+            i += 1
+            continue
+        return i
+    return None
 
 
 def create_arg_list(cmd, depth=0, strict=False):
@@ -29,8 +71,8 @@ def create_arg_list(cmd, depth=0, strict=False):
         toks = cmd.split()
     found, seg, runner, lead = [], [], False, True
     def scan(words):
-        first = next((i for i, w in enumerate(words) if not LEAD_WORD.fullmatch(w)), -1)
-        if strict and (first < 0 or os.path.basename(words[first]) != "gh"):
+        first = command_index(words)
+        if strict and (first is None or os.path.basename(words[first]) != "gh"):
             return
         for j, t in enumerate(words):
             if t == "repo" and j + 1 < len(words) and words[j + 1] in ("create", "new") and (not strict or j == first + 1):
@@ -70,7 +112,7 @@ PR_URL = re.compile(r"https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)")
 MERGE_VALUE_FLAGS = {"-t", "--subject", "-b", "--body", "-F", "--body-file", "-A", "--author-email", "--match-head-commit"}
 LEAD_WORD = re.compile(r"-.*|[\d.]+[smh]?|\w+=.*|nice|timeout|env|time|batch|rtk|proxy|python3?|if|then|do|else|!|{")  # may stand before a command
 COMMENT_LINE = re.compile(r"^[ \t]*#[^\n]*(?<!['\"])$", re.M)  # its apostrophes are not quotes; one ending in a quote may close a string
-RUNNERS = {"bash", "sh", "zsh", "dash", "eval", "ssh", "xargs", "batch", "watch"}
+RUNNERS = {"bash", "sh", "zsh", "dash", "eval", "ssh", "xargs", "batch", "watch", "su"}
 
 
 def out(args, cwd=None, timeout=1.0):
@@ -255,7 +297,7 @@ def main():
     if cmd is None:
         return
     # also with gh repo $(echo create) or R=repo; gh $R filled in
-    for rest in [r for c in dict.fromkeys((cmd, resolve(cmd, "repo|create|new"))) for r in create_arg_list(c, strict=c != cmd)]:
+    for rest in [r for c in dict.fromkeys((cmd, *(resolve(s, "repo|create|new") for s in (cmd, *scripts(cmd))))) for r in create_arg_list(c, strict=c != cmd)]:
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
             deny(MSG)

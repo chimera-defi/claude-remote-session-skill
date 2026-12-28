@@ -67,6 +67,16 @@ def deny(reason):
     raise SystemExit(2)
 
 
+# bash -c "..." run as a command, its every $ and backquote escaped (group 2), or any other quoted text
+SCRIPT = re.compile(r"""((?:^|[;&|\n(])[ \t]*(?:[\w./-]*/)?(?:ba|z|da|k)?sh\s+-[a-z]*c\s+)"((?:\\.|[^"\\$`])*)"(?=[\s;&|)]|$)|'[^']*'|"(?:\\.|[^"\\])*"|\\.""", re.S)
+COPY = re.compile(r"""("?)\$(?:(\w+)|\{(\w+)\})\1(?=[\s;&|)`]|$)""")  # the value in k=$j
+
+
+def scripts(cmd):
+    """The scripts of its bash -c "...\\$k..." as bash gets them; each is a shell of its own, so read it apart from cmd."""
+    return [re.sub(r"\\([\\$`\"])", r"\1", m[2]) for m in SCRIPT.finditer(drop_heredocs(cmd)) if m[1] and "\\$" in m[2]]
+
+
 def resolve(cmd, words):
     """cmd with $(... echo WORD), `echo WORD` and uses of a variable last set to WORD replaced by WORD, without its
     path (words: a regex of the ones that matter)."""
@@ -77,7 +87,12 @@ def resolve(cmd, words):
 
     def fill(m):
         if m["set"]:
-            names[m["set"]] = m["val"]
+            name = m["set"]
+            if m["val"] is not None:
+                names[name] = m["val"]
+            else:
+                ref = COPY.match(m.string, m.end())
+                names[name] = names.get(ref[2] or ref[3]) if ref else None
             return m[0]
         return names.get(m["use"] or m["brace"]) or m[0]
     return re.sub(rf"""(?<![\w$"])(?P<set>[A-Za-z_]\w*)=(?:(?P<q>['"]?)(?:[\w.-]*/)*(?P<val>{words})(?P=q)(?![\w./-]))?"""
