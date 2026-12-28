@@ -22,7 +22,7 @@ SEPARATORS = (";", "&&", "||", "|", "&", "(", ")")
 WRAPPER_VALUE_FLAGS = {
     "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R", "--user", "--group", "--chdir",
              "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"},
-    "doas": {"-u", "-C"}, "env": {"-u", "-C", "--unset", "--chdir"},
+    "doas": {"-u", "-C"}, "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
     "nice": {"-n", "--adjustment"}, "ionice": {"-c", "-n", "-p", "-P", "-u", "--class", "--classdata"},
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
     "timeout": {"-s", "-k", "--signal", "--kill-after"}, "exec": {"-a"}, "time": {"-f", "-o"},
@@ -32,18 +32,23 @@ WRAPPER_VALUE_FLAGS = {
 WRAPPERS = frozenset(WRAPPER_VALUE_FLAGS) | {"builtin", "command", "nohup", "setsid", "rtk", "proxy"}
 
 
-def command_index(words):
+def command_index(words, found=None, depth=0):
     """Index of the command word after leading assignments and wrappers (with their options), or None."""
     i = 0
     while i < len(words):
         w = words[i]
         base = os.path.basename(w)
-        if base == "command" and re.match(r"(?:-p+ )*-p*[vV]", " ".join(words[i + 1:i + 9])):
+        if base == "command" and (re.match(r"(?:-p+ )*-p*[vV]", " ".join(words[i + 1:i + 9])) or words[i + 1:i + 2] in (["-v"], ["-V"])):
             return None  # a lookup, runs nothing
         if base in WRAPPERS:
             i += 1
             while i < len(words):
                 t = words[i]
+                if base == "env" and t in ("-S", "--split-string"):
+                    rest = words[i + 1:]
+                    if rest and found is not None:
+                        found.extend(create_arg_list(" ".join(rest), depth + 1, True))
+                    return None  # env splits the rest into one string and runs it
                 if os.path.basename(t) in WRAPPERS:
                     break
                 if t.startswith("-"):
@@ -71,7 +76,7 @@ def create_arg_list(cmd, depth=0, strict=False):
         toks = cmd.split()
     found, seg, runner, lead = [], [], False, True
     def scan(words):
-        first = command_index(words)
+        first = command_index(words, found, depth)
         if strict and (first is None or os.path.basename(words[first]) != "gh"):
             return
         for j, t in enumerate(words):
