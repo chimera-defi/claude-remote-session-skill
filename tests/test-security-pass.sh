@@ -16,7 +16,7 @@ ev = dict(hook_event_name="PermissionRequest", session_id="demo", cwd="/work",
 for cmd in ("bash -O extglob -c '/bin/+([r])m -f x'", "/bin/r[^g-i] -f x", "/bin/r[[.m.]] -f x",
             "/bin/r'[a-\\z]' -f x", "find . -exec $(echo r)m -f x \\;", "find . -exec sh -c 'r$@m -f x' \\;",
             "su -c \"$(echo r)m -f x\"", "time -p $(echo r)m -f x", "coproc $(echo r)m -f x",
-            "shopt -s expand_aliases\nalias x=$(printf r; printf m)\nx -rf .", "alias x=$(command -v rm); x -rf .",
+            "shopt -s expand_aliases\nalias x=$(printf r; printf m)\nx -rf .", "alias x=`echo rm`; x -rf .",
             "find . -name alias -exec $(printf r; printf m) {} \\;"):
     try:
         tg.prompt(dict(ev, tool_input={"command": cmd}))
@@ -25,7 +25,8 @@ for cmd in ("bash -O extglob -c '/bin/+([r])m -f x'", "/bin/r[^g-i] -f x", "/bin
     raise SystemExit("allowed: " + cmd)
 tg.prompt(dict(ev, tool_input={"command": "echo make test"}))
 for cmd in ("env ROOT=$(pwd) printenv ROOT", 'alias "$name"', 'alias python="$(command -v python3 2>/dev/null || command -v python)"',
-            'alias root="cd $(git rev-parse --show-toplevel)"', "alias ll='ls -l'"):
+            'alias root="cd $(git rev-parse --show-toplevel)"', "alias ll='ls -l'",
+            'alias here="cd $(printf %q "$PWD")"', 'alias cat="$(command -v bat || echo cat)"'):
     tg.prompt(dict(ev, tool_input={"command": cmd}))
 PY
 
