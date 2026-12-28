@@ -102,6 +102,41 @@ cp "$(command -v bash)" "$T/codex"
 cx() { out=$(export T H CRSS_PROC_ROOT=/proc; "$T/codex" -c "$(declare -f run); run 'Should I merge?'; :" codex "$@"); }
 cx; has codex-pane "numbered reply options"
 cx exec; quiet codex-exec
+# Codex Stop payload and rollout JSONL: same parts, Codex record shapes (envelope records, custom_tool_call/function_call and their outputs, task_complete last_agent_message)
+cxmk() { python3 - "$@" <<'PY'
+import json, sys
+rows = []
+def rec(t, p): rows.append({"timestamp": "t", "type": t, "payload": p})
+rec("session_meta", {"cwd": "/tmp"})
+rec("turn_context", {"turn_id": "t1", "cwd": "/tmp"})
+rec("response_item", {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]})
+rec("response_item", {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "working"}]})
+rec("response_item", {"type": "custom_tool_call", "id": "ctc1", "call_id": "call1", "name": "Bash", "status": "completed", "input": {"command": "git status"}})
+rec("response_item", {"type": "custom_tool_call_output", "id": "ctco1", "call_id": "call1", "output": [{"type": "input_text", "text": "clean"}]})
+rec("response_item", {"type": "function_call", "id": "fc1", "call_id": "call2", "name": "wait", "status": "completed", "arguments": "{}"})
+rec("response_item", {"type": "function_call_output", "id": "fco1", "call_id": "call2", "output": [{"type": "input_text", "text": "ok"}]})
+rec("response_item", {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done"}]})
+rec("event_msg", {"type": "task_complete", "turn_id": "t1", "last_agent_message": sys.argv[2]})
+open(sys.argv[1], "w").write("\n".join(json.dumps(r) for r in rows) + "\n")
+PY
+}
+cxrun() { out=$(printf '{"session_id":"S1","turn_id":"t1","transcript_path":"%s","cwd":"/tmp","hook_event_name":"Stop","stop_hook_active":%s,"last_assistant_message":null}' "$T/cx.jsonl" "${ACTIVE:-false}" | python3 "$H"); }
+cxmk "$T/cx.jsonl" "All done."; cxrun; quiet codex-plain-pass
+cxmk "$T/cx.jsonl" "Merge A or B?"; cxrun; has codex-choice "numbered reply options"; has codex-ask-list "posting in the user's name"
+[ "$(printf '%s\n' "$out" | wc -l)" = 1 ] || { echo "FAIL codex one block"; fail=1; }
+cxmk "$T/cx.jsonl" "Merge A or B?"; ACTIVE=true cxrun; quiet codex-stop-active
+cxmk "$T/cx.jsonl" "All done."; ACTIVE=true cxrun; quiet codex-stop-active-plain
+# a tool call whose input is not a dict (exec carries JavaScript) must not crash the parts that read it
+python3 - "$T/cx.jsonl" "All done." <<'PY'
+import json, sys
+rows = [{"timestamp": "t", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]}},
+        {"timestamp": "t", "type": "response_item", "payload": {"type": "custom_tool_call", "id": "ctc9", "call_id": "call9", "name": "exec", "status": "completed", "input": "await tools.exec_command({cmd: 'echo hi'})"}},
+        {"timestamp": "t", "type": "response_item", "payload": {"type": "custom_tool_call_output", "id": "ctco9", "call_id": "call9", "output": [{"type": "input_text", "text": "hi"}]}},
+        {"timestamp": "t", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": sys.argv[2]}}]
+open(sys.argv[1], "w").write("\n".join(json.dumps(r) for r in rows) + "\n")
+PY
+cxrun; quiet codex-exec-tool-call
+cxmk "$T/cx.jsonl" "Merge A or B?"; cxrun; has codex-still-blocks "numbered reply options"
 # out of time: what was already found is still emitted
 mkdir -p "$T/proc/77"; mkfifo "$T/proc/77/stat"
 out=$(END_TURN_LINT="$block" run "All good."); has alarm-keeps-lint "LINTED"

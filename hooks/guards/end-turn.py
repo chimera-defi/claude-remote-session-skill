@@ -433,6 +433,92 @@ def wants_options(msg):
     items = [m.group(1) for m in map(NUMBERED.match, msg[-2500:].split("\n")) if m]
     return len(items) < 2 or all(DID.match(i) for i in items)
 
+def norm_text(b):
+    t = b.get("text") if isinstance(b, dict) else None
+    return t if isinstance(t, str) else ""
+
+def norm_blocks(content):
+    out = []
+    for b in content if isinstance(content, list) else []:
+        if not isinstance(b, dict):
+            continue
+        k = b.get("type")
+        if k in ("input_text", "output_text"):
+            out.append({"type": "text", "text": norm_text(b)})
+        elif k == "input_image":
+            out.append({"type": "image"})
+        else:
+            out.append({"type": k})
+    return out
+
+def norm(path):
+    """A Codex rollout JSONL (envelope records) read as a Claude transcript: same checks, Claude files untouched."""
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            head = f.read(65536)
+        first = head.split(b"\n", 1)[0]
+        try:
+            probe = json.loads(first)
+        except ValueError:
+            return None
+        if not isinstance(probe, dict) or not isinstance(probe.get("payload"), dict):
+            return None
+    except OSError:
+        return None
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix="end-turn-codex-", suffix=".jsonl")
+    status = {}
+    def emit(row):
+        os.write(fd, (json.dumps(row) + "\n").encode())
+    try:
+        with open(path, "rb") as f:
+            for raw in f:
+                try:
+                    r = json.loads(raw)
+                except ValueError:
+                    continue
+                py = r.get("payload") if isinstance(r, dict) else None
+                if not isinstance(py, dict):
+                    continue
+                k = py.get("type")
+                if k == "message":
+                    role = py.get("role")
+                    if role in ("assistant", "user", "developer"):
+                        emit({"type": role, "message": {"content": norm_blocks(py.get("content"))}})
+                elif k in ("custom_tool_call", "function_call"):
+                    cid = py.get("call_id") or py.get("id")
+                    status[cid] = py.get("status")
+                    inp = py.get("input")
+                    if k == "function_call":
+                        try:
+                            inp = json.loads(py.get("arguments")) if isinstance(py.get("arguments"), str) else py.get("arguments")
+                        except ValueError:
+                            inp = {}
+                    if not isinstance(inp, dict):
+                        inp = {}
+                    emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": cid or py.get("id"), "name": py.get("name"), "input": inp}]}})
+                elif k in ("custom_tool_call_output", "function_call_output"):
+                    op = py.get("output")
+                    if isinstance(op, list):
+                        text = "\n".join(norm_text(b) for b in op if isinstance(b, dict))[:20000]
+                    elif isinstance(op, str):
+                        text = op[:20000]
+                    else:
+                        text = ""
+                    err = status.get(py.get("call_id")) not in (None, "completed", "success")
+                    emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": py.get("call_id"), "content": text, "is_error": err}]}})
+                elif k == "task_complete" and r.get("type") == "event_msg":
+                    last = py.get("last_agent_message")
+                    if isinstance(last, str) and last:
+                        emit({"type": "assistant", "message": {"content": [{"type": "text", "text": last}]}})
+        os.close(fd)
+        return tmp
+    except Exception:
+        part(lambda: os.close(fd))
+        return None
+
 def main():
     why, headless = [], False
     def block(ps=(), sess="", footer=False):
@@ -451,6 +537,9 @@ def main():
         signal.alarm(12)
         raw = sys.stdin.read()
         h = json.loads(raw)
+        tp = part(lambda: norm(h.get("transcript_path")))
+        if tp:
+            h["transcript_path"] = tp
         if h.get("stop_hook_active"):
             return
         full = h.get("last_assistant_message") or last_said(h)  # before any check reads the closing lines
