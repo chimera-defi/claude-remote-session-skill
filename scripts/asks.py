@@ -911,7 +911,7 @@ def import_appended(con, name, base_text, suffix):
     """Import appended ASKS.md lines into con; returns the number of ask rows added."""
     entries = split_lines(suffix)
     last = last_line(con, name)
-    if entries and not base_text.endswith(("\n", "\r")) and entries[0][0] == "" and entries[0][1]:
+    if last and entries and not base_text.endswith(("\n", "\r")) and entries[0][0] == "" and entries[0][1]:
         eol = entries.pop(0)[1]
         if last and con.execute("SELECT 1 FROM asks WHERE line=?", (last,)).fetchone():
             con.execute("UPDATE asks SET eol=? WHERE line=?", (eol, last))
@@ -980,7 +980,7 @@ def merge_appended(con, meta):
     if suffix is None:
         return 0, None
     count = import_appended(con, name, base_text, suffix)
-    return count, (src_bytes if count else None)
+    return count, src_bytes
 
 
 def pending_path(db):
@@ -1156,7 +1156,7 @@ def publish(con, out, replaced, allow_append=False):
         ok = (meta.get(f"rendered_sha256:{n}", built), hashlib.sha256(data[n]).hexdigest())
         source = Path(meta[f"source_path:{n}"])
         original = source.read_bytes() if source.exists() else None
-        if merged and n == "ASKS.md":
+        if consumed is not None and n == "ASKS.md":
             approved = original == consumed
         else:
             approved = original is not None and hashlib.sha256(original).hexdigest() in ok
@@ -1177,7 +1177,7 @@ def publish(con, out, replaced, allow_append=False):
     for n in names:
         if targets[n] == Path(meta[f"source_path:{n}"]).resolve():
             remember_render(con, n, data[n])
-        elif merged and n == "ASKS.md":
+        elif consumed is not None and n == "ASKS.md":
             remember_render(con, n, consumed)
     if db is not None:
         write_pending(db, token, [
