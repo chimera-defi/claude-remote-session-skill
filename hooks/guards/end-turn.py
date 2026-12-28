@@ -356,7 +356,7 @@ def claudes():
     agent = next(((p, c) for p, c in up if c in (b"claude", b"codex")), None)  # the nearest one runs this hook
     codex_exec = bool(agent) and agent[1] == b"codex" and b"exec" in cmdline(agent[0])
     found = [p for p, c in up if c == b"claude"]
-    if not found and os.environ.get("CLAUDE_PID"):
+    if not found and os.environ.get("CLAUDE_PID", "").isdigit():
         first = os.environ["CLAUDE_PID"]
         found = [first] + [p for p in list(chain(first))[1:] if part(lambda: rd(root, p, "comm").strip()) == b"claude"]
     args = cmdline(found[0]) if found else []
