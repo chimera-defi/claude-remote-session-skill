@@ -95,9 +95,12 @@ def command_at(words):
         name = words[i].rsplit("/", 1)[-1]
         if name in WRAPPERS:
             i, xargs = i + 1, xargs or name == "xargs"
-            if name == "command" and words[i:i + 1] in (["-v"], ["-V"]):
-                return None, xargs
             while i < len(words) and (words[i][:1] == "-" or NUMBER.match(words[i])):
+                if name == "command" and words[i] == "--":
+                    i += 1
+                    break
+                if name == "command" and re.fullmatch(r"-[pvV]+", words[i]) and ("v" in words[i] or "V" in words[i]):
+                    return None, xargs
                 i += 2 if TAKES_VALUE.fullmatch(words[i]) else 1
         elif name in KEYWORDS or ASSIGN.match(words[i]):
             i += 1
