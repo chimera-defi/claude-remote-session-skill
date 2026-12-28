@@ -3,7 +3,7 @@
 kill $(pgrep ...)). Only words the shell would run count, also inside $(...), bash -c, eval, ssh and a heredoc fed to
 a shell; a mention in a search, an echo, a message or a brief passes."""
 import re
-from _hook import deny, payload, shell_cmd
+from _hook import deny, payload, resolve, shell_cmd
 
 MSG = "pattern-kill blocked: record the PID at start and kill only that PID (no pkill -f, killall, or pgrep | xargs kill)"
 LEX = re.compile(r"""(?P<sp>[ \t\r]+)|(?P<arith>\$?\(\((?:[^()\n;]|\([^()\n;]*\))*\)\))|(?P<op>\d*[<>]&[\d-]*|&>>?|<<<|<<-?|\d*>>|\|\||&&|\|&|;;|\d*[<>]|[;&|\n()])"""
@@ -426,9 +426,53 @@ def pattern_kill(cmd, level=0, under=""):
     return False
 
 
+def strip_substs(s):
+    """Shell text with $(...), `...` and ${...} removed, so p$(true)kill reads as pkill; one that is a whole word reads as _."""
+    out, i, n = [], 0, len(s)
+
+    def cut(j):
+        if (not out or out[-1] in " \t\n;&|(") and (j >= n or s[j] in " \t\n;&|)"):
+            out.append("_")
+        return j
+
+    while i < n:
+        c = s[i]
+        if c == "\\" and i + 1 < n:
+            out.append(c); out.append(s[i + 1]); i += 2; continue
+        if c == "$" and i + 1 < n and s[i + 1] == "(":
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if s[j] == "\\": j += 2; continue
+                if s[j] == "(": depth += 1
+                elif s[j] == ")": depth -= 1
+                j += 1
+            i = cut(j); continue
+        if c == "$" and i + 1 < n and s[i + 1] == "{":
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if s[j] == "\\": j += 2; continue
+                if s[j] == "{": depth += 1
+                elif s[j] == "}": depth -= 1
+                j += 1
+            i = cut(j); continue
+        if c == "`":
+            j = i + 1
+            while j < n and s[j] != "`":
+                if s[j] == "\\": j += 2; continue
+                j += 1
+            i = cut(j + 1); continue
+        out.append(c); i += 1
+    return "".join(out)
+
+
 def main():
     cmd = shell_cmd(payload())
-    if cmd and re.search(r"p\W*k\W*i\W*l\W*l|killall|pgrep", cmd) and pattern_kill(cmd.replace("\\\r\n", "").replace("\\\n", "")):
+    if not cmd:
+        return
+    cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
+    # as written, with p$(true)kill joined up, and with $(echo pkill) or k=pkill; $k filled in
+    readings = dict.fromkeys((cmd, strip_substs(cmd), resolve(cmd, r"p?kill|killall|pgrep")))
+    if any(re.search(r"k\W*i\W*l\W*l", c) and pattern_kill(c) for c in readings):
         deny(MSG)
 
 

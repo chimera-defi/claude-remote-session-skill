@@ -65,3 +65,20 @@ def drop_heredocs(cmd):
 def deny(reason):
     sys.stderr.write(reason.strip().splitlines()[0] + "\n")
     raise SystemExit(2)
+
+
+def resolve(cmd, words):
+    """cmd with $(... echo WORD), `echo WORD` and uses of a variable last set to WORD replaced by WORD, without its
+    path (words: a regex of the ones that matter)."""
+    say = rf"""[\s;&|])?(?:echo|printf|which|command\s+-v)\s+(['"]?)(?:[\w.-]*/)*({words})\1\s*"""
+    cmd = re.sub(rf"\$\((?:(?:(?!echo|printf)[^()\n])*{say}\)", r"\2", cmd)
+    cmd = re.sub(rf"`(?:(?:(?!echo|printf)[^`\n])*{say}`", r"\2", cmd)
+    names = {}
+
+    def fill(m):
+        if m["set"]:
+            names[m["set"]] = m["val"]
+            return m[0]
+        return names.get(m["use"] or m["brace"]) or m[0]
+    return re.sub(rf"""(?<![\w$"])(?P<set>[A-Za-z_]\w*)=(?:(?P<q>['"]?)(?:[\w.-]*/)*(?P<val>{words})(?P=q)(?![\w./-]))?"""
+                  r"""|\$(?:(?P<use>\w+)|\{(?P<brace>\w+)\})""", fill, cmd)

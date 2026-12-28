@@ -494,6 +494,7 @@ def names_rm(words):
 WRAPPERS = frozenset(("sudo", "doas", "su", "env", "command", "builtin", "exec", "eval", "nice", "nohup", "ionice",
                       "setsid", "stdbuf", "timeout", "xargs", "find", "coproc", "time", "sh", "bash", "dash", "zsh", "ksh"))
 KEYWORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"))
+SPELLED = re.compile(r"""[A-Za-z_]\w*=["']?(?:\$\(|`)\s*(?:echo|printf)\b""")  # alias x=$(printf r; printf m): what x runs is hidden
 def shell_word(cmd, i):
     """(raw word starting at i, index after it, raw bodies of the $(...) and `...` inside it)."""
     n, j, quoted, subs = len(cmd), i, False, []
@@ -537,12 +538,15 @@ def runs_unresolved(cmd, depth=0):
         else:
             word, i, subs = shell_word(cmd, i)
             if (head or wrapped) and not (word.isdigit() and i < n and cmd[i] in "<>"):
-                if re.match(r"[A-Za-z_]\w*=", word):
+                if wrapped == "alias":
+                    if SPELLED.match(word):
+                        return True
+                elif re.match(r"[A-Za-z_]\w*=", word):
                     pass
                 elif "$" in word or "`" in word:
                     return True
-                elif word in WRAPPERS:
-                    wrapped = True
+                elif word in WRAPPERS or word == "alias" and not wrapped:
+                    wrapped = word
                 elif word not in KEYWORDS:
                     head = False
         if any(runs_unresolved(s, depth + 1) for s in subs):

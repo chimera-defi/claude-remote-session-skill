@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import sys
 import time
-from _hook import deny, drop_heredocs, payload, shell_cmd
+from _hook import deny, drop_heredocs, payload, resolve, shell_cmd
 
 MSG = "gh repo create needs --private; new GitHub repos start private (only the operator publicizes after leak scan and review)"
 CREATE_VALUE_FLAGS = {"-d", "--description", "-g", "--gitignore", "-h", "--homepage",
@@ -19,26 +19,35 @@ CREATE_VALUE_FLAGS = {"-d", "--description", "-g", "--gitignore", "-h", "--homep
 SEPARATORS = (";", "&&", "||", "|", "&", "(", ")")
 
 
-def create_arg_list(cmd):
+def create_arg_list(cmd, depth=0, strict=False):
+    """The words after each repo create|new; strict (a filled-in or nested text): only where gh itself is the command run."""
     try:
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
         toks = list(lex)
     except ValueError:
         toks = cmd.split()
-    found, seg = [], []
+    found, seg, runner, lead = [], [], False, True
+    def scan(words):
+        first = next((i for i, w in enumerate(words) if not LEAD_WORD.fullmatch(w)), -1)
+        if strict and (first < 0 or os.path.basename(words[first]) != "gh"):
+            return
+        for j, t in enumerate(words):
+            if t == "repo" and j + 1 < len(words) and words[j + 1] in ("create", "new") and (not strict or j == first + 1):
+                found.append(words[j + 2:])
     # single pass: split on separators, then read each command's arguments after repo create|new
     for tok in toks:
         if tok in SEPARATORS:
-            for j, t in enumerate(seg):
-                if t == "repo" and j + 1 < len(seg) and seg[j + 1] in ("create", "new"):
-                    found.append(seg[j + 2:])
-            seg = []
-        else:
-            seg.append(tok)
-    for j, t in enumerate(seg):
-        if t == "repo" and j + 1 < len(seg) and seg[j + 1] in ("create", "new"):
-            found.append(seg[j + 2:])
+            scan(seg); seg, runner, lead = [], False, True
+            continue
+        # a shell or eval runs its quoted string argument as a command of its own
+        if runner and depth < 3 and re.search(r"\s", tok):
+            found.extend(create_arg_list(tok, depth + 1, True)); runner = False
+        elif lead and os.path.basename(tok) in RUNNERS - {"xargs", "batch"}:
+            runner = True
+        lead = lead and bool(LEAD_WORD.fullmatch(tok))
+        seg.append(tok)
+    scan(seg)
     return found
 
 
@@ -245,7 +254,8 @@ def main():
     cmd = shell_cmd(p)
     if cmd is None:
         return
-    for rest in create_arg_list(cmd):
+    # also with gh repo $(echo create) or R=repo; gh $R filled in
+    for rest in [r for c in dict.fromkeys((cmd, resolve(cmd, "repo|create|new"))) for r in create_arg_list(c, strict=c != cmd)]:
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
             deny(MSG)
