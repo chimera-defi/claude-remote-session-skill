@@ -112,7 +112,8 @@ case ${1:-} in
   add) cat >"$FAKE_LOG.brief"; echo "queued ${4:-}";;
   notify) echo "watch ${3:-} -> ${5:-}";;
   wait) echo "{\"id\":\"${2:-}\",\"state\":\"ok\"}";;
-  ls) echo '[{"id":"sw9","by":"wren-owner-1221"}]';;
+  ls) [ "$*" = "ls --json" ] || { echo "swarm: error: unrecognized arguments" >&2; exit 2; } # as the real one: no names
+    echo '[{"id":"sw9","lane":"any","state":"queued","by":"wren-owner-1221"},{"id":"sw8","lane":"any","state":"ok","by":"x"}]';;
   peek) echo "peek ${2:-}";;
   send) echo "sent ${2:-} ${*:3}";;
   reap) echo "reaped ${2:-}";;
@@ -125,7 +126,7 @@ printf 'cwd: %s\nlane: any\nsource: orch1\n\nDo the thing and report back.\n' "$
 out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw1 "$T/work" --via-swarm --brief "$T/brief-swarm")
 check "spawn --via-swarm: brief, source, wake and async add" bash -c '[[ $1 = "queued sw1" && ! -e "$2/sw1.env" ]] && cmp -s "$3" "$4" && ! grep -q "^wait " "$5" && [[ $(sed -n "1,2p" "$5") = $'"'"'add /dev/stdin --id sw1\nnotify add sw1 --to orch1'"'"' ]]' _ "$out" "$CRSS_STATE" "$FAKE_LOG.brief" "$T/brief.want" "$FAKE_LOG.swarm"
 out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw2 "$T/work" --via-swarm --lane deepseek --wait --brief "$T/brief-swarm")
-check "spawn --via-swarm --wait and ls/peek/wait/send delegate to swarm" bash -c '[[ $1 == *"\"id\":\"sw2\""* ]] && grep -qx "wait sw2 --json" "$2" && grep -q "^lane: deepseek" "$3" && [[ $(CRSS_SWARM=$5 "$4" ls sw9) == *"\"id\":\"sw9\""* && $(CRSS_SWARM=$5 "$4" peek sw9 5) = "peek sw9" && $(CRSS_SWARM=$5 "$4" send sw9 hello there) = "sent sw9 hello there" && $(CRSS_SWARM=$5 "$4" wait sw9 --timeout 10) == *"\"id\":\"sw9\""* ]]' _ "$out" "$FAKE_LOG.swarm" "$FAKE_LOG.brief" "$C" "$SWARM"
+check "spawn --via-swarm --wait and ls/peek/wait/send delegate to swarm" bash -c '[[ $1 == *"\"id\":\"sw2\""* ]] && grep -qx "wait sw2 --json" "$2" && grep -q "^lane: deepseek" "$3" && [[ $(CRSS_SWARM=$5 "$4" ls sw9) = "sw9  queued  swarm:any  wren-owner-1221" && $(CRSS_SWARM=$5 "$4" peek sw9 5) = "peek sw9" && $(CRSS_SWARM=$5 "$4" send sw9 hello there) = "sent sw9 hello there" && $(CRSS_SWARM=$5 "$4" wait sw9 --timeout 10) == *"\"id\":\"sw9\""* ]]' _ "$out" "$FAKE_LOG.swarm" "$FAKE_LOG.brief" "$C" "$SWARM"
 for order in "--file $T/brief-swarm --expect-identity x --key k" "--expect-identity x --file $T/brief-swarm --key k"; do
   rm -f "$FAKE_LOG.swarm"
   # shellcheck disable=SC2086 # the two flag orders are fixed words with paths
@@ -138,6 +139,10 @@ out=$(CRSS_SWARM=$SWARM "$C" reap sw9 --why 'operator: done')
 check "reap: a swarm job drops through swarm reap" bash -c '[[ $1 = "reaped sw9" ]] && grep -qx "reap sw9 --why operator: done" "$2"' _ "$out" "$FAKE_LOG.swarm"
 out=$(CRSS_SWARM=$SWARM "$C" ls wren-owner-1221 2>&1); rc=$?
 check "swarm_job: a name only in by is not a swarm job" bash -c '[ "$1" = 2 ] && grep -q "no such session" <<<"$2"' _ "$rc" "$out"
+out=$(CRSS_SWARM=$SWARM "$C" ls sw9 zz-nope --json 2>"$T/ls.err"); rc=$?
+check "ls: a swarm job prints its own row only, and an unknown name beside it is named" bash -c '[ "$1" = 2 ] && [ "$(jq -r "map(.id) | join(\",\")" <<<"$2")" = sw9 ] && grep -q "no such session: zz-nope" "$3"' _ "$rc" "$out" "$T/ls.err"
+CRSS_SWARM=$SWARM "$C" ls sw9 --json >/dev/full 2>/dev/null; rc=$?; CRSS_SWARM=$SWARM "$C" ls sw9 >/dev/full 2>/dev/null
+check "ls: a failed write of a swarm job's row is not exit 0" [ "$rc/$?" = 3/3 ]
 check "spawn --via-swarm: a conversation id is registered as its session name" bash -c 'grep -qx "notify add sw3 --to orch9" "$1" && grep -qx "source: orch9" "$2"' _ "$FAKE_LOG.swarm" "$FAKE_LOG.brief"
 out=$(CRSS_SWARM=$SWARM CRSS_BY=orch1 "$C" spawn sw4 "$T/work" --via-swarm -- inline task after --)
 check "spawn --via-swarm: task after -- becomes the brief body" bash -c '[[ $1 == queued* ]] && grep -qx "inline task after --" "$2" && ! grep -q "^source: $" "$2"' _ "$out" "$FAKE_LOG.brief"
