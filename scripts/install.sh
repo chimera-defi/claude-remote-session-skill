@@ -41,7 +41,7 @@ refuse_target() {  # path install|link
     echo "install: $dst is a directory; refusing to $action into it" >&2
     exit 2
   fi
-  if [[ -e $dst && ! -L $dst && ! -f $dst ]]; then
+  if [[ -e $dst && ! -d $dst && ! -f $dst ]]; then
     echo "install: $dst is not a regular file; refusing to $action over it" >&2
     exit 2
   fi

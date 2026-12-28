@@ -108,4 +108,9 @@ rm -f "$TMP/bin/costate"; mkfifo "$TMP/bin/costate"
 if timeout 5 bash "$ROOT/scripts/install.sh" --check > /dev/null 2> "$TMP/fifo.err"; then fail "FIFO target refused"; fi
 grep -q 'is not a regular file; refusing' "$TMP/fifo.err" && [[ -p $TMP/bin/costate ]] || fail "FIFO target left alone"
 rm -f "$TMP/bin/costate"
+# a symlink to a FIFO is also refused before it is read
+mkfifo "$TMP/fifo"; ln -s "$TMP/fifo" "$TMP/bin/costate"
+if timeout 5 bash "$ROOT/scripts/install.sh" --check > /dev/null 2> "$TMP/fifo.err"; then fail "FIFO symlink target refused"; fi
+grep -q 'is not a regular file; refusing' "$TMP/fifo.err" && [[ -L $TMP/bin/costate ]] || fail "FIFO symlink target left alone"
+rm -f "$TMP/bin/costate" "$TMP/fifo"
 echo "ok install"
