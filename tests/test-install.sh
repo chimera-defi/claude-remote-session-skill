@@ -103,4 +103,9 @@ bk=$(find "$TMP/state" -name end-turn.py | head -n1)
 echo '# live only patch' >> "$S"
 if bash "$ROOT/scripts/install.sh" --apply > "$TMP/s2" 2>/dev/null; then fail "patched Stop hook refused"; fi
 grep -q '^LIVE-PATCH end-turn.py$' "$TMP/s2" && grep -q '^# live only patch$' "$S" || fail "patched Stop hook left alone"
+# a special file (not a regular file, symlink, or directory) is refused without reading it
+rm -f "$TMP/bin/costate"; mkfifo "$TMP/bin/costate"
+if timeout 5 bash "$ROOT/scripts/install.sh" --check > /dev/null 2> "$TMP/fifo.err"; then fail "FIFO target refused"; fi
+grep -q 'is not a regular file; refusing' "$TMP/fifo.err" && [[ -p $TMP/bin/costate ]] || fail "FIFO target left alone"
+rm -f "$TMP/bin/costate"
 echo "ok install"
