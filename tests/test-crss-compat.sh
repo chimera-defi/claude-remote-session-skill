@@ -110,6 +110,9 @@ rm -f "$T/brief-copy"
 "$T/bin/new-session" proj workspace --alias Lg --launcher 'id*' --task-file "$T/b2" >/dev/null 2>&1
 check "new-session: a glob launcher that is no session gets no launcher line" bash -c '[ -f "$1" ] && ! grep -q "^Launcher:" "$1"' _ "$T/brief-copy"
 rm -f "$T/brief-copy"
+"$T/bin/new-session" proj workspace --alias Ld --launcher ah_odd --task-file "$T/b2" >/dev/null 2>&1
+check "new-session: a down launcher gets no launcher line" bash -c '[ -f "$1" ] && ! grep -q "^Launcher:" "$1"' _ "$T/brief-copy"
+rm -f "$T/brief-copy"
 "$T/bin/new-session" proj workspace --alias Lr --launcher ah_idl --task-file "$T/b2" >/dev/null 2>&1
 check "new-session: a launcher that is a session still gets the line" grep -q "^Launcher: ah_idl\." "$T/brief-copy"
 
