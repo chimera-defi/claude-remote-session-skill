@@ -118,7 +118,7 @@ for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\i
             "$(echo pkill) -f x", "cmd=pkill; $cmd -f x", "bash -c 'k=pkill; ${k} -f x'", "K=kill; pgrep -f x | xargs $K",
             "k=pkill; k=$k; $k -f x", 'k=pkill; bash -c "k=echo"; $k -f x', "k=pkill; bash -c \"echo '$($k -f x)'\"", "a=pkill; k=$a; $k -f x", 'bash -c "k=pkill; \\$k -f x"'):
     assert rc("pattern-kill-guard.py", cmd) == 2, cmd
-for cmd in ("k=pkill; x=${k}test; $x -f x", "k=pkill; x=${k}++; $x -f x", "k=pkill; x='$k'; $x -f x", 'k=echo; bash -c "k=pkill"; $k -f x', 'echo bash -c "k=pkill; \\$k -f x"', "echo $(echo pkill)", "k=pkill; echo $k", "k=pkill; k=echo; $k hello", 'k=echo; echo "k=pkill"; $k hello',
+for cmd in ("k=pkill; x=${k}test; $x -f x", "k=pkill; x=${k}++; $x -f x", "k=pkill; x='$k'; $x -f x", 'k=echo; bash -c "k=pkill"; $k -f x', 'echo bash -c "k=pkill; \\$k -f x"', "cat <<'EOF'\nbash -c \"k=pkill; \\$k -f x\"\nEOF", "echo $(echo pkill)", "k=pkill; echo $k", "k=pkill; k=echo; $k hello", 'k=echo; echo "k=pkill"; $k hello',
             "$(echo echo; echo pkill) -f foo", "cmd=echo; ${cmd} pkill -f foo", 'kill $PID; "$BIN" --version', "$V -m py_compile a.py; pgrep -af x",
             "for p in $(pgrep -f x | head -3); do readlink /proc/$p/cwd; renice -n 19 -p $p; done"):
     assert rc("pattern-kill-guard.py", cmd) == 0, cmd

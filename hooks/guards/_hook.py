@@ -74,7 +74,7 @@ COPY = re.compile(r"""("?)\$(?:(\w+)|\{(\w+)\})\1(?=[\s;&|)`]|$)""")  # the valu
 
 def scripts(cmd):
     """The scripts of its bash -c "...\\$k..." as bash gets them; each is a shell of its own, so read it apart from cmd."""
-    return [re.sub(r"\\([\\$`\"])", r"\1", m[2]) for m in SCRIPT.finditer(cmd) if m[1] and "\\$" in m[2]]
+    return [re.sub(r"\\([\\$`\"])", r"\1", m[2]) for m in SCRIPT.finditer(drop_heredocs(cmd)) if m[1] and "\\$" in m[2]]
 
 
 def resolve(cmd, words):
