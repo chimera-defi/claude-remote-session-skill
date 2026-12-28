@@ -496,11 +496,15 @@ WRAPPERS = frozenset(("sudo", "doas", "su", "env", "command", "builtin", "exec",
 KEYWORDS = frozenset(("!", "{", "if", "then", "else", "elif", "do", "while", "until", "time"))
 SPELLED = re.compile(r"(?:\$\(|`)\s*(?:echo|printf)\b")
 QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)""", re.S)
+ALIAS_SUB = re.compile(r"""(?:^|[;&|\n])\s*['"]?(?:\$\(|`)\s*(?:echo|printf)\b""")
 def hidden_alias(word, depth):
     """alias x=$(printf r; printf m), quoted any way or after a ; in the value: the command x runs is spelled out by echo or printf."""
-    word = QUOTED.sub(lambda m: m[1] or m[3] or re.sub(r"\\([\\$`\"])", r"\1", m[2] or ""), word)
-    value = word.partition("=")[2]
-    return bool(SPELLED.search(value)) and runs_unresolved(value, depth + 1)
+    word_u = QUOTED.sub(lambda m: m[1] or m[3] or re.sub(r"\\([\\$`\"])", r"\1", m[2] or ""), word)
+    value = word_u.partition("=")[2]
+    if bool(SPELLED.search(value)) and runs_unresolved(value, depth + 1):
+        return True
+    raw = word.split("=", 1)[1] if re.match(r"[A-Za-z_]\w*=", word) else word
+    return bool(ALIAS_SUB.search(raw)) and runs_unresolved(value, depth + 1)
 def shell_word(cmd, i):
     """(raw word starting at i, index after it, raw bodies of the $(...) and `...` inside it)."""
     n, j, quoted, subs = len(cmd), i, False, []

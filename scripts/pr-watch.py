@@ -196,15 +196,18 @@ def open_asks(ref):
     short = repo.rpartition("/")[2]
     pat = re.compile(rf"\bPR ?#?{re.escape(n)}\b|(?<![\w/])#{re.escape(n)}\b|/pull/{re.escape(n)}\b")
     unnamed_pat = re.compile(rf"\bPR ?#?{re.escape(n)}\b|/pull/{re.escape(n)}\b")
-    def matches_unnamed(row):
-        for m in unnamed_pat.finditer(row):
-            if m.group(0).startswith("PR"):
-                before = row[:m.start()].rstrip()
-                tok = before.rsplit(None, 1)[-1].strip("`'\"()[]<>.,") if before else ""
-                if re.search(r"[-/_]", tok):
-                    continue
-            return True
-        return False
+    repo_pat = re.compile(rf"(?<![\w-])(?:{re.escape(repo)}|{re.escape(short)})(?![\w-])", re.I)
+    def tok_before(row, m):
+        before = row[:m.start()].rstrip()
+        return before.rsplit(None, 1)[-1].strip("`'\"()[]<>.,:;|") if before else ""
+    def is_target(tok):
+        t = tok.strip("`'\"()[]<>.,:;|")
+        t = re.sub(r"'s$", "", t, flags=re.I)
+        t = re.sub(r"^(?:https?://)?(?:www\.)?github\.com/", "", t, flags=re.I)
+        t = re.sub(r"/(?:pull|issues)/\d+.*$", "", t)
+        t = t.strip("/").lower()
+        if t.endswith(".git"): t = t[:-4]
+        return t in (repo.lower(), short.lower())
     out, state_idx = [], None
     for l in open(ASKS, errors="replace"):
         if not l.lstrip().startswith("|"):
@@ -215,16 +218,17 @@ def open_asks(ref):
         if c[0].lower() == "id":
             state_idx = next((i for i, x in enumerate(c) if x.lower() in ("state", "status")), None)
             continue
-        names_repo = short in l
-        if not (pat.search(l) if names_repo else matches_unnamed(l)):
-            continue
-        def tok_before(m):
-            before = l[:m.start()].rstrip()
-            return before.rsplit(None, 1)[-1].strip("`'\"()[]<>.,:;|") if before else ""
-        other = next((tok_before(m) for m in pat.finditer(l)
-                      if re.search(r"[-/_]", tok_before(m)) and tok_before(m) not in (repo, short)), None)
-        if other and not any(tok_before(m) in (repo, short) or not re.search(r"[-/_]", tok_before(m))
-                             for m in pat.finditer(l)):
+        names_repo = bool(repo_pat.search(l))
+        matched = False
+        for m in pat.finditer(l):
+            tok = tok_before(l, m)
+            if is_target(tok):
+                matched = True; break
+            if re.search(r"[-/_]", tok):
+                continue
+            if names_repo or unnamed_pat.fullmatch(m.group(0)):
+                matched = True; break
+        if not matched:
             continue
         cells = c[state_idx:state_idx + 1] if state_idx is not None else c
         if any(re.match(CLOSED, x, re.I) for x in cells):
