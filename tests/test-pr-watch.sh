@@ -390,23 +390,26 @@ for case in feature-a:0 main:1; do
 done
 rm -f "$F2/base"
 # ASKS rows that do not name the merged repo: a bare #n or another repo's "name PR n" is not a match
-cat >"$T/asks-unrelated.md" <<'X'
-| id | what | status |
-|---|---|---|
-| 1084 | agent-skills PR 7 | open |
-| 1061 | push #7 | open |
-| 2000 | ship PR 7 | open |
-| 2001 | follow up #7 in r | open |
-X
-PR_WATCH_ASKS="$T/asks-unrelated.md" python3 - "$S" <<'PY' || fail=1
-import importlib.util, sys
+python3 - "$S" <<'PY' || fail=1
+import importlib.util, os, sys, tempfile
 spec = importlib.util.spec_from_file_location("prwatch", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-got = m.open_asks("o/r#7")
-assert all("1084" not in x for x in got), got
-assert all("1061" not in x for x in got), got
-assert any("2000" in x and x.startswith("possible: ASKS") for x in got), got
-assert any("2001" in x and x.startswith("ASKS") for x in got), got
+def run(ref, body):
+    f = tempfile.NamedTemporaryFile("w", delete=False, suffix=".md")
+    f.write("| id | what | status |\n|---|---|---|\n| 5 | %s | open |\n" % body); f.close()
+    m.ASKS = f.name
+    try: return m.open_asks(ref)
+    finally: os.unlink(f.name)
+assert not run("o/r#7", "agent-skills PR 7")
+assert not run("o/r#7", "push #7")
+assert not run("o/r#7", "https://github.com/other/repo/pull/7")
+assert run("o/r#7", "ship PR 7")[0].startswith("possible: ASKS")
+assert run("o/r#7", "other PR 7")[0].startswith("possible: ASKS")
+assert run("o/r#7", "follow up #7 in r")[0].startswith("ASKS")
+for body in ("https://github.com/o/r/pull/7", "o/r's PR 7", "O/R PR 7", "[PR 7](https://github.com/o/r/pull/7)"):
+    assert run("o/r#7", body) and run("o/r#7", body)[0].startswith("ASKS"), (body, run("o/r#7", body))
+assert run("org/claude-remote-session-skill#7", "https://github.com/org/claude-remote-session-skill/pull/7")[0].startswith("ASKS")
+assert run("org/claude-remote-session-skill#7", "claude-remote-session-skill's PR 7")[0].startswith("ASKS")
 PY
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail
