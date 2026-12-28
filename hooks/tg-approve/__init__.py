@@ -537,7 +537,10 @@ def runs_unresolved(cmd, depth=0):
         else:
             word, i, subs = shell_word(cmd, i)
             if (head or wrapped) and not (word.isdigit() and i < n and cmd[i] in "<>"):
-                if re.match(r"[A-Za-z_]\w*=", word) and not (wrapped == "alias" and subs):
+                if wrapped == "alias":  # only a value built by a command hides what the alias runs
+                    if subs and re.match(r"[A-Za-z_]\w*=", word):
+                        return True
+                elif re.match(r"[A-Za-z_]\w*=", word):
                     pass
                 elif "$" in word or "`" in word:
                     return True

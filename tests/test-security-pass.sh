@@ -23,7 +23,8 @@ for cmd in ("bash -O extglob -c '/bin/+([r])m -f x'", "/bin/r[^g-i] -f x", "/bin
         continue
     raise SystemExit("allowed: " + cmd)
 tg.prompt(dict(ev, tool_input={"command": "echo make test"}))
-tg.prompt(dict(ev, tool_input={"command": "env ROOT=$(pwd) printenv ROOT"}))
+for cmd in ("env ROOT=$(pwd) printenv ROOT", 'alias "$name"'):
+    tg.prompt(dict(ev, tool_input={"command": cmd}))
 PY
 
 check "private-repo-guard: creates via alias or flag value are blocked" python3 -IB - "$ROOT" <<'PY'
@@ -44,7 +45,9 @@ assert rc("bash -c 'gh repo create org/name --private'") == 0
 assert rc("gh repo $(echo view) foo") == 0
 assert rc("gh repo $(echo create) org/name --private") == 0
 assert rc("R=repo; gh $R create org/name --private") == 0
-assert rc('echo bash "gh repo create demo"') == 0
+for cmd in ('echo bash "gh repo create demo"', "bash -c 'echo repo create demo'", 'xargs echo "gh repo create demo"',
+            "R=repo; echo $R new"):
+    assert rc(cmd) == 0, cmd
 assert rc("timeout 9 bash -c 'gh repo create org/name --public'") == 2
 assert rc("x=" + "a" * 300 + "/repo; echo " + "$x " * 60000) == 0  # one short word per use, so the text does not grow
 assert rc("cat > p.txt <<'E'\nrun `gh pr view N` in the repo\nor `gh pr view $N` under a new heading\nE") == 0
@@ -68,7 +71,8 @@ for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\i
             "p$(true)kill -f x", "p`true`kill -f x",
             "$(echo pkill) -f x", "cmd=pkill; $cmd -f x", "bash -c 'k=pkill; ${k} -f x'", "K=kill; pgrep -f x | xargs $K"):
     assert rc("pattern-kill-guard.py", cmd) == 2, cmd
-for cmd in ("echo $(echo pkill)", "k=pkill; echo $k", "k=pkill; k=echo; $k hello", "cmd=echo; ${cmd} pkill -f foo", 'kill $PID; "$BIN" --version', "$V -m py_compile a.py; pgrep -af x",
+for cmd in ("echo $(echo pkill)", "k=pkill; echo $k", "k=pkill; k=echo; $k hello", 'k=echo; echo "k=pkill"; $k hello',
+            "$(echo echo; echo pkill) -f foo", "cmd=echo; ${cmd} pkill -f foo", 'kill $PID; "$BIN" --version', "$V -m py_compile a.py; pgrep -af x",
             "for p in $(pgrep -f x | head -3); do readlink /proc/$p/cwd; renice -n 19 -p $p; done"):
     assert rc("pattern-kill-guard.py", cmd) == 0, cmd
 assert rc("commit-trailer-guard.py", "git --no-pager commit -m 'Claude-Session: abc'") == 2

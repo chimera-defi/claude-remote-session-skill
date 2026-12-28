@@ -19,7 +19,8 @@ CREATE_VALUE_FLAGS = {"-d", "--description", "-g", "--gitignore", "-h", "--homep
 SEPARATORS = (";", "&&", "||", "|", "&", "(", ")")
 
 
-def create_arg_list(cmd, depth=0):
+def create_arg_list(cmd, depth=0, strict=False):
+    """The words after each repo create|new; strict (a filled-in or nested text): only where gh itself is the command run."""
     try:
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -28,8 +29,11 @@ def create_arg_list(cmd, depth=0):
         toks = cmd.split()
     found, seg, runner, lead = [], [], False, True
     def scan(words):
+        first = next((i for i, w in enumerate(words) if not LEAD_WORD.fullmatch(w)), -1)
+        if strict and (first < 0 or os.path.basename(words[first]) != "gh"):
+            return
         for j, t in enumerate(words):
-            if t == "repo" and j + 1 < len(words) and words[j + 1] in ("create", "new"):
+            if t == "repo" and j + 1 < len(words) and words[j + 1] in ("create", "new") and (not strict or j == first + 1):
                 found.append(words[j + 2:])
     # single pass: split on separators, then read each command's arguments after repo create|new
     for tok in toks:
@@ -38,8 +42,8 @@ def create_arg_list(cmd, depth=0):
             continue
         # a shell or eval runs its quoted string argument as a command of its own
         if runner and depth < 3 and re.search(r"\s", tok):
-            found.extend(create_arg_list(tok, depth + 1)); runner = False
-        elif lead and os.path.basename(tok) in RUNNERS:
+            found.extend(create_arg_list(tok, depth + 1, True)); runner = False
+        elif lead and os.path.basename(tok) in RUNNERS - {"xargs", "batch"}:
             runner = True
         lead = lead and bool(LEAD_WORD.fullmatch(tok))
         seg.append(tok)
@@ -251,7 +255,7 @@ def main():
     if cmd is None:
         return
     # also with gh repo $(echo create) or R=repo; gh $R filled in
-    for rest in [r for c in dict.fromkeys((cmd, resolve(cmd, "repo|create|new"))) for r in create_arg_list(c)]:
+    for rest in [r for c in dict.fromkeys((cmd, resolve(cmd, "repo|create|new"))) for r in create_arg_list(c, strict=c != cmd)]:
         flags = visibility_flags(rest)
         if "--private" not in flags or "--public" in flags:
             deny(MSG)
