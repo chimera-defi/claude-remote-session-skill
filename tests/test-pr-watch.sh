@@ -401,15 +401,15 @@ def run(ref, body):
     m.ASKS = f.name
     try: return m.open_asks(ref)
     finally: os.unlink(f.name)
-assert not run("o/r#7", "agent-skills PR 7")
-assert not run("o/r#7", "push #7")
-assert not run("o/r#7", "https://github.com/other/repo/pull/7")
-assert run("o/r#7", "ship PR 7")[0].startswith("possible: ASKS")
-assert run("o/r#7", "other PR 7")[0].startswith("possible: ASKS")
-assert run("o/r#7", "follow up #7 in r")[0].startswith("ASKS")
-for body in ("https://github.com/o/r/pull/7", "o/r's PR 7", "O/R PR 7", "[PR 7](https://github.com/o/r/pull/7)"):
-    assert run("o/r#7", body) and run("o/r#7", body)[0].startswith("ASKS"), (body, run("o/r#7", body))
-assert run("org/claude-remote-session-skill#7", "https://github.com/org/claude-remote-session-skill/pull/7")[0].startswith("ASKS")
-assert run("org/claude-remote-session-skill#7", "claude-remote-session-skill's PR 7")[0].startswith("ASKS")
+assert not run("fakeorg/r#7", "agent-skills PR 7")
+assert not run("fakeorg/r#7", "push #7")
+assert not run("fakeorg/r#7", "https://github.com/fakeorg/repo/pull/7")
+assert run("fakeorg/r#7", "ship PR 7")[0].startswith("possible: ASKS")
+assert run("fakeorg/r#7", "other PR 7")[0].startswith("possible: ASKS")
+assert run("fakeorg/r#7", "follow up #7 in r")[0].startswith("ASKS")
+for body in ("https://github.com/fakeorg/r/pull/7", "fakeorg/r's PR 7", "FAKEORG/R PR 7", "[PR 7](https://github.com/fakeorg/r/pull/7)"):
+    assert run("fakeorg/r#7", body) and run("fakeorg/r#7", body)[0].startswith("ASKS"), (body, run("fakeorg/r#7", body))
+assert run("fakeorg/claude-remote-session-skill#7", "https://github.com/fakeorg/claude-remote-session-skill/pull/7")[0].startswith("ASKS")
+assert run("fakeorg/claude-remote-session-skill#7", "claude-remote-session-skill's PR 7")[0].startswith("ASKS")
 PY
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail
