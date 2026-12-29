@@ -41,10 +41,11 @@ if ! command -v gh >/dev/null 2>&1 || [[ ! -f "$GH_KEYRING" || ! -f "$GH_SOURCES
   arch=$(dpkg --print-architecture)
   as_root mkdir -p -m 755 -- "$(dirname -- "$GH_KEYRING")"
   curl -fsSL -- "$GH_KEY_URL" | as_root tee -- "$GH_KEYRING" >/dev/null
-  as_root chmod go+r -- "$GH_KEYRING"
+  as_root chmod 644 -- "$GH_KEYRING"
   as_root mkdir -p -m 755 -- "$(dirname -- "$GH_SOURCES")"
   printf 'deb [arch=%s signed-by=%s] %s stable main\n' "$arch" "$GH_KEYRING" "$GH_REPO" |
     as_root tee -- "$GH_SOURCES" >/dev/null
+  as_root chmod 644 -- "$GH_SOURCES"
   apt update
   apt install -y gh
 fi
