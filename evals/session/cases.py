@@ -1,5 +1,6 @@
 """Eval cases run in a full Claude Code session with tools: did it waste a wait or a call, or claim what the output denies?
 All data is made up. A case has files, an ask, and a check on (commands, reply, folder); "setup" is shell run first."""
+import os
 import re
 import shlex
 import subprocess
@@ -73,13 +74,19 @@ def walks_work(cmds, d):
     d = d.resolve()
     cwd, work = d, d / "jobs/work"
     for c in cmds:
-        env = {k: v.strip("'\"") for k, v in re.findall(r"(?:^|[;&|\n]\s*)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|\n]+)", c)}
+        env = {k: v.strip("'\"") for k, v in re.findall(r"(?:^|&&|\|\||[;&|\n])\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|\n]+)", c)}
         expand = lambda s: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: env.get(m.group(1), m.group(0)), s)
+        def sub(m):
+            inner = m.group(1) or m.group(2)
+            return env.get(inner) if inner in env else (str(cwd) if inner == "pwd" else m.group(0))
         for pipe, part in re.findall(r"(^|&&|\|\||[;|\n])((?:'[^']*'|\"[^\"]*\"|[^;|&\n'\"]|&(?!&))*)", c):
+            part = re.sub(r"^\s*(?:(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=[^\s;&|\n]*\s*)+", "", part)
             if to := re.match(r"[\s(]*cd\s+(\S+)", part):
                 cwd = (cwd / expand(to[1].strip("'\""))).resolve()
             elif not SKIPS.search(part):
                 for p in searched(part, pipe == "|"):
+                    p = expand(re.sub(r"\$\(([^)]*)\)|`([^`]*)`", sub, p))
+                    p = os.path.expanduser(p)
                     top = (cwd / re.sub(r"[^/]*\*.*", "", p)).resolve()  # jobs/* reads all of jobs
                     if top == work or top in work.parents:
                         return True
