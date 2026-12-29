@@ -122,7 +122,7 @@ def rc(script, cmd):
     return p.returncode
 with tempfile.TemporaryDirectory() as d:
     path = os.path.join(d, "bad brief.md")
-    open(path, "w").write("cwd: /tmp\nlane: any\nTask: x\nTest: true\n")
+    open(path, "w").write("cwd: tmp\nlane: any\nTask: x\n")
     assert rc("brief-format-lint.py", f'swarm add "{path}"') == 2
     assert rc("brief-format-lint.py", f'swarm add --id j1 "{path}"') == 2
 for cmd in ("python broker.py placeOrderAsync AAPL", "python broker.py placeOrderById 7"):
