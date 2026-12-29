@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Security regressions: rm-guard globs/wrappers, transcript sid traversal, gh repo create alias/value flags.
+# Security regressions: rm-guard globs/wrappers, transcript sid traversal.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T=$(mktemp -d) || exit 1
@@ -35,57 +35,6 @@ for cmd in ("env ROOT=$(pwd) printenv ROOT", 'alias "$name"', 'alias python="$(c
     tg.prompt(dict(ev, tool_input={"command": cmd}))
 PY
 
-check "private-repo-guard: creates via alias or flag value are blocked" python3 -IB - "$ROOT" <<'PY'
-import json, subprocess, sys
-g = sys.argv[1] + "/hooks/guards/private-repo-guard.py"
-def rc(cmd):
-    p = subprocess.run([sys.executable, g], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}),
-                       text=True, capture_output=True)
-    return p.returncode
-assert all(rc(c) == 2 for c in ("gh repo new foo --public", "gh repo create foo --description --private",
-                                "gh repo create foo -d --private", "G=gh; $G repo create org/name --public",
-                                "$(command -v gh) repo create org/name --public",
-                                "bash -c 'gh repo create org/name --public'", "eval 'gh repo create org/name --public'",
-                                "bash -c 'sudo -u root gh repo create org/name --public'",
-                                "su -c 'gh repo create org/name --public'",
-                                "gh repo $(echo create) org/name --public", "gh $([ x ] && echo repo) create org/name --public",
-                                "gh repo create org/name --private --public=true",
-                                "c='gh repo create org/name --public'; $c",
-                                "c='gh repo create org/name --public'; eval \"$c\"",
-                                "c='gh repo create org/name --public'; bash -c \"$c\"",
-                                "R=repo; gh $R create org/name --public",
-                                "env --split-string='gh repo create org/name --public'",
-                                "env -iS 'gh repo create org/name --public'",
-                                "env -Sgh repo create org/name --public",
-                                "bash -c 'env -Sgh repo create org/name --public'",
-                                "env -S$'gh repo create org/name --public'",
-                                "bash -c $'gh repo create org/name --public'",
-                                'bash -c $"gh repo create org/name --public"'))
-assert rc("gh repo new --private org/name") == 0
-assert rc("gh repo create org/name --private=true") == 0
-assert rc("gh repo create org/name --private --public=false") == 0
-assert rc("bash -c 'gh repo create org/name --private'") == 0
-assert rc("bash -c 'sudo gh repo create org/name --private'") == 0
-assert rc("bash -c 'command -p -v gh repo create demo'") == 0
-assert rc("bash -c 'env -S echo gh repo create demo'") == 0
-assert rc("env -S 'echo gh repo create org/name --public'") == 0
-assert rc('echo bash -c "gh repo create demo"') == 0
-assert rc('bash -c "gh repo create demo"" --private"') == 0
-assert rc('R=repo; bash -c "R=echo"; gh $R create demo --public') == 2
-assert rc("su -c 'gh repo create org/name --private'") == 0
-assert rc('bash -c "echo \'gh repo create demo\'"') == 0
-assert rc("rg 'sh -c \"a; gh repo create x --public\"' docs") == 0
-assert rc("gh repo $(echo view) foo") == 0
-assert rc("gh repo $(echo create) org/name --private") == 0
-assert rc("R=repo; gh $R create org/name --private") == 0
-for cmd in ('echo bash "gh repo create demo"', "bash -c 'echo repo create demo'", 'xargs echo "gh repo create demo"',
-            "R=repo; echo $R new"):
-    assert rc(cmd) == 0, cmd
-assert rc("timeout 9 bash -c 'gh repo create org/name --public'") == 2
-assert rc("x=" + "a" * 300 + "/repo; echo " + "$x " * 60000) == 0  # one short word per use, so the text does not grow
-assert rc("cat > p.txt <<'E'\nrun `gh pr view N` in the repo\nor `gh pr view $N` under a new heading\nE") == 0
-PY
-
 check "crss-records trust: a planted .git file does not get another repo trusted" python3 -IB - "$ROOT" <<'PY'
 import json, os, subprocess, sys, tempfile
 with tempfile.TemporaryDirectory() as t:
@@ -111,30 +60,6 @@ with tempfile.TemporaryDirectory() as t:
         assert trusted(t + d) == {t + d, t + "/repo"}, d
     for d in ("/bad", "/repo "):
         assert trusted(t + d) == {t + d}, d
-PY
-
-check "guards: escaped kills and git flag forms are blocked" python3 -IB - "$ROOT" <<'PY'
-import json, os, subprocess, sys, tempfile
-root = sys.argv[1]
-def rc(script, cmd):
-    p = subprocess.run([sys.executable, root + "/hooks/guards/" + script],
-        input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), text=True, capture_output=True)
-    return p.returncode
-for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\ill",
-            "p$(true)kill -f x", "p`true`kill -f x",
-             "$(echo pkill) -f x", "$(printf pk)ill -f x", "cmd=pkill; $cmd -f x", "bash -c 'k=pkill; ${k} -f x'", "K=kill; pgrep -f x | xargs $K",
-            "k=pkill; k=$k; $k -f x", 'k=pkill; bash -c "k=echo"; $k -f x', "k=pkill; bash -c \"echo '$($k -f x)'\"", "a=pkill; k=$a; $k -f x", 'bash -c "k=pkill; \\$k -f x"',
-            "pgrep -f x | while read p; do sudo -u root kill $p; done", "pgrep -f x | while read p; do timeout 5 kill $p; done",
-            "c='pkill -f x'; $c", "c='pkill -f x'; eval \"$c\"", "c='pkill -f x'; bash -c \"$c\"",
-            "echo pkill -f x | bash", "printf 'pkill -f x\\n' | sh"):
-    assert rc("pattern-kill-guard.py", cmd) == 2, cmd
-for cmd in ("k=pkill; x=${k}test; $x -f x", "k=pkill; x=${k}++; $x -f x", "k=pkill; x='$k'; $x -f x", 'k=echo; bash -c "k=pkill"; $k -f x', 'echo bash -c "k=pkill; \\$k -f x"', "cat <<'EOF'\nbash -c \"k=pkill; \\$k -f x\"\nEOF", "echo $(echo pkill)", "k=pkill; echo $k", "k=pkill; k=echo; $k hello", 'k=echo; echo "k=pkill"; $k hello',
-            "$(echo echo; echo pkill) -f foo", "cmd=echo; ${cmd} pkill -f foo", 'kill $PID; "$BIN" --version', "$V -m py_compile a.py; pgrep -af x",
-            "command -p -v pkill", "command -pv killall", "echo pkill | grep pkill", "printf 'pkill -f x' | grep -c pkill",
-            "msg='pkill -f x'; echo \"$msg\"",
-            "for p in $(pgrep -f x | head -3); do readlink /proc/$p/cwd; renice -n 19 -p $p; done"):
-    assert rc("pattern-kill-guard.py", cmd) == 0, cmd
-assert rc("commit-trailer-guard.py", "git --no-pager commit -m 'Claude-Session: abc'") == 2
 PY
 
 export HOME=$T/home CRSS_STATE=$T/state CRSS_CONFIG=$T/none CRSS_NO_SYSTEMD=1

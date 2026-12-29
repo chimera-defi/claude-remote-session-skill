@@ -60,34 +60,33 @@ bash "$ROOT/scripts/install.sh" --apply > "$TMP/g0"
 [[ ! -e $G ]] || fail "--apply must not install absent guards"
 grep -q '^ABSENT guards/_hook.py$' "$TMP/g0" || fail "absent guard reported"
 mkdir -p "$G"
-cp "$ROOT/hooks/guards/_hook.py" "$G/_hook.py"
-oldrev=$(git -C "$ROOT" rev-list origin/main -- hooks/guards/commit-trailer-guard.py 2>/dev/null | tail -n1 || true); [[ -n $oldrev ]] || oldrev=$(git -C "$ROOT" rev-list main -- hooks/guards/commit-trailer-guard.py | tail -n1)
-git -C "$ROOT" show "$oldrev:hooks/guards/commit-trailer-guard.py" > "$G/commit-trailer-guard.py"
-chmod 644 "$G/commit-trailer-guard.py"
-cp "$ROOT/hooks/guards/pattern-kill-guard.py" "$G/pattern-kill-guard.py"
-printf '# live only patch\n' >> "$G/pattern-kill-guard.py"
+cp "$ROOT/hooks/guards/swarm-status-hint.py" "$G/swarm-status-hint.py"
+oldrev=$(git -C "$ROOT" rev-list origin/main -- hooks/guards/_hook.py 2>/dev/null | tail -n1 || true); [[ -n $oldrev ]] || oldrev=$(git -C "$ROOT" rev-list main -- hooks/guards/_hook.py | tail -n1)
+git -C "$ROOT" show "$oldrev:hooks/guards/_hook.py" > "$G/_hook.py"
+chmod 644 "$G/_hook.py"
+printf '# live only patch\n' >> "$G/swarm-status-hint.py"
 echo '# unknown' > "$G/live-only.py"
 snap() { (cd "$G" && stat -c '%n %a' -- *.py && cat -- *.py); }
 before=$(snap)
 if bash "$ROOT/scripts/install.sh" --check > "$TMP/g1" 2> "$TMP/g1.err"; then fail "check exits nonzero on guard changes"; fi
-grep -q '^same guards/_hook.py$' "$TMP/g1" || fail "same guard (check)"
-grep -q "^UPDATE guards/commit-trailer-guard.py (backup " "$TMP/g1" || fail "drift listed with its backup path (check)"
+grep -q "^UPDATE guards/_hook.py (backup " "$TMP/g1" || fail "drift listed with its backup path (check)"
 grep -q '^EXTRA guards/live-only.py$' "$TMP/g1" || fail "live-only guard reported (check)"
-grep -q '^LIVE-PATCH guards/pattern-kill-guard.py$' "$TMP/g1" || fail "live patch reported (check)"
+grep -q '^LIVE-PATCH guards/swarm-status-hint.py$' "$TMP/g1" || fail "live patch reported (check)"
 [[ $(snap) == "$before" ]] || fail "check writes nothing"
 [[ ! -e $TMP/state ]] || fail "check writes no backup"
 if bash "$ROOT/scripts/install.sh" --apply > "$TMP/g2" 2> "$TMP/g2.err"; then fail "live patch refused (apply)"; fi
-grep -q '^LIVE-PATCH guards/pattern-kill-guard.py$' "$TMP/g2" || fail "live patch printed (apply)"
-cmp -s "$ROOT/hooks/guards/commit-trailer-guard.py" "$G/commit-trailer-guard.py" || fail "drift updated live guard"
-[[ $(stat -c %a "$G/commit-trailer-guard.py") == 644 ]] || fail "live guard mode kept"
-[[ $(cat "$G/pattern-kill-guard.py") == *"# live only patch" ]] || fail "live patch guard untouched"
+grep -q '^LIVE-PATCH guards/swarm-status-hint.py$' "$TMP/g2" || fail "live patch printed (apply)"
+cmp -s "$ROOT/hooks/guards/_hook.py" "$G/_hook.py" || fail "drift updated live guard"
+[[ $(stat -c %a "$G/_hook.py") == 644 ]] || fail "live guard mode kept"
+[[ $(cat "$G/swarm-status-hint.py") == *"# live only patch" ]] || fail "live patch guard untouched"
 [[ $(cat "$G/live-only.py") == '# unknown' ]] || fail "extra guard untouched"
-bk=$(find "$TMP/state" -name commit-trailer-guard.py | head -n1)
+bk=$(find "$TMP/state" -name _hook.py | head -n1)
 [[ -n $bk ]] || fail "backup kept"
-git -C "$ROOT" show "$oldrev:hooks/guards/commit-trailer-guard.py" | cmp -s - "$bk" || fail "backup holds the live file"
-cp "$ROOT/hooks/guards/pattern-kill-guard.py" "$G/pattern-kill-guard.py"
+git -C "$ROOT" show "$oldrev:hooks/guards/_hook.py" | cmp -s - "$bk" || fail "backup holds the live file"
+cp "$ROOT/hooks/guards/swarm-status-hint.py" "$G/swarm-status-hint.py"
 rm -f "$G/live-only.py"
 bash "$ROOT/scripts/install.sh" --check > "$TMP/g3" || fail "clean after landed patch"
+grep -q '^same guards/swarm-status-hint.py$' "$TMP/g3" || fail "same guard (check)"
 ! grep -qE '^(NEW|UPDATE|LINK|UPDATED|EXTRA|LIVE-PATCH) ' "$TMP/g3" || fail "clean after landed patch lists nothing"
 # the end-turn Stop hook: an older repo version (the name it moved from) is backed up and updated,
 # a locally patched one is left alone
