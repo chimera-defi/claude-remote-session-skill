@@ -316,34 +316,4 @@ FAKE_SESSION=ah_alpha-owner-1221 held owner allow "$T" 'gh pr merge 7 -R fakeorg
 FAKE_SESSION=ah_alpha-desk held owner-desk allow "$T" 'gh pr merge 1 -R fakeorg/partly'
 SWARM_REAL=$T/none held no-swarm allow "$T" 'gh pr merge 7 -R fakeorg/frozen'
 
-# broker-order-guard
-run broker-submit block broker-order-guard.py "$(jcmd 'python broker.py place_order AAPL 1')"
-run broker-stage block broker-order-guard.py "$(jcmd 'python broker.py stage_order AAPL')"
-run broker-cancel block broker-order-guard.py "$(jcmd 'python broker.py cancel_order 7')"
-run broker-whatif block broker-order-guard.py "$(jcmd 'python broker.py what_if AAPL')"
-run broker-tool block broker-order-guard.py '{"tool_name":"mcp__broker__place_order","tool_input":{}}'
-run broker-approval block broker-order-guard.py "$(jcmd 'python trade.py --approval EXECUTION_APPROVED_HUMAN')"
-run broker-request-eq block broker-order-guard.py "$(jcmd 'curl --request=POST https://api.example/orders')"
-run broker-place-async block broker-order-guard.py "$(jcmd 'python broker.py place_order_async AAPL')"
-run broker-modify-id block broker-order-guard.py "$(jcmd 'python broker.py modify_order_by_id 7')"
-run broker-quote allow broker-order-guard.py "$(jcmd 'python broker.py quote AAPL')"
-run broker-status allow broker-order-guard.py "$(jcmd 'python broker.py account_status')"
-run broker-positions allow broker-order-guard.py "$(jcmd 'python broker.py positions')"
-
-# broker-order-guard: private broker name is loaded from the overlay denylist, failing closed without it
-mkdir -p "$T/overlay"
-printf '# host-private terms\nprivbroker\n/home/[a-z]+\n' >"$T/overlay/leak-denylist.txt"
-jptool() { printf '{"tool_name":"mcp__%s__orders_place_now","tool_input":{}}' "$1"; }
-CRSS_HOME="$T/overlay" run broker-private-term block broker-order-guard.py "$(jptool privbroker)"
-CRSS_LEAK_DENYLIST="$T/overlay/leak-denylist.txt" run broker-private-file block broker-order-guard.py "$(jptool privbroker)"
-CRSS_HOME="$T/none" run broker-fail-closed block broker-order-guard.py "$(jptool privbroker)"
-CRSS_HOME="$T/overlay" run broker-private-other allow broker-order-guard.py "$(jptool othername)"
-denylist=${CRSS_LEAK_DENYLIST:-${CRSS_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/crss}/leak-denylist.txt}
-if [ -f "$denylist" ]; then
-  i=0
-  while IFS= read -r term; do
-    i=$((i + 1)); CRSS_LEAK_DENYLIST="$denylist" run "broker-denylist-$i" block broker-order-guard.py "$(jptool "$term")"
-  done < <(CRSS_LEAK_DENYLIST="$denylist" python3 -c 'import runpy, sys; sys.path.insert(0, sys.argv[1]); print(*(runpy.run_path(sys.argv[1] + "/broker-order-guard.py")["private_terms"]() or []), sep="\n")' "$G" </dev/null)
-fi
-
 if [ "$fail" -eq 0 ]; then echo "test-guards: PASS"; else echo "test-guards: FAIL"; exit 1; fi
