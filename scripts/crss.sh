@@ -1397,7 +1397,7 @@ reap_path() { # PATH
 
 pin_edit() { # NAME [ROW]: under one lock, drop NAME's own row and add ROW; 1 when it had none
   mkdir -p "$(dirname "$CRSS_PINNED")" "$CRSS_STATE"
-  ( flock -w 10 9 || die "pin: $CRSS_PINNED is locked"
+  ( flock -w 10 9 || { echo "crss: pin: $CRSS_PINNED is locked" >&2; exit 3; }
     had=1; t=$(mktemp "$CRSS_PINNED.XXXXXX") || exit 2
     [ ! -e "$CRSS_PINNED" ] || awk -F'\t' -v n="$1" '$1 != n' "$CRSS_PINNED" >"$t" || { rm -f -- "$t"; exit 2; }
     [ ! -e "$CRSS_PINNED" ] || cmp -s -- "$t" "$CRSS_PINNED" || had=0
@@ -1419,13 +1419,16 @@ cmd_pin() {
   pin_name "$n"
   [[ $n == *\* ]] || known "$n" || return 2
   who=$(session_name "${CRSS_NAME:-$(caller)}")
-  pin_edit "$n" "$n"$'\t'"$(flat "${who:-${USER:-unknown}}")"$'\t'"$(date '+%F %H:%M %Z')"$'\t'"$(flat "$why")" || [ $? -eq 1 ] || die "pin: could not write $CRSS_PINNED"
+  rc=0; pin_edit "$n" "$n"$'\t'"$(flat "${who:-${USER:-unknown}}")"$'\t'"$(date '+%F %H:%M %Z')"$'\t'"$(flat "$why")" || rc=$?
+  if [ "$rc" -eq 3 ]; then exit 3; fi
+  [ "$rc" -le 1 ] || die "pin: could not write $CRSS_PINNED"
   echo "$n: pinned"
 }
 cmd_unpin() {
   local rc=0 p
   [ $# -eq 1 ] || die "unpin: usage: crss unpin NAME|'PREFIX*'"
   pin_name "$1"; pin_edit "$1" || rc=$?
+  [ "$rc" -eq 3 ] && exit 3
   [ $rc -ne 0 ] || echo "$1: unpinned"
   [ $rc -le 1 ] || die "unpin: could not write $CRSS_PINNED"
   if p=$(pin_note "$1"); then echo "crss: $1: still $p" >&2; return 1; fi
@@ -1448,12 +1451,13 @@ cmd_reap() {
   [ -n "$n" ] || die "reap: usage: crss reap NAME|PATH [--force] [--unpin] [--why TEXT]"
   if [[ $n == /* ]]; then reap_path "$n" || true; return 0; fi
   if swarm_only "$n"; then swarm_cli reap "$n" --why "$why"; return; fi
+  ( load "$n" ) 2>/dev/null || die "$n: bad env file, nothing reaped"
   load "$n"
   if [ -z "$unpin" ] && p=$(pin_note "$n"); then die "$n: not reaped: $p, or crss reap $n --unpin"; fi # --force does not skip it
   if working "$n" && [ -z "$force" ]; then die "$n is busy (use --force)"; fi
   reap_session "$n" || return 0 # kept is not an error: reap again later
   echo "$n: reaped"
-  if [ -n "$unpin" ] && [ -e "$CRSS_PINNED" ]; then pin_edit "$n" || [ $? -eq 1 ] || die "reap: could not write $CRSS_PINNED"; fi # only now; a PREFIX* row stays for its other sessions
+  if [ -n "$unpin" ] && [ -e "$CRSS_PINNED" ]; then rc=0; pin_edit "$n" || rc=$?; if [ "$rc" -eq 3 ]; then exit 3; fi; [ "$rc" -le 1 ] || die "reap: could not write $CRSS_PINNED"; fi # only now; a PREFIX* row stays for its other sessions
 }
 
 transcript_age() { # SID
@@ -1629,6 +1633,7 @@ case $c in
         a=${!i}
         if [ "$a" = --section ]; then i=$((i + 1)); continue; fi
         if [ -f "$a" ] || ! valid_name "$a" || ! env_ok "$a"; then continue; fi
+        ( load "$a" ) 2>/dev/null || { echo "crss: $a: bad env file, skipped" >&2; continue; }
         load "$a"; [ -z "$DIR" ] || [ ! -f "$DIR/HANDOFF.md" ] || set -- "${@:1:i-1}" "$DIR/HANDOFF.md" "${@:i+1}"
       done
     fi
