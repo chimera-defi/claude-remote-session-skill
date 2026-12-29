@@ -214,6 +214,13 @@ def ask_cells():
     try:
         records = snapshot()
         if records is None:
+            try:
+                _reg(source)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                FAILED.setdefault("ASKS.md", f"UNAVAILABLE: {source} {type(e).__name__}: {e.strerror or e}")
+                return []
             sh("asks-open", env=dict(os.environ, ASKS_DIR=LED))
             if "asks-open" in FAILED:
                 FAILED["ASKS.md"] = FAILED["asks-open"]
