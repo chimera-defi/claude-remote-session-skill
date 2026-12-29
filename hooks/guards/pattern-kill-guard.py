@@ -157,7 +157,7 @@ def command_at(words):
                     break
                 if name == "command" and re.fullmatch(r"-[pvV]+", words[i]) and ("v" in words[i] or "V" in words[i]):
                     return None, xargs
-                i += 2 if TAKES_VALUE.fullmatch(words[i]) else 1
+                i += 2 if TAKES_VALUE.fullmatch(words[i]) and not (name in ("sudo", "doas") and words[i] == "-s") else 1
         elif name in KEYWORDS or ASSIGN.match(words[i]):
             i += 1
         else:

@@ -72,6 +72,7 @@ run ss-port-kill-allow allow pattern-kill-guard.py "$(jcmd 'kill $(ss -ltnp '\''
 # only a word the shell runs counts
 while IFS= read -r c; do run "kill-runs: $c" block pattern-kill-guard.py "$(jcmd "$c")"; done <<'E'
 sudo -n pkill x
+sudo -s pkill x
 sudo -u bob /usr/bin/pkill x
 cd /x && timeout 5 pkill -f y
 X=1 killall node
