@@ -22,6 +22,7 @@ cat >"$T/led/ASKS.md" <<'X'
 | 4 | 12-20 | open with old note | asks-oldnote | us | OPEN | [CLOSED 12-15 earlier] | - |
 | 5 | 12-20 | owner word looks closed | done | us | OPEN | e | - |
 6 | 12-20 | row without leading pipe | nopipe-open | us | OPEN | e | - |
+| 7 | 12-20 | pending with old note | asks-pending | us | PENDING | [CLOSED 12-01 earlier] | - |
 X
 cat >"$T/led/FLEET_TASKS.md" <<'X'
 - [ ] T1 | p | task | tasks-open | cmd | status
@@ -33,6 +34,7 @@ cat >"$T/sessions.json" <<'X'
  {"name":"asks-open","status":"idle","sid":"s-asks","dir":"/d/p"},
  {"name":"asks-closed","status":"idle","sid":"s-aclose","dir":"/d/p"},
  {"name":"asks-oldnote","status":"idle","sid":"s-anote","dir":"/d/p"},
+ {"name":"asks-pending","status":"idle","sid":"s-pend","dir":"/d/p"},
  {"name":"prefix","status":"idle","sid":"s-prefix","dir":"/d/p"},
  {"name":"tasks-open","status":"idle","sid":"s-task","dir":"/d/p"},
  {"name":"tasks-closed","status":"idle","sid":"s-tclose","dir":"/d/p"},
@@ -46,7 +48,7 @@ cat >"$T/sessions.json" <<'X'
  {"name":"under-score","status":"idle","sid":"s-under","dir":"/d/p_q.r"}
 ]
 X
-for s in s-free s-asks s-aclose s-anote s-prefix s-task s-tclose s-busy s-down s-done s-nopipe s-bad; do
+for s in s-free s-asks s-aclose s-anote s-pend s-prefix s-task s-tclose s-busy s-down s-done s-nopipe s-bad; do
   : >"$T/proj/-d-p/$s.jsonl"
   touch -d '3 hours ago' "$T/proj/-d-p/$s.jsonl"
 done
