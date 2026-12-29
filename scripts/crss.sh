@@ -20,7 +20,7 @@ usage() {
 crss spawn NAME DIR [--model M] [--effort E] [--title T] [--worktree] [--code-mode] [--brief FILE] [--via-swarm [--lane L] [--wait]] [-- extra claude args]
 crss spawn NAME DIR --via-swarm [--brief FILE] [--lane L] [--wait]   queue a swarm brief (source: caller; async unless --wait)
 crss up [NAME...]                 start sessions that have an env file but no tmux session
-crss compact-idle [NAME...]       compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it; skips a typed draft; off: CRSS_NO_PRECOMPACT_SWEEP; knobs CRSS_PRECOMPACT_SWEEP_FROM/_TO, CRSS_PRECOMPACT_TOKENS)
+crss compact-idle [NAME...]       compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it; skips a typed draft; off: CRSS_NO_PRECOMPACT_SWEEP; knobs CRSS_PRECOMPACT_SWEEP_FROM/_TO/_TOKENS)
 crss ls [NAME...] [--json]        NAME STATUS VERSION SID DIR TITLE (also ah_* sessions started by other tools); --json adds by (who spawned it); exit 2 for an unknown NAME
                                   STATUS parked: the turn is over, a background command it started still runs
 crss ls --all [--hours N] [--tmp]   also transcripts no crss session has (Desktop app, plain claude) with a message in the last N (30) hours:
@@ -847,7 +847,8 @@ idle_ctx() { # SESSION-ID
 
 # Once, shortly before the 1h cache expires, a big idle session is compacted while its cache is warm (reads
 # cached, not full price). Run by cmd_up with no names. Knobs CRSS_PRECOMPACT_SWEEP_FROM (3000 s), _TO (3420),
-# CRSS_PRECOMPACT_TOKENS; skips a pane whose input box is not empty (a draft would be sent with it); off with
+# CRSS_PRECOMPACT_SWEEP_TOKENS (80000; CRSS_PRECOMPACT_TOKENS if only that is set); submits a /compact an earlier
+# run left alone in the box, however long idle; skips a pane whose input box is not empty (a draft would be sent with it); off with
 # CRSS_NO_PRECOMPACT, CRSS_NO_PRECOMPACT_SWEEP or NAME in CRSS_PRECOMPACT_SKIP. Never waits.
 box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down to its closing ─ rule) holds exactly TEXT,
   # ignoring whitespace, NBSP and dim ESC[2m suggestion text; fails closed (no box, no rule, anything else)
@@ -855,10 +856,15 @@ box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down
     want=$2 awk '/^❯/ { b = substr($0, length("❯") + 1); on = 1; ok = 0; next } on && /^─/ { on = 0; ok = 1 } on { b = b $0 }
       END { gsub(/[[:space:]]/, "", b); w = ENVIRON["want"]; gsub(/[[:space:]]/, "", w); exit !(ok && b == w) }'
 }
+box_shows() { # NAME TEXT: box_is, given up to 10 s: a loaded host draws a paste late
+  local end=$((SECONDS + 10))
+  until box_is "$1" "$2"; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 0.3; done
+}
+enter_if() { box_is "$1" "$2" && tm send-keys -t "=ah_$1:" Enter; } # NAME TEXT: caller holds paste_lock
 paste_cmd() { # NAME /COMMAND: Enter only if the box then holds just it: text typed (or sent) meanwhile must not be submitted with it
   local f rc=0
   f=$(mktemp) && printf %s "$2" >"$f" || return 1
-  paste_to "$1" "$f" box_is "$2" || rc=$?
+  paste_to "$1" "$f" box_shows "$2" || rc=$?
   rm -f -- "$f"; return "$rc"
 }
 cmd_compact_idle() { # [NAME...]
@@ -867,7 +873,7 @@ cmd_compact_idle() { # [NAME...]
   load_ptree
   from=$(num_env CRSS_PRECOMPACT_SWEEP_FROM "${CRSS_PRECOMPACT_SWEEP_FROM:-3000}") || return 2
   to=$(num_env CRSS_PRECOMPACT_SWEEP_TO "${CRSS_PRECOMPACT_SWEEP_TO:-3420}") || return 2
-  min=$(num_env CRSS_PRECOMPACT_TOKENS "${CRSS_PRECOMPACT_TOKENS:-120000}") || return 2
+  min=$(num_env CRSS_PRECOMPACT_SWEEP_TOKENS "${CRSS_PRECOMPACT_SWEEP_TOKENS:-${CRSS_PRECOMPACT_TOKENS:-80000}}") || return 2
   if [ $# -gt 0 ]; then local a; for a; do need "$a"; done; fi
   ns=$(names "$@") || return 1
   for n in $ns; do
@@ -877,7 +883,13 @@ cmd_compact_idle() { # [NAME...]
     IFS=$'\t' read -r t tok ttl < <(idle_ctx "$(jf "$(rec "$n")" sessionId)") || continue
     [[ $t =~ ^[0-9]{1,15}$ ]] || continue
     age=$(($(date +%s) - 10#$t))
-    if [ "$age" -lt "$from" ] || [ "$age" -ge "$to" ]; then continue; fi
+    [ "$age" -ge "$from" ] || continue
+    if box_is "$n" /compact; then
+      if paste_lock "$n" enter_if "$n" /compact; then echo "$n: submitted the /compact left in its input box"
+      else echo "$n: could not submit the /compact in its input box"; fi
+      continue
+    fi
+    [ "$age" -lt "$to" ] || continue
     if [ "$tok" -lt "$min" ] || [ "$ttl" = 5m ]; then continue; fi
     box_is "$n" "" || { echo "$n: not compacting: its input box is not empty"; continue; }
     echo "$n: idle $((age / 60))m with a ${tok}-token context: compacting before the cache expires"
@@ -889,9 +901,18 @@ cmd_compact_idle() { # [NAME...]
 # A session idle past the 1h cache TTL pays full price to rebuild its context on the next message, so a big
 # one is compacted before the message goes in (references/troubleshooting.md#compact-or-recycle).
 # Off with CRSS_NO_PRECOMPACT=1 or NAME in CRSS_PRECOMPACT_SKIP; CRSS_PRECOMPACT_IDLE (3600 s), _TOKENS (120000), _WAIT (900 s).
+# A /compact left alone in the box is submitted first whatever the knobs say: the message would be typed onto it.
 # Fail closed: a compact that does not finish refuses the send (exit 2).
 precompact() { # NAME FILE-TO-SEND SESSION-ID
   local n=$1 f t tok sz=0 idle=3600 min=120000 wait=900
+  if [[ $(<"$2") != /compact ]] && box_is "$n" /compact; then
+    wait=$(num_env CRSS_PRECOMPACT_WAIT "${CRSS_PRECOMPACT_WAIT:-900}") || return 2
+    f=$(transcript_of "$3"); [ -z "$f" ] || sz=$(wc -c <"$f")
+    echo "crss: $n: submitting the /compact left in its input box first" >&2
+    paste_lock "$n" enter_if "$n" /compact || box_is "$n" "" || { echo "crss: $n: could not submit the /compact in its input box; message not sent" >&2; return 2; }
+    if [ -n "$f" ]; then compacted "$n" "$f" "$sz" "$wait"; else box_shows "$n" ""; fi
+    return
+  fi
   [ -z "${CRSS_NO_PRECOMPACT:-}" ] || return 0
   [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || return 0
   ! pin_note "$n" >/dev/null || return 0
@@ -907,9 +928,14 @@ precompact() { # NAME FILE-TO-SEND SESSION-ID
   sz=$(wc -c <"$f")
   box_is "$n" "" || { echo "crss: $n: input box is not empty; could not paste /compact; message not sent" >&2; return 2; }
   paste_cmd "$n" /compact || { echo "crss: $n: could not paste /compact; message not sent" >&2; return 2; }
-  for _ in $(seq "$wait"); do
-    t=$(tail -c +$((sz + 1)) "$f" | grep -c '"subtype":"compact_boundary"' || true)
-    if [ "${t:-0}" -gt 0 ] && [ "$(status_of "$n")" = idle ]; then return 0; fi
+  compacted "$n" "$f" "$sz" "$wait"
+}
+compacted() { # NAME TRANSCRIPT BYTES-BEFORE SECONDS: wait for the compact to finish
+  local n=$1 t
+  for _ in $(seq "$4"); do
+    t=$(tail -c +$(($3 + 1)) "$2")
+    if [[ $t == *'"subtype":"compact_boundary"'* ]] && [ "$(status_of "$n")" = idle ]; then return 0; fi
+    [[ $t != *'"content":"<local-command-stderr>'* ]] || break # it failed: no boundary will come
     sleep 1
   done
   echo "crss: $n compact did not finish; message not sent (CRSS_NO_PRECOMPACT=1 skips it)" >&2; return 2

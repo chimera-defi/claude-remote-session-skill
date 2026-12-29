@@ -37,7 +37,7 @@ tests: `others()` and `cmd_adopt` in `scripts/crss.sh`, section 8 of `tests/test
 - **Automatic:** besides that sweep, `crss send` compacts first when the session is idle, its last message
   is over an hour old and its last answer used 120k+ tokens, then sends (refuses with exit 2 if the compact
   does not finish). Off: `CRSS_NO_PRECOMPACT=1` (both), `CRSS_NO_PRECOMPACT_SWEEP=1` (sweep only), or list
-  names in `CRSS_PRECOMPACT_SKIP`; knobs `CRSS_PRECOMPACT_IDLE`, `_TOKENS`, `_WAIT`, `_SWEEP_FROM`, `_SWEEP_TO`.
+  names in `CRSS_PRECOMPACT_SKIP`; knobs `CRSS_PRECOMPACT_IDLE`, `_TOKENS`, `_WAIT`, `_SWEEP_TOKENS`, `_SWEEP_FROM`, `_SWEEP_TO`.
   Rules and tests: `precompact()` and `cmd_compact_idle()` in `scripts/crss.sh`, section 9 of `tests/test-crss-c.sh`.
 - **Recycle:** commit what should survive (`git -C DIR add -A && git -C DIR commit -m "WIP: before recycle"`),
   `crss reap NAME`, `crss spawn NAME-2 DIR --brief next-brief.md`. Put the prior branch and

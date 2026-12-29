@@ -67,7 +67,8 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CRSS_MAILBOX_OWNERS` | `crss send` | the mailbox watcher's registry (`~/.config/agent-host/mailbox-owners.json`) |
 | `CRSS_PRECOMPACT_SKIP` | `crss` | space-separated session names both compacts leave alone |
 | `CRSS_PRECOMPACT_IDLE` | `crss send` | seconds idle before a send compacts first (3600) |
-| `CRSS_PRECOMPACT_TOKENS` | `crss` | context tokens above which a session is big enough to compact (120000) |
+| `CRSS_PRECOMPACT_TOKENS` | `crss` | context tokens above which a session is big enough to compact (120000 before a send) |
+| `CRSS_PRECOMPACT_SWEEP_TOKENS` | `crss up`, `crss compact-idle` | the same for the sweep (`CRSS_PRECOMPACT_TOKENS` if set, else 80000) |
 | `CRSS_PRECOMPACT_WAIT` | `crss send` | seconds to wait for that compact before refusing the send (900) |
 | `CRSS_PRECOMPACT_SWEEP_FROM` | `crss up`, `crss compact-idle` | seconds idle when the sweep starts considering a session (3000) |
 | `CRSS_PRECOMPACT_SWEEP_TO` | `crss up`, `crss compact-idle` | seconds idle after which the sweep stops (3420) |

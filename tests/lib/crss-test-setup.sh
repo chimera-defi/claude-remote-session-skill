@@ -80,7 +80,7 @@ export CRSS_BIN=$C CRSS_WORKSPACE=$T/ws
 
 cat >"$T/claude" <<'PY'
 #!/usr/bin/env python3
-import json, os, sys, threading, tty, uuid
+import json, os, sys, threading, time, tty, uuid
 a = sys.argv
 sid = next(a[i + 1] for i, x in enumerate(a) if x in ("--session-id", "--resume"))
 rec = os.environ["HOME"] + "/.claude/sessions/%d.json" % os.getpid()
@@ -101,12 +101,16 @@ while True:
         elif d.startswith("\x1b[201~"):  # $FAKE_LOG.late: someone types right after a paste lands
             paste, d = False, d[6:]
             if os.path.exists(os.environ["FAKE_LOG"] + ".late"): buf += "late"
+            if os.path.exists(os.environ["FAKE_LOG"] + ".slow"): time.sleep(2)  # a loaded host: the paste is drawn late
         elif d[0] in "\r\n" and not paste:
             msg, buf, d = buf, "", d[1:]
             if msg == "/exit": os.remove(rec); os._exit(0)  # not sys.exit: it waits for a pending idle timer, which writes rec again
             if msg == "/clear": sid = str(uuid.uuid4()); w("idle"); continue  # handled in the TUI: a new session id, no turn
             if msg.startswith("/rename "):  # handled in the TUI: a title line (trimmed), no turn, status stays idle
                 open(os.environ["HOME"] + "/.claude/projects/p/%s.jsonl" % sid, "a").write(json.dumps({"type": "custom-title", "customTitle": msg[8:].strip(), "sessionId": sid}, separators=(",", ":")) + "\n")
+                continue
+            if msg == "/compact" and os.path.exists(os.environ["FAKE_LOG"] + ".nocompact"):  # the compact fails: an error line, no boundary
+                open(os.environ["HOME"] + "/.claude/projects/p/%s.jsonl" % sid, "a").write('{"type":"system","subtype":"local_command","content":"<local-command-stderr>Error during compaction: limit</local-command-stderr>"}\n')
                 continue
             if msg == "/compact":  # handled in the TUI: a compact_boundary line, no turn
                 open(os.environ["FAKE_LOG"] + ".compact", "a").write("x\n")

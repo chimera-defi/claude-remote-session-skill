@@ -234,6 +234,19 @@ CRSS_NO_PRECOMPACT_SWEEP=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: 
 CRSS_NO_PRECOMPACT=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT is honoured" [ "$(n0)" = 0 ]
 "$C" up pc1 >/dev/null 2>&1; sleep 2; check "sweep: crss up NAME does not sweep" [ "$(n0)" = 0 ]
 "$C" up >/dev/null 2>&1; check "sweep: crss up with no names does" wait_for 5 '[ "$(n0)" = 1 ]'
+sweep '55 minutes' 90000; check "sweep: its threshold is 80k tokens" [ "$(n0)" = 1 ]
+sweep '55 minutes' 70000; check "sweep: 70k tokens is left alone" [ "$(n0)" = 0 ]
+setup '55 minutes' 90000; CRSS_PRECOMPACT_TOKENS=100000 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_PRECOMPACT_TOKENS alone still sets it" [ "$(n0)" = 0 ]
+setup '2 hours' 90000; "$C" send pc1 "mid size" >/dev/null 2>&1; check "send: 90k tokens is not compacted" [ "$(n0)" = 0 ]
+touch "$FAKE_LOG.slow"; sweep '55 minutes'; rm -f "$FAKE_LOG.slow"; check "sweep: a paste drawn 2 s late is still submitted" [ "$(n0)" = 1 ]
+boxed() { setup "$@"; tmux -L "$SOCK" send-keys -t =ah_pc1: -l /compact; wait_for 5 '[[ $(tmux -L "$SOCK" capture-pane -p -t =ah_pc1:) == *"/compact"* ]]'; }
+boxed '3 hours'; out=$("$C" compact-idle pc1 2>&1); check "sweep: a /compact left in the box is submitted, however long idle" [ "$(n0)" = 1 ]
+check "sweep: it says it submitted it" grep -q '^pc1: submitted the /compact left in its input box$' <<<"$out"
+boxed '5 minutes'; "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a /compact typed just now is left alone" [ "$(n0)" = 0 ]
+out=$("$C" send pc1 "after stuck" 2>&1); rc=$?
+check "send: a /compact left in the box is submitted, then the message goes in alone" bash -c '[ "$1$2" = 01 ] && [ "$(tail -1 "$3")" = "\"after stuck\"" ]' _ "$rc" "$(n0)" "$FAKE_LOG"
+touch "$FAKE_LOG.nocompact"; boxed '5 minutes'; out=$(CRSS_PRECOMPACT_WAIT=60 timeout 20 "$C" send pc1 "not now" 2>&1); rc=$?; rm -f "$FAKE_LOG.nocompact"
+check "send: a compact that fails refuses at once instead of waiting it out" bash -c '[ "$1" = 2 ] && [[ $2 == *"did not finish"* ]]' _ "$rc" "$out"
 idle pc1; "$C" send pc1 park >/dev/null 2>&1; wait_for 10 '[ "$(st pc1)" != busy ]'; bigline 200000; touch -d '-55 minutes' "$PF"
 N0=$(ncompact); "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a parked session is left alone" [ "$(n0)" = 0 ]
 # a busy session is not faked here: status_of reads busy only mid-turn, which the fake holds for 2 s
