@@ -78,6 +78,7 @@ def main(argv):
         path = os.path.join(root, "NOW.md")
         if not os.path.exists(path) and os.path.exists("NOW.md"):
             path = "NOW.md"
+    path = os.path.expanduser(path)
     try:
         st = os.stat(path)
     except OSError as e:
