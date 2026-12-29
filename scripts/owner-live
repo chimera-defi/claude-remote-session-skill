@@ -40,8 +40,8 @@ def resolve(base, live):
 
     today = os.environ.get("OWNER_LIVE_TODAY")
     today = datetime.date.fromisoformat(today) if today else datetime.date.today()
-    today_doy = today.timetuple().tm_yday - 1
     offsets = (0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335)  # leap-year month starts
+    today_doy = offsets[today.month - 1] + today.day - 1  # counted as the names are, not tm_yday: that is a day less after February in other years
 
     def key(n):
         parts = n[len(base) + 1 :].split("-")
@@ -50,7 +50,7 @@ def resolve(base, live):
         if token is None:
             return False, 0, order
         doy = offsets[int(token[:2]) - 1] + int(token[2:]) - 1
-        # a date later than tomorrow wraps around as last year's; undated names rank below dated ones
+        # a date after today wraps around as last year's; undated names rank below dated ones
         return True, -((today_doy - doy) % 366), order
     return max(hits, key=key)
 
