@@ -3,6 +3,7 @@
 import os
 import re
 import shlex
+import subprocess
 from _hook import command, deny, payload, tool
 
 BAD = re.compile(r"Claude-Session\s*:|claude\.ai/[^\s\"'<>)]+", re.I)
@@ -33,6 +34,30 @@ def expand(path):
     return os.path.expanduser(os.path.expandvars(path))
 
 
+def roots_of(base):
+    """The folders a commit message file may live in: the command's cwd, its repository, $HOME and the temp folders."""
+    roots = [os.path.realpath(base)]
+    try:
+        top = subprocess.run(["git", "-C", base, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5)
+        if top.returncode == 0 and top.stdout.strip():
+            roots.append(os.path.realpath(top.stdout.strip()))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    roots.append(os.path.realpath(os.path.expanduser("~")))
+    roots += [os.path.realpath(v) for v in ["/tmp"] + [os.environ.get(k) for k in ("TMPDIR", "TMP", "TEMP")] if v]
+    return roots
+
+
+def contained(path, base):
+    """True when the file the command names is inside the cwd, its repo, or $HOME: a token like
+    -F /etc/hostname must not feed the guard an outside file (its content drives the block)."""
+    try:
+        rp = os.path.realpath(path)
+    except OSError:
+        return False
+    return any(rp == r or rp.startswith(r + os.sep) for r in roots_of(base))
+
+
 def file_texts(cmd, cwd):
     """Contents of the message/body files the command names (-F, --file, --body-file)."""
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
@@ -42,6 +67,7 @@ def file_texts(cmd, cwd):
     except ValueError:
         toks = cmd.split()
     base, here, texts = cwd, cwd, []  # -C applies to its own git call only
+    start = cwd
     for i, tok in enumerate(toks):
         nxt = toks[i + 1] if i + 1 < len(toks) else ""
         if tok in ("git", "gh"):
@@ -55,7 +81,7 @@ def file_texts(cmd, cwd):
             continue
         path = os.path.join(here, expand(m[1] or m[2] or nxt))
         try:
-            if os.path.isfile(path):
+            if os.path.isfile(path) and contained(path, start):
                 with open(path, errors="replace") as f:
                     texts.append(f.read(2**20))
         except (OSError, ValueError):

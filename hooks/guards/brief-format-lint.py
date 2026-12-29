@@ -16,12 +16,38 @@ def brief_path(fp):
     return "/swarm/queue/" in p or "/briefs/" in p or p.endswith(".brief")
 
 
+def gated(fp, cwd):
+    """True when the file is a brief by its own name or its resolved path, symlinks resolved: a
+    /swarm/queue/../.. walk or a link out of the queue must not reach another file."""
+    r = resolve(fp, cwd) if fp else fp
+    try:
+        rp = os.path.realpath(r) if r else ""
+    except OSError:
+        rp = ""
+    brief = brief_path(fp) or brief_path(r) or (bool(rp) and brief_path(rp))
+    return bool(r) and brief and readable_root(r, cwd)
+
+
+def readable_root(p, base):
+    """`swarm add FILE` reads the file to lint it: keep the read inside $HOME, /tmp or the folder."""
+    try:
+        rp = os.path.realpath(p)
+    except OSError:
+        return False
+    roots = [os.path.realpath(os.path.expanduser("~")), os.path.realpath("/tmp"), os.path.realpath(base)]
+    for k in ("TMPDIR", "TMP", "TEMP"):
+        v = os.environ.get(k)
+        if v:
+            roots.append(os.path.realpath(v))
+    return any(rp == r or rp.startswith(r + os.sep) for r in roots)
+
+
 def resolve(path, cwd):
     """Brief file paths resolve against the tool call's cwd (and `cd`), not this process's."""
     p = os.path.expanduser(os.path.expandvars(path))
     if not p.startswith("/"):
-        p = os.path.normpath(os.path.join(cwd or ".", p))
-    return p
+        p = os.path.join(cwd or ".", p)
+    return os.path.normpath(p)
 
 
 def edited(name, fp, args, cwd):
@@ -49,7 +75,7 @@ def edited(name, fp, args, cwd):
 def read_brief(name, args, cwd):
     if name in ("Write", "Edit", "MultiEdit"):
         fp = args.get("file_path") or args.get("path") or ""
-        if isinstance(fp, str) and (brief_path(fp) or brief_path(resolve(fp, cwd))):
+        if isinstance(fp, str) and gated(fp, cwd):
             return edited(name, fp, args, cwd)
         return None
     if name in ("Bash", "bash", "Shell", ""):
@@ -97,6 +123,8 @@ def read_brief(name, args, cwd):
                     if a.startswith("-") or a in STDIN_PATHS:
                         continue
                     p = resolve(a, here)
+                    if not readable_root(p, cwd):
+                        continue
                     try:
                         st = os.stat(p)
                     except OSError:

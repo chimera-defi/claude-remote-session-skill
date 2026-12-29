@@ -253,9 +253,22 @@ def contract(h, msg, turn):
 def rd(root, pid, n):
     return open("%s/%s/%s" % (root, pid, n), "rb").read()
 
+def proc_root():
+    """/proc to scan, or a test fake under /tmp: anything else (an env-named path walked with ../) must not reach other files."""
+    root = os.environ.get("CRSS_PROC_ROOT", "/proc")
+    try:
+        rp = os.path.realpath(root)
+    except OSError:
+        return "/proc"
+    allow = [os.path.realpath(k) for k in (os.environ.get(x) for x in ("TMPDIR", "TMP", "TEMP")) if k]
+    if rp == "/proc" or rp.startswith("/tmp") or any(rp == a or rp.startswith(a + os.sep) for a in allow):
+        return root
+    return "/proc"
+
+
 def procs(sid):
     try:
-        root, pp, av, tag, foreign = os.environ.get("CRSS_PROC_ROOT", "/proc"), {}, {}, set(), set()
+        root, pp, av, tag, foreign = proc_root(), {}, {}, set(), set()
         for d in os.listdir(root):
             if not d.isdigit():
                 continue
@@ -353,7 +366,7 @@ def run(cmd, timeout, data="", **env):
 
 def claudes():
     """(headless, nested): is the agent running this hook a claude -p or codex exec one, and does another claude sit above it."""
-    root = os.environ.get("CRSS_PROC_ROOT", "/proc")
+    root = proc_root()
     def chain(p):
         seen = set()
         while p and p not in ("0", "1") and p not in seen:
@@ -532,6 +545,20 @@ def norm(path):
         part(lambda: os.unlink(tmp))
         return None
 
+def transcript_contained(path):
+    """The hook's transcript_path comes from its stdin JSON: keep reads inside $HOME, the cwd, /tmp."""
+    try:
+        rp = os.path.realpath(path)
+    except OSError:
+        return False
+    roots = [os.path.realpath(os.path.expanduser("~")), os.path.realpath(os.getcwd()), os.path.realpath("/tmp")]
+    for k in ("TMPDIR", "TMP", "TEMP"):
+        v = os.environ.get(k)
+        if v:
+            roots.append(os.path.realpath(v))
+    return any(rp == r or rp.startswith(r + os.sep) for r in roots)
+
+
 def main():
     why, headless = [], False
     def block(ps=(), sess="", footer=False):
@@ -551,7 +578,11 @@ def main():
         signal.alarm(12)
         raw = sys.stdin.read()
         h = json.loads(raw)
-        tp = part(lambda: norm(h.get("transcript_path")))
+        tp = h.get("transcript_path")
+        if not isinstance(tp, str) or not transcript_contained(tp):
+            tp = None
+            h["transcript_path"] = None
+        tp = part(lambda: norm(tp))
         if tp:
             h["transcript_path"] = tp
         if h.get("stop_hook_active"):
