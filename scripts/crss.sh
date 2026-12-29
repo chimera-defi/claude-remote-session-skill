@@ -789,7 +789,7 @@ cmd_term() {
     "${scope[@]}" $CRSS_TMUX new-session -d -s "ah_$n" -x 100 -y 30 -c "$dir" 2>/dev/null && break
     has_tmux "$n" || die 'term: tmux could not open a shell'
   done
-  tm set-option -t "=ah_$n:" @crss_term 1
+  tm set-option -t "=ah_$n:" @crss_term 1 || { tm kill-session -t "=ah_$n"; die 'term: tmux could not mark the shell'; }
   if [ -n "$cmd" ]; then
     for ((i = 0; i < 25; i++)); do # wait for the prompt: keys typed before it are drawn twice
       b=$(tm capture-pane -p -t "=ah_$n:" 2>/dev/null); [ -z "${b//[[:space:]]/}" ] || [ "$a" != "$b" ] || break
