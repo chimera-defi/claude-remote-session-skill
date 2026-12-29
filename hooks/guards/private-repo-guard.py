@@ -327,6 +327,52 @@ def check_holds(cmd, cwd):
             deny(f"held: {what}, by {hold['owner']}{until}: {' '.join(hold['why'].split())} (landing.hold; its owner merges it or lifts the hold)")
 
 
+ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r",
+               "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+HEX_WORD = set("0123456789abcdefABCDEF")
+
+def ansi_decode(s):
+    """The text of bash's $'...': ANSI-C escapes resolved, as shlex does not."""
+    out, i = [], 0
+    while i < len(s):
+        if s[i] != "\\":
+            out.append(s[i]); i += 1; continue
+        i += 1
+        if i >= len(s):
+            break
+        c, i = s[i], i + 1
+        if c in ANSI_SIMPLE:
+            out.append(ANSI_SIMPLE[c])
+        elif c in "xX":
+            j = i
+            while j < len(s) and j < i + 2 and s[j] in HEX_WORD:
+                j += 1
+            out.append(chr(int(s[i:j], 16)) if j > i else "\\" + c); i = j
+        elif c in "01234567":
+            j = i
+            while j < len(s) and j < i + 2 and s[j] in "01234567":
+                j += 1
+            out.append(chr(int(c + s[i:j], 8) & 0xff)); i = j
+        elif c in "uU":
+            n, j = (4 if c == "u" else 8), i
+            while j < len(s) and j < i + n and s[j] in HEX_WORD:
+                j += 1
+            try:
+                out.append(chr(int(s[i:j], 16)) if j > i else "\\" + c)
+            except (ValueError, OverflowError):
+                out.append("\\" + c)
+            i = j
+        else:
+            out.append(c)
+    return "".join(out)
+
+def ansi_quotes(cmd):
+    """Bash's $'...' and $"..." as plain shell quotes, so shlex sees the command they build."""
+    cmd = re.sub(r"\$'((?:\\.|[^'\\])*)'",
+                 lambda m: "'" + ansi_decode(m.group(1)).replace("'", "'\\''") + "'", cmd)
+    return re.sub(r'\$"((?:\\.|[^"\\])*)"', lambda m: '"' + m[1] + '"', cmd)
+
+
 def filled_cmds(cmd):
     """cmd with uses of a variable holding a quoted command line (c='gh repo create x --public'; $c) filled in."""
     vals = {}
@@ -343,7 +389,7 @@ def main():
     cmd = shell_cmd(p)
     if cmd is None:
         return
-    cmd = filled_cmds(cmd)
+    cmd = filled_cmds(ansi_quotes(cmd))
     # also with gh repo $(echo create) or R=repo; gh $R filled in
     for rest in [r for c in dict.fromkeys((cmd, *(resolve(s, "gh|repo|create|new") for s in (cmd, *scripts(cmd))))) for r in create_arg_list(c, strict=c != cmd)]:
         flags = visibility_flags(rest)
