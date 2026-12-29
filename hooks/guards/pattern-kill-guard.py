@@ -451,7 +451,9 @@ def pattern_kill(cmd, level=0, under=""):
             target = False
         elif t == "(":
             array = bool(words) and bool(re.fullmatch(r"\w+\+?=", words[-1]))  # NAME=(...): its words are not run
-            stack.append((words, piped, target == "<", bodies, target in ("<", "<<<") or hs))  # "<" before it: <(...), whose output this command reads
+            # a <(...) is not a word: keep a placeholder so an option before it still skips its value, not the command
+            hold = ["-"] if target == "<" and words else []
+            stack.append((words + hold, piped, target == "<", bodies, target in ("<", "<<<") or hs))  # "<" before it: <(...), whose output this command reads
             words, piped, target, bodies = ["\0"] if array else [], False, False, []
         elif t == ")":
             if stack:  # else a case pattern
