@@ -779,7 +779,8 @@ cmd_term() {
     [ "$(tm show-options -qv -t "=ah_$close:" @crss_term 2>/dev/null)" = 1 ] || die "term: no open shell named $close"
     tm kill-session -t "=ah_$close" && echo "$close: closed"; return
   fi
-  cmd=$*; [[ $cmd != *[[:cntrl:]]* ]] || die 'term: CMD must be one line; put a longer script in a file'
+  cmd=${1:-}; [ $# -lt 2 ] || { printf -v cmd '%q ' "$@"; cmd=${cmd% }; } # one argument is a shell line, several are words
+  [[ $cmd != *[[:cntrl:]]* ]] || die 'term: CMD must be one line; put a longer script in a file'
   [ -z "$run" ] || [ -n "$cmd" ] || die 'term: --run needs a CMD'
   dir=$(cd "$dir" 2>/dev/null && pwd) || die "term: no such folder: $dir"
   own_scope
@@ -792,7 +793,7 @@ cmd_term() {
   tm set-option -t "=ah_$n:" @crss_term 1 || { tm kill-session -t "=ah_$n"; die 'term: tmux could not mark the shell'; }
   if [ -n "$cmd" ]; then
     for ((i = 0; i < 25; i++)); do # wait for the prompt: keys typed before it are drawn twice
-      b=$(tm capture-pane -p -t "=ah_$n:" 2>/dev/null); [ -z "${b//[[:space:]]/}" ] || [ "$a" != "$b" ] || break
+      b=$(tm capture-pane -p -t "=ah_$n:" 2>/dev/null) || true; [ -z "${b//[[:space:]]/}" ] || [ "$a" != "$b" ] || break
       a=$b; sleep 0.2
     done
     tm send-keys -t "=ah_$n:" -l -- "$cmd" && { [ -z "$run" ] || tm send-keys -t "=ah_$n:" Enter; } || die "term: $n is open, but the command could not be typed"
