@@ -116,6 +116,7 @@ for p in `pgrep x`\ndo\nsudo -n kill $p\ndone
 pgrep x | while read p; do sudo -n kill $p; done
 sudo --user root pkill x
 su -c 'pkill -f x' root
+env -S 'pkill -f x'
 x=1 pgrep x | while read p; do kill $p; done
 setsid pgrep x | while read p; do kill $p; done
 timeout 5 pgrep x | while read p; do nice -n 5 kill $p; done

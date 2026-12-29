@@ -215,6 +215,38 @@ def script_of(name, args):
     return ""
 
 
+def env_split(words):
+    """The split-string of an env -S/--split-string option in wrapper position, else ""."""
+    i = 0
+    while i < len(words):
+        name = words[i].rsplit("/", 1)[-1]
+        if name in KEYWORDS or ASSIGN.match(words[i]):
+            i += 1
+            continue
+        if name not in WRAPPERS:
+            return ""
+        i += 1
+        while i < len(words) and (words[i][:1] == "-" or NUMBER.match(words[i])):
+            t = words[i]
+            if name == "env":
+                if t in ("-S", "--split-string"):
+                    return words[i + 1] if i + 1 < len(words) else ""
+                if t.startswith("--split-string="):
+                    return t.split("=", 1)[1]
+                if t.startswith("--") and "--split-string".startswith(t.split("=", 1)[0]):
+                    return t.split("=", 1)[1] if "=" in t else (words[i + 1] if i + 1 < len(words) else "")
+                if t.startswith("-S"):
+                    return t[2:] or (words[i + 1] if i + 1 < len(words) else "")
+                if t.startswith("-") and not t.startswith("--"):
+                    for j, ch in enumerate(t[1:], 1):
+                        if ch == "S":
+                            return t[j + 1:] or (words[i + 1] if i + 1 < len(words) else "")
+                        if ch in "uC":
+                            break
+            i += 2 if TAKES_VALUE.fullmatch(t) and not (name in ("sudo", "doas") and t == "-s") else 1
+    return ""
+
+
 def commands(script):
     """The words of each simple command in a script."""
     out = [[]]
@@ -504,6 +536,9 @@ def pattern_kill(cmd, level=0, under=""):
     hs = False  # a here-string whose value is $(...): its substitution feeds the shell
 
     def runs():
+        split = env_split(words)
+        if split and pattern_kill(split, level + 1):
+            return True
         i, xargs = command_at(words)
         if i is None:
             return False
