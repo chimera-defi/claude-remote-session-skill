@@ -346,11 +346,9 @@ session_name() { # ID: the crss session that records this conversation id, else 
 need_swarm() { command -v "${CRSS_SWARM:-swarm}" >/dev/null 2>&1 || die "$1: swarm CLI not found (set CRSS_SWARM)"; }
 swarm_cli() { local sw=${CRSS_SWARM:-swarm}; command -v "$sw" >/dev/null 2>&1 || return 1; "$sw" "$@"; }
 swarm_job() { # NAME: a swarm job when no crss session has that name
-  [ -n "$1" ] || return 1
-  local o
-  o=$(swarm_cli ls --json 2>/dev/null) || return 1
-  [ -n "${o//[[:space:]]/}" ] || return 1 # empty output: jq -e exits 0 without reading input
-  jq -e --arg n "$1" 'type == "array" and any(.[]; .id? == $n)' >/dev/null 2>&1 <<<"$o"
+  [[ -n $1 && $1 != -* ]] || return 1 # an option is not a job name
+  # megabytes of JSON: keep it out of bash, whose ${o//} takes minutes on it. input fails on empty output, where plain jq -e exits 0
+  swarm_cli ls --json 2>/dev/null | jq -ne --arg n "$1" 'input | type == "array" and any(.[]; .id? == $n)' >/dev/null 2>&1
 }
 swarm_only() { # NAME...: none is a crss session and the first names a swarm job
   local a; for a; do known "$a" 2>/dev/null && return 1; done; swarm_job "$1"
