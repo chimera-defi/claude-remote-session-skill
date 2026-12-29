@@ -197,6 +197,7 @@ def open_asks(ref):
     pat = re.compile(rf"\bPR ?#?{re.escape(n)}\b|(?<![\w/])#{re.escape(n)}\b|/pull/{re.escape(n)}\b")
     unnamed_pat = re.compile(rf"\bPR ?#?{re.escape(n)}\b|/pull/{re.escape(n)}\b")
     repo_pat = re.compile(rf"(?<![\w-])(?:{re.escape(repo)}|{re.escape(short)})(?![\w-])", re.I)
+    pr_url = re.compile(rf"(?:https?://(?:www\.)?github\.com/)?([\w.-]+/[\w.-]+)/(?:pull|issues)/{re.escape(n)}\b", re.I)
     def tok_before(row, m):
         before = row[:m.start()].rstrip()
         return before.rsplit(None, 1)[-1].strip("`'\"()[]<>.,:;|") if before else ""
@@ -219,11 +220,14 @@ def open_asks(ref):
             state_idx = next((i for i, x in enumerate(c) if x.lower() in ("state", "status")), None)
             continue
         names_repo = bool(repo_pat.search(l))
+        other_url = any(m[1].lower() not in (repo.lower(), short.lower()) for m in pr_url.finditer(l))
         matched = False
         for m in pat.finditer(l):
             tok = tok_before(l, m)
             if is_target(tok):
                 matched = True; break
+            if other_url and not names_repo:
+                continue
             if re.search(r"[-/_]", tok):
                 continue
             if names_repo or unnamed_pat.fullmatch(m.group(0)):

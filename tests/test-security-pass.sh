@@ -53,7 +53,11 @@ assert all(rc(c) == 2 for c in ("gh repo new foo --public", "gh repo create foo 
                                 "c='gh repo create org/name --public'; $c",
                                 "c='gh repo create org/name --public'; eval \"$c\"",
                                 "c='gh repo create org/name --public'; bash -c \"$c\"",
-                                "R=repo; gh $R create org/name --public"))
+                                "R=repo; gh $R create org/name --public",
+                                "env --split-string='gh repo create org/name --public'",
+                                "env -iS 'gh repo create org/name --public'",
+                                "env -Sgh repo create org/name --public",
+                                "bash -c 'env -Sgh repo create org/name --public'"))
 assert rc("gh repo new --private org/name") == 0
 assert rc("gh repo create org/name --private=true") == 0
 assert rc("gh repo create org/name --private --public=false") == 0
@@ -61,6 +65,7 @@ assert rc("bash -c 'gh repo create org/name --private'") == 0
 assert rc("bash -c 'sudo gh repo create org/name --private'") == 0
 assert rc("bash -c 'command -p -v gh repo create demo'") == 0
 assert rc("bash -c 'env -S echo gh repo create demo'") == 0
+assert rc("env -S 'echo gh repo create org/name --public'") == 0
 assert rc('echo bash -c "gh repo create demo"') == 0
 assert rc('bash -c "gh repo create demo"" --private"') == 0
 assert rc('R=repo; bash -c "R=echo"; gh $R create demo --public') == 2
