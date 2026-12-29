@@ -21,6 +21,7 @@ term; check "no command: an empty shell" [ "$rc/${out%%$'\n'*}" = 0/term-3 ]
 term $'a\nb'; check "two lines are refused, nothing opened" bash -c '[ "$1" = 1 ] && ! tmux -L "$2" has-session -t =ah_term-4 2>/dev/null' _ "$rc" "$SOCK"
 term --cwd "$T/nosuch" ls; check "a missing folder is refused" [ "$rc" = 1 ]
 term --run; check "--run without a command is refused" [ "$rc" = 1 ]
+CRSS_TERM_HOST='me@box; id' term true; check "a CRSS_TERM_HOST with shell metachars is refused" bash -c '[ "$1" = 1 ] && grep -qF "bad CRSS_TERM_HOST" <<<"$2"' _ "$rc" "$out"
 printf '#!/bin/sh\nfor a; do printf "%%s|" "$a"; done >%s\n' "$T/pushed" >"$T/push"; chmod +x "$T/push"
 CRSS_TERM_PUSH="$T/push --x" term --title "Log in" true; check "the push command gets NAME, title, ssh line" [ "$(<"$T/pushed")" = '--x|term-4|Log in|ssh -t me@box tmux attach -t ah_term-4|' ]
 CRSS_TERM_PUSH=false term true; check "a failed push: exit 1, says the shell is open" bash -c '[ "$1" = 1 ] && grep -qF "term-5 is open" <<<"$2"' _ "$rc" "$out"
