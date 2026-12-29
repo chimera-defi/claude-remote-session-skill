@@ -191,6 +191,22 @@ def script_of(name, args):
         return " ".join(args)
     if name == "trap":
         return " ".join([a for a in args if a != "--"][:1])
+    if name == "su":
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-c", "--command"):
+                return args[i + 1] if i + 1 < len(args) else ""
+            if a.startswith("--command="):
+                return a.split("=", 1)[1]
+            if a.startswith("-") and not a.startswith("--"):
+                if "c" in a[1:]:
+                    j = a.index("c", 1)
+                    return a[j + 1:] or (args[i + 1] if i + 1 < len(args) else "")
+                i += 2 if a[-1] in "sgGwu" else 1
+                continue
+            i += 1
+        return ""
     if name == "ssh":
         i = 0
         while i < len(args) and args[i][:1] == "-":
