@@ -3,6 +3,7 @@
 kill $(pgrep ...)). Only words the shell would run count, also inside $(...), bash -c, eval, ssh and a heredoc fed to
 a shell; a mention in a search, an echo, a message or a brief passes."""
 import re
+import shlex
 from _hook import deny, payload, resolve, scripts, shell_cmd
 
 MSG = "pattern-kill blocked: record the PID at start and kill only that PID (no pkill -f, killall, or pgrep | xargs kill)"
@@ -649,6 +650,25 @@ def said(words):
     return " ".join(args)
 
 
+def word_suffix(cmd, i):
+    """The characters glued to an assignment's value after its $(...) or `...` closes, quoted parts included, so x=$(echo pk)"ill" holds pkill."""
+    out, k, n = [], i, len(cmd)
+    while k < n:
+        c = cmd[k]
+        if c.isalnum() or c in "._-":
+            out.append(c); k += 1
+        elif c in "'\"":
+            j = k + 1
+            while j < n and cmd[j] != c:
+                j += 2 if cmd[j] == "\\" else 1
+            if j >= n:
+                break
+            out.append(cmd[k + 1:j]); k = j + 1
+        else:
+            break
+    return "".join(out)
+
+
 def filled_cmds(cmd):
     """cmd with uses of a variable holding a quoted command line (c='pkill -f x'; $c) or an ss/lsof listing (P=$(ss ...)) filled in."""
     vals = {}
@@ -678,9 +698,9 @@ def filled_cmds(cmd):
                 depth -= 1
             i += 1
         if not depth:
-            vals[m[1]] = "$(" + cmd[start:i - 1] + ")"
+            vals[m[1]] = "$(" + cmd[start:i - 1] + ")" + word_suffix(cmd, i)
     for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)=`([^`]*)`", cmd):
-        vals[m[1]] = "$(" + m[2] + ")"
+        vals[m[1]] = "$(" + m[2] + ")" + word_suffix(cmd, m.end())
     if not vals:
         return cmd
     return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", lambda m: vals.get(m[1] or m[2], m[0]), cmd)
@@ -730,15 +750,47 @@ def ansi_words(cmd):
     return re.sub(r"\$'((?:\\.|[^'\\])*)'?", lambda m: ansi_decode(m[1]), cmd)
 
 
+def splice_subs(s):
+    """Shell text with an echo or printf substitution spliced in place, so $(printf pk)ill reads as pkill."""
+    def one(m):
+        inner = m[1] if m[1] is not None else m[2]
+        try:
+            toks = shlex.split(inner)
+        except ValueError:
+            w = re.fullmatch(r"\s*(?:echo|printf)\s+([^\s;&|<>]+)\s*", inner)
+            if not w or "%" in w[1]:
+                return m[0]
+            return w[1].strip("'\"")
+        if not toks or toks[0] not in ("echo", "printf"):
+            return m[0]
+        rest = toks[1:]
+        if toks[0] == "echo":
+            while rest and (re.fullmatch(r"-[neE]+", rest[0]) or rest[0] == "--"):
+                rest.pop(0)
+        else:
+            while rest and rest[0] == "--":
+                rest.pop(0)
+            if rest and rest[0].startswith("-"):
+                return m[0]
+            if rest and "%" in rest[0] and len(rest) > 1:
+                fmt, rest = rest[0], rest[1:]
+                if len(rest) > 1 and not re.search(r"\s", fmt):
+                    rest = ["".join(rest)]
+        if len(rest) != 1 or " " in rest[0] or "%" in rest[0]:
+            return m[0]
+        return rest[0].strip("'\"")
+    return re.sub(r"\$\(([^()]*)\)|`([^`]*)`", one, s)
+
+
 def main():
     cmd = shell_cmd(payload())
     if not cmd:
         return
     cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
     cmd = filled_cmds(cmd)
-    # as written, with p$(true)kill joined up, and with $(echo pkill) or k=pkill; $k filled in
-    readings = dict.fromkeys((cmd, strip_substs(cmd), *(resolve(c, r"p?kill|killall|pgrep") for c in (cmd, *scripts(cmd)))))
-    if (any(re.search(r"k\W*i\W*l\W*l", c) for c in (cmd, strip_substs(cmd), ansi_words(cmd)))
+    # as written, with p$(true)kill joined up, with an echo or printf substitution spliced in place, and with $(echo pkill) or k=pkill; $k filled in
+    readings = dict.fromkeys((cmd, strip_substs(cmd), splice_subs(cmd), *(resolve(c, r"p?kill|killall|pgrep") for c in (cmd, *scripts(cmd)))))
+    if (any(re.search(r"k\W*i\W*l\W*l", c) for c in (cmd, strip_substs(cmd), splice_subs(cmd), ansi_words(cmd)))
             and any(pattern_kill(c) for c in readings)):
         deny(MSG)
 

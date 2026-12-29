@@ -129,7 +129,7 @@ for cmd in ("python broker.py placeOrderAsync AAPL", "python broker.py placeOrde
     assert rc("broker-order-guard.py", cmd) == 2
 for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\ill",
             "p$(true)kill -f x", "p`true`kill -f x",
-            "$(echo pkill) -f x", "cmd=pkill; $cmd -f x", "bash -c 'k=pkill; ${k} -f x'", "K=kill; pgrep -f x | xargs $K",
+             "$(echo pkill) -f x", "$(printf pk)ill -f x", "cmd=pkill; $cmd -f x", "bash -c 'k=pkill; ${k} -f x'", "K=kill; pgrep -f x | xargs $K",
             "k=pkill; k=$k; $k -f x", 'k=pkill; bash -c "k=echo"; $k -f x', "k=pkill; bash -c \"echo '$($k -f x)'\"", "a=pkill; k=$a; $k -f x", 'bash -c "k=pkill; \\$k -f x"',
             "pgrep -f x | while read p; do sudo -u root kill $p; done", "pgrep -f x | while read p; do timeout 5 kill $p; done",
             "c='pkill -f x'; $c", "c='pkill -f x'; eval \"$c\"", "c='pkill -f x'; bash -c \"$c\"",
