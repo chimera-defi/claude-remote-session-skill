@@ -43,18 +43,6 @@ A `git merge -m` or `git merge --message` commit message containing a forbidden
 trailer is allowed through because the guard only scans ordinary `git commit`
 and `gh pr` invocations.
 
-## 5e082105736e07480a09b2fab3570e0f8e4b399b
-
-- Fix: `5e082105736e07480a09b2fab3570e0f8e4b399b`
-- Parent: `240a9ac58aef96b5b6f45f13ba51ec5c9e755aab`
-- Test file: `tests/test-guards.sh`
-- Command: `bash tests/test-guards.sh`
-- Failing test: `swarm-queue-tdir`
-- Source: `hooks/guards/swarm-queue-guard.py:48-59, 77`
-
-Writes into the swarm queue using `cp`/`mv`/`install`/`ln` with `-t` or
-`--target-directory` bypass the guard, which only checks the final operand.
-
 ## 6657ef5ba813629651d9c2c0e7beded8959e5d5e
 
 - Fix: `6657ef5ba813629651d9c2c0e7beded8959e5d5e`
