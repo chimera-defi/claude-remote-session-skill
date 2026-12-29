@@ -7,7 +7,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/stub"
 printf '#!/bin/sh\necho "$@" >> "%s/systemctl.log"\n' "$TMP" > "$TMP/stub/systemctl"
 chmod +x "$TMP/stub/systemctl"
-export PATH="$TMP/stub:$PATH" CRSS_BIN_DIR="$TMP/bin" CRSS_UNIT_DIR="$TMP/units" CRSS_CLAUDE_DIR="$TMP/claude" CRSS_INSTALL_ANY_REF=1 CRSS_STATE="$TMP/state"
+export PATH="$TMP/stub:$PATH" CRSS_BIN_DIR="$TMP/bin" CRSS_UNIT_DIR="$TMP/units" CRSS_CLAUDE_DIR="$TMP/claude" CRSS_GITHOOKS_DIR="$TMP/githooks" CRSS_INSTALL_ANY_REF=1 CRSS_STATE="$TMP/state"
 fail() { echo "FAIL $1"; exit 1; }
 if bash "$ROOT/scripts/install.sh" > "$TMP/check1" 2>/dev/null; then fail "check exits 1 when targets are missing"; fi
 grep -q '^NEW crss$' "$TMP/check1" || fail "check lists NEW crss"

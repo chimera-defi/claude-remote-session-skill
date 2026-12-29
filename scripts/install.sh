@@ -7,13 +7,14 @@
 # differs is backed up dated under the crss state folder and updated (UPDATE, or UPDATED once done, guards/NAME (backup PATH));
 # ABSENT (also needs a settings.json entry) and live-only EXTRA stay report-only; a live-only patch prints
 # LIVE-PATCH guards/NAME and exits 1 in both modes. Check mode writes nothing.
-# Overrides for tests: CRSS_BIN_DIR, CRSS_UNIT_DIR, CRSS_CLAUDE_DIR, CRSS_INSTALL_ANY_REF=1.
+# Overrides for tests: CRSS_BIN_DIR, CRSS_UNIT_DIR, CRSS_CLAUDE_DIR, CRSS_GITHOOKS_DIR, CRSS_INSTALL_ANY_REF=1.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false "$@"; } # do not run repo config hooks/helpers
 BIN="${CRSS_BIN_DIR:-$HOME/.local/bin}"
 UNITS="${CRSS_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
 CLAUDE_DIR="${CRSS_CLAUDE_DIR:-$HOME/.claude}"
+GITHOOKS="${CRSS_GITHOOKS_DIR:-$HOME/.local/share/crss/githooks}"
 apply=0
 case "${1:-}" in
   --apply) apply=1 ;;
@@ -159,6 +160,24 @@ one "$ROOT/scripts/asks.py" "$BIN/asks" 755
 shopt -s nullglob
 for f in "$ROOT"/systemd/*.service "$ROOT"/systemd/*.timer; do one "$f" "$UNITS/${f##*/}" 644; done
 for f in "$ROOT"/agents/*.md; do one "$f" "$CLAUDE_DIR/agents/${f##*/}" 644; done
+# The shared git hook: one script, linked under each hook name git looks for. Turning it on is a one-time
+# git config (CLAUDE.md "Deploying"), not done here.
+githooks() {
+  local n dst
+  one "$ROOT/hooks/git/strip-session-links.py" "$GITHOOKS/strip-session-links.py" 644
+  one "$ROOT/hooks/git/dispatch" "$GITHOOKS/dispatch" 755
+  # not push-to-checkout, reference-transaction and the like: an empty stand-in changes what git does there
+  for n in applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg commit-msg \
+    post-commit pre-rebase post-checkout post-merge pre-push pre-receive update post-receive post-update \
+    pre-auto-gc post-rewrite sendemail-validate; do
+    dst=$GITHOOKS/$n
+    refuse_target "$dst" link
+    [[ -L $dst && $(readlink -- "$dst") == dispatch ]] && continue
+    printf 'LINK githooks/%s -> dispatch\n' "$n"; differs=1
+    if (( apply )); then ln -sfn dispatch "$dst"; fi
+  done
+}
+githooks
 cmd_link
 if (( apply && units_changed )) && command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload
