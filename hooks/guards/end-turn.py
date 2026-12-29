@@ -581,6 +581,7 @@ def main():
         tp = h.get("transcript_path")
         if not isinstance(tp, str) or not transcript_contained(tp):
             tp = None
+            h["transcript_path"] = None
         tp = part(lambda: norm(tp))
         if tp:
             h["transcript_path"] = tp
