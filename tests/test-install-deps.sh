@@ -72,4 +72,13 @@ LOG2="$TMP/log2" LOG="$TMP/log" PATH="$S" \
   CRSS_DEPS_GH_SOURCES="$TMP/sources/github-cli.list" \
   bash "$TMP/proj/scripts/install-deps.sh" > "$TMP/out2" 2> "$TMP/err2"
 grep -qx 'apt-get <install> <-y> <tmux> <jq>' "$TMP/log2" || fail "whitespace-separated package line not split into arguments"
+# Keyring and sources must not inherit a permissive umask (world/group writable apt config).
+rm -f "$TMP/keyrings/githubcli-archive-keyring.gpg" "$TMP/sources/github-cli.list"
+(umask 000; LOG="$TMP/log" LOG2="$TMP/log2" PATH="$S" \
+  CRSS_DEPS_ROOT_CMD="$S/root" \
+  CRSS_DEPS_GH_KEYRING="$TMP/keyrings/githubcli-archive-keyring.gpg" \
+  CRSS_DEPS_GH_SOURCES="$TMP/sources/github-cli.list" \
+  bash "$ROOT/scripts/install-deps.sh" > "$TMP/out3" 2> "$TMP/err3")
+[[ $(stat -c %a "$TMP/keyrings/githubcli-archive-keyring.gpg") == 644 ]] || fail "keyring not mode 644"
+[[ $(stat -c %a "$TMP/sources/github-cli.list") == 644 ]] || fail "gh sources not mode 644"
 echo "ok install-deps"
