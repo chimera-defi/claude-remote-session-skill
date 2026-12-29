@@ -9,20 +9,20 @@ mkdir -p "$HOME"
 H=$TMP/githooks
 CRSS_GITHOOKS_DIR=$H CRSS_BIN_DIR=$TMP/bin CRSS_UNIT_DIR=$TMP/units CRSS_CLAUDE_DIR=$TMP/claude CRSS_INSTALL_ANY_REF=1 \
   bash "$ROOT/scripts/install.sh" --apply >"$TMP/install.log" 2>&1 || { cat "$TMP/install.log"; fail install; }
-git config --global user.name t; git config --global user.email t@example.invalid
+git config --global user.name t; git config --global user.email t@example.com
 git config --global init.defaultBranch main; git config --global core.hooksPath "$H"
 
 R=$TMP/repo; git init -q "$R"; cd "$R"
 msg() { git log -1 --format=%B; }
 url=https://claude.ai/code/session_01ABCdef
 
-printf 'subject\n\nbody  with   spacing\n\nCo-Authored-By: X <x@example.invalid>\n' >"$TMP/plain"
+printf 'subject\n\nbody  with   spacing\n\nCo-Authored-By: X <x@example.com>\n' >"$TMP/plain"
 git commit -q --allow-empty -F "$TMP/plain"
 git cat-file commit HEAD | sed '1,/^$/d' | cmp -s - "$TMP/plain" || fail "normal message changed"
 
-git commit -q --allow-empty -m "two" -m "see $url for more" -m "Co-Authored-By: X <x@example.invalid>
+git commit -q --allow-empty -m "two" -m "see $url for more" -m "Co-Authored-By: X <x@example.com>
 Claude-Session: $url"
-[[ $(msg) == $'two\n\nsee  for more\n\nCo-Authored-By: X <x@example.invalid>' ]] || fail "link or trailer left: $(msg)"
+[[ $(msg) == $'two\n\nsee  for more\n\nCo-Authored-By: X <x@example.com>' ]] || fail "link or trailer left: $(msg)"
 
 git commit -q --allow-empty -m "three" -m "$url"
 [[ $(msg) == three ]] || fail "link-only paragraph: $(msg)"
