@@ -62,10 +62,24 @@ run pgrep-long allow pattern-kill-guard.py "$(jcmd "$long")"
 (( SECONDS - start < 8 )) || { echo "FAIL pgrep-long: took $((SECONDS - start))s"; fail=1; }
 run pgrep-or-loop allow pattern-kill-guard.py "$(jcmd 'pgrep -f foo || while sleep 1; do kill -0 $PID; done')"
 run shell-any-case block pattern-kill-guard.py '{"tool_name":"BASH","tool_input":{"command":"pkill -f until"}}'
+run ss-listing-loop block pattern-kill-guard.py "$(jcmd 'PIDS=$(ss -ltnp | awk '\''NR>1 {print $NF}'\'' | cut -d, -f2 | cut -d= -f2); ss -ltnp | grep '\'':8080 '\''; for p in $PIDS; do kill $p; done')"
+run ss-listing-while block pattern-kill-guard.py "$(jcmd 'ss -ltnp | awk '\''{print $NF}'\'' | while read p; do kill $p; done')"
+run lsof-unfiltered block pattern-kill-guard.py "$(jcmd 'kill $(lsof -ti)')"
+run lsof-port-allow allow pattern-kill-guard.py "$(jcmd 'kill $(lsof -ti :8080)')"
+run ss-port-allow allow pattern-kill-guard.py "$(jcmd 'ss -ltnp '\''sport = :8080'\'' | while read p; do kill $p; done')"
+run ss-port-kill-allow allow pattern-kill-guard.py "$(jcmd 'kill $(ss -ltnp '\''sport = :8080'\'' | awk '\''{print $NF}'\'')')"
+run lsof-backtick-block block pattern-kill-guard.py "$(jcmd 'kill `lsof -ti`')"
+run lsof-backtick-port-allow allow pattern-kill-guard.py "$(jcmd 'kill `lsof -ti :8080`')"
+run ss-backtick-for block pattern-kill-guard.py "$(jcmd 'for p in `ss -ltnp`; do kill $p; done')"
+run ss-backtick-assign block pattern-kill-guard.py "$(jcmd 'P=`ss -ltnp`; kill $P')"
+run ss-backtick-shell block pattern-kill-guard.py "$(jcmd 'bash -c '\''kill `ss -ltnp`'\''')"
+run ss-grep-invert block pattern-kill-guard.py "$(jcmd 'ss -ltnp | grep -v :22 | xargs kill')"
+run ss-grep-invert-port allow pattern-kill-guard.py "$(jcmd 'ss -ltnp | grep -v :22 | grep :8080 | xargs kill')"
 
 # only a word the shell runs counts
 while IFS= read -r c; do run "kill-runs: $c" block pattern-kill-guard.py "$(jcmd "$c")"; done <<'E'
 sudo -n pkill x
+sudo -s pkill x
 sudo -u bob /usr/bin/pkill x
 cd /x && timeout 5 pkill -f y
 X=1 killall node

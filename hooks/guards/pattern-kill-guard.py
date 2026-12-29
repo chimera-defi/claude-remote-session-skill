@@ -20,6 +20,8 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 ASSIGN = re.compile(r"\w+\+?=")
 TAKES_VALUE = re.compile(r"-[ugsICda]|--(user|group|signal)")  # wrapper options followed by a value
 NUMBER = re.compile(r"[\d.]+[smhd]?$")
+LISTING = {"ss", "netstat", "lsof"}
+PORT_PID = re.compile(r"(?::\d+|(?:sport|dport)\s*[=<>]=?\s*:?\d+|-p\s*\d+|-p\d+|--pid[= ]\d+|pid=\d+)")
 
 
 def substitutions(s):
@@ -155,7 +157,7 @@ def command_at(words):
                     break
                 if name == "command" and re.fullmatch(r"-[pvV]+", words[i]) and ("v" in words[i] or "V" in words[i]):
                     return None, xargs
-                i += 2 if TAKES_VALUE.fullmatch(words[i]) else 1
+                i += 2 if TAKES_VALUE.fullmatch(words[i]) and not (name in ("sudo", "doas") and words[i] == "-s") else 1
         elif name in KEYWORDS or ASSIGN.match(words[i]):
             i += 1
         else:
@@ -321,6 +323,72 @@ def heredoc_runs(toks, i):
     return False
 
 
+def listing_cmd(words):
+    i, _ = command_at(words)
+    return i is not None and words[i].rsplit("/", 1)[-1] in LISTING
+
+
+def listing_filt(words):
+    stages, cur = [], []
+    for w in words:
+        if w in PIPES:
+            stages.append(cur)
+            cur = []
+        else:
+            cur.append(w)
+    stages.append(cur)
+    kept = []
+    for st in stages:
+        for i, w in enumerate(st):
+            if w.rsplit("/", 1)[-1] in ("grep", "egrep", "fgrep"):
+                opts = [a for a in st[i + 1:] if a.startswith("-")]
+                if any(a == "--invert-match" or not a.startswith("--") and "v" in a[1:] for a in opts):
+                    st = st[:i]
+                break
+        kept.extend(st)
+    return bool(PORT_PID.search(" ".join(kept)))
+
+
+def listing_source(toks, i):
+    """True when token i starts an ss/netstat/lsof listing whose pipeline has no port or PID filter."""
+    a = i
+    while a > 0 and toks[a - 1][0] not in ENDS and toks[a - 1][0] not in ("(", ")"):
+        a -= 1
+    b = i + 1
+    while b < len(toks) and toks[b][0] not in ENDS and toks[b][0] not in ("(", ")"):
+        b += 1
+    words = [w for w, _ in toks[a:b]]
+    return not listing_filt(words)
+
+
+def listing_text(s):
+    """True when shell text s has a pipeline stage running an unfiltered listing."""
+    segs, cur = [], []
+    for _, t, inner in lex(s):
+        if t in ENDS or t in ("(", ")"):
+            if cur:
+                segs.append(cur)
+            cur = []
+        else:
+            cur.append((t, inner))
+    if cur:
+        segs.append(cur)
+    for seg in segs:
+        if listing_filt([t for t, _ in seg]):
+            continue
+        stage = []
+        for t, inner in seg:
+            if t in PIPES:
+                if listing_cmd([w for w, _ in stage]):
+                    return True
+                stage = []
+            else:
+                stage.append((t, inner))
+        if listing_cmd([w for w, _ in stage]):
+            return True
+    return False
+
+
 def loop_kill(toks):
     """True when pgrep feeds a `while read` or `for` loop that runs kill. One pass, so a long command stays fast."""
     loops, kills, after = 0, False, False  # open loops; kill in one; just after its done, where < <(pgrep x) feeds it
@@ -344,9 +412,11 @@ def loop_kill(toks):
                             return True
         word = t.rsplit("/", 1)[-1]
         pgrep = start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*(sudo\s+(-\S+\s+)*)?pgrep\b", s) for s in inner)
+        source = (pgrep or any(isinstance(x, str) and listing_text(x) for x in inner)
+                  or start and word in LISTING and listing_source(toks, i))
         if start and t in LOOPS and depth == 0:
             fed = False
-        if after == "<" and pgrep:
+        if after == "<" and source:
             return True
         if after and t in ("<", "<<<", ">", ">>"):
             after = "<" if t[0] == "<" else True
@@ -372,7 +442,7 @@ def loop_kill(toks):
                         armed = fed  # the loop's output still feeds what follows the pipe
             elif killword(i, toks) and not probe([w for w, _ in toks[i + 1:i + 3]]):
                 return True
-        elif names and pgrep:
+        elif names and source:
             depth, names, fed = 1, False, True
         elif piped and start and t == "for" and stdin_cat(toks, i):
             depth, fed = 1, True
@@ -382,7 +452,7 @@ def loop_kill(toks):
             piped = seen
         elif t in ENDS:
             seen = piped = names = armed = fed = False
-        elif start and word == "pgrep":
+        elif start and source:
             seen = True
         elif piped and start and t in ("while", "until") and "read" in [w for w, _ in toks[i + 1:i + 3]]:
             depth, fed = 1, True
@@ -412,6 +482,7 @@ def pattern_kill(cmd, level=0, under=""):
     if loop_kill([(t, inner) for _, t, inner in toks]):
         return True
     stack, words, piped, target = [], [], False, False  # target: this word is a redirection's file
+    lfeed = lfilt = False  # the current pipeline contains an unfiltered listing / a port or PID filter
     bodies = []  # heredocs and here-strings of this pipeline: cat <<EOF | bash
     bd = 0  # open { groups: their heredoc bodies still feed what follows
     hs = False  # a here-string whose value is $(...): its substitution feeds the shell
@@ -423,9 +494,9 @@ def pattern_kill(cmd, level=0, under=""):
         name, args = words[i].rsplit("/", 1)[-1], words[i + 1:]
         if name in ("pkill", "killall") and not no_pattern(args):
             return True
-        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _, read, _, _ in stack[-1:] if not read)):
+        if name == "pgrep" and "kill" in (under, *(receiver(w) for w, _, read, _, _, _, _ in stack[-1:] if not read)):
             return True
-        if name == "kill" and xargs and piped and not probe(args):
+        if name == "kill" and not probe(args) and (xargs and piped or lfeed and not lfilt):
             return True
         if bodies and reads_script(words) and any(pattern_kill(b, level + 1) for b in bodies):
             return True
@@ -453,15 +524,19 @@ def pattern_kill(cmd, level=0, under=""):
             array = bool(words) and bool(re.fullmatch(r"\w+\+?=", words[-1]))  # NAME=(...): its words are not run
             # a <(...) is not a word: keep a placeholder so an option before it still skips its value, not the command
             hold = ["-"] if target == "<" and words else []
-            stack.append((words + hold, piped, target == "<", bodies, target in ("<", "<<<") or hs))  # "<" before it: <(...), whose output this command reads
+            stack.append((words + hold, piped, target == "<", bodies, target in ("<", "<<<") or hs, lfeed, lfilt))  # "<" before it: <(...), whose output this command reads
             words, piped, target, bodies = ["\0"] if array else [], False, False, []
+            lfeed = lfilt = False
         elif t == ")":
             if stack:  # else a case pattern
+                cur_lfeed = (lfeed or listing_cmd(words)) and not (lfilt or listing_filt(words))
                 if runs():
                     return True
-                fed = piped or name_of(words) == "pgrep"
+                if cur_lfeed and not stack[-1][2] and "kill" in (name_of(stack[-1][0]),):
+                    return True
+                fed = piped or name_of(words) == "pgrep" or cur_lfeed
                 inner = bodies  # a heredoc inside <(...) or $(...): its body reaches the shell that reads it
-                words, piped, read, bodies, feeds = stack.pop()
+                words, piped, read, bodies, feeds, lfeed, lfilt = stack.pop()
                 piped = piped or read and fed
                 if feeds and any(reads_script(words) and pattern_kill(b, level + 1) for b in inner):
                     return True
@@ -472,8 +547,16 @@ def pattern_kill(cmd, level=0, under=""):
                 continue
             if runs():
                 return True
+            if (t not in PIPES and "kill" in (under, *(receiver(w) for w, _, read, _, _, _, _ in stack[-1:] if not read))
+                    and (lfeed or listing_cmd(words)) and not (lfilt or listing_filt(words))):
+                return True
             if t in PIPES and (text := said(words)):
                 bodies = [text]
+            if t in PIPES:
+                lfeed = lfeed or listing_cmd(words)
+                lfilt = lfilt or listing_filt(words)
+            elif t in ENDS or t in "{}":
+                lfeed = lfilt = False
             piped = t in PIPES and (piped or name_of(words) == "pgrep")
             keep = t in PIPES and not reads_script(words) or bd > 0 or t in "{}" or stack
             bodies = bodies if keep else []
@@ -500,11 +583,37 @@ def said(words):
 
 
 def filled_cmds(cmd):
-    """cmd with uses of a variable holding a quoted command line (c='pkill -f x'; $c) filled in."""
+    """cmd with uses of a variable holding a quoted command line (c='pkill -f x'; $c) or an ss/lsof listing (P=$(ss ...)) filled in."""
     vals = {}
     for m in re.finditer(r"""(?<![\w$])([A-Za-z_]\w*)=(['"])((?:\\.|(?!\2).)*)\2""", cmd, re.S):
         if re.search(r"\s", m[3]):
             vals[m[1]] = re.sub(r"\\([\\$`\"])", r"\1", m[3])
+    for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)=\$\(", cmd):
+        start, depth, i, n = m.end(), 1, m.end(), len(cmd)
+        while i < n and depth:
+            c = cmd[i]
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                j = cmd.find("'", i + 1)
+                i = n if j < 0 else j + 1
+                continue
+            if c == '"':
+                i += 1
+                while i < n and cmd[i] != '"':
+                    i += 2 if cmd[i] == "\\" else 1
+                i += 1
+                continue
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            i += 1
+        if not depth:
+            vals[m[1]] = "$(" + cmd[start:i - 1] + ")"
+    for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)=`([^`]*)`", cmd):
+        vals[m[1]] = "$(" + m[2] + ")"
     if not vals:
         return cmd
     return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", lambda m: vals.get(m[1] or m[2], m[0]), cmd)

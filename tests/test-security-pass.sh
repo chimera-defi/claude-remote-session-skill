@@ -57,7 +57,10 @@ assert all(rc(c) == 2 for c in ("gh repo new foo --public", "gh repo create foo 
                                 "env --split-string='gh repo create org/name --public'",
                                 "env -iS 'gh repo create org/name --public'",
                                 "env -Sgh repo create org/name --public",
-                                "bash -c 'env -Sgh repo create org/name --public'"))
+                                "bash -c 'env -Sgh repo create org/name --public'",
+                                "env -S$'gh repo create org/name --public'",
+                                "bash -c $'gh repo create org/name --public'",
+                                'bash -c $"gh repo create org/name --public"'))
 assert rc("gh repo new --private org/name") == 0
 assert rc("gh repo create org/name --private=true") == 0
 assert rc("gh repo create org/name --private --public=false") == 0
