@@ -10,7 +10,7 @@ ROOK_REPORT_CLUSTERS (groups for session names, "Cluster=prefix,Cluster=prefix",
 default none: every session is in Other; set but empty turns the crss.env value off). A failed read prints
 UNAVAILABLE for its section and the exit code is 1. Every item ends with its source file:line.
 """
-import hashlib, json, os, re, signal, subprocess, sys, time
+import hashlib, json, os, re, signal, stat, subprocess, sys, time
 from datetime import datetime, timezone
 from io import StringIO
 
@@ -80,9 +80,16 @@ def sh(*a, env=None):
         return ""
     return p.stdout
 
+def _reg(path):
+    """Raise OSError unless path names a regular file; a FIFO or device must not block the report."""
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        raise OSError(f"{path} is not a regular file")
+
+
 def lines(path, key=None):
     """Read lines; with key, a missing or unreadable file is recorded as UNAVAILABLE under key."""
     try:
+        _reg(path)
         with open(path, errors="replace") as f:
             return f.read().splitlines()
     except OSError as e:
@@ -157,6 +164,7 @@ def ask_cells():
 
     def snapshot():
         try:
+            _reg(path)
             with open(path, encoding="utf-8") as f:
                 records = json.load(f)
         except (OSError, ValueError, RecursionError):
@@ -165,10 +173,13 @@ def ask_cells():
             return None
         raw = json.dumps(records, ensure_ascii=False, sort_keys=True, separators=(",", ":"))  # asks-open's rows digest
         try:
+            _reg(source)
             with open(source, "rb") as f:
                 data = f.read()
         except FileNotFoundError:
             data = None
+        except OSError:
+            return None
         for record in records:
             if not isinstance(record, dict) or type(record.get("line")) is not int or record["line"] < 1:
                 return None
@@ -191,6 +202,7 @@ def ask_cells():
         if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
             return None
         try:  # rows sidecar: a row edited in the JSON alone (say flipped to CLOSED) is stale, not intact
+            _reg(path[:-5] + ".sha256")
             with open(path[:-5] + ".sha256", encoding="utf-8") as f:
                 side = f.read().split()
         except (OSError, ValueError):
