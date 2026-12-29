@@ -49,12 +49,18 @@ assert all(rc(c) == 2 for c in ("gh repo new foo --public", "gh repo create foo 
                                 "bash -c 'sudo -u root gh repo create org/name --public'",
                                 "su -c 'gh repo create org/name --public'",
                                 "gh repo $(echo create) org/name --public", "gh $([ x ] && echo repo) create org/name --public",
+                                "gh repo create org/name --private --public=true",
+                                "c='gh repo create org/name --public'; $c",
+                                "c='gh repo create org/name --public'; eval \"$c\"",
+                                "c='gh repo create org/name --public'; bash -c \"$c\"",
                                 "R=repo; gh $R create org/name --public",
                                 "env --split-string='gh repo create org/name --public'",
                                 "env -iS 'gh repo create org/name --public'",
                                 "env -Sgh repo create org/name --public",
                                 "bash -c 'env -Sgh repo create org/name --public'"))
 assert rc("gh repo new --private org/name") == 0
+assert rc("gh repo create org/name --private=true") == 0
+assert rc("gh repo create org/name --private --public=false") == 0
 assert rc("bash -c 'gh repo create org/name --private'") == 0
 assert rc("bash -c 'sudo gh repo create org/name --private'") == 0
 assert rc("bash -c 'command -p -v gh repo create demo'") == 0
@@ -121,11 +127,15 @@ for cmd in ("python broker.py placeOrderAsync AAPL", "python broker.py placeOrde
 for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\ill",
             "p$(true)kill -f x", "p`true`kill -f x",
             "$(echo pkill) -f x", "cmd=pkill; $cmd -f x", "bash -c 'k=pkill; ${k} -f x'", "K=kill; pgrep -f x | xargs $K",
-            "k=pkill; k=$k; $k -f x", 'k=pkill; bash -c "k=echo"; $k -f x', "k=pkill; bash -c \"echo '$($k -f x)'\"", "a=pkill; k=$a; $k -f x", 'bash -c "k=pkill; \\$k -f x"'):
+            "k=pkill; k=$k; $k -f x", 'k=pkill; bash -c "k=echo"; $k -f x', "k=pkill; bash -c \"echo '$($k -f x)'\"", "a=pkill; k=$a; $k -f x", 'bash -c "k=pkill; \\$k -f x"',
+            "pgrep -f x | while read p; do sudo -u root kill $p; done", "pgrep -f x | while read p; do timeout 5 kill $p; done",
+            "c='pkill -f x'; $c", "c='pkill -f x'; eval \"$c\"", "c='pkill -f x'; bash -c \"$c\"",
+            "echo pkill -f x | bash", "printf 'pkill -f x\\n' | sh"):
     assert rc("pattern-kill-guard.py", cmd) == 2, cmd
 for cmd in ("k=pkill; x=${k}test; $x -f x", "k=pkill; x=${k}++; $x -f x", "k=pkill; x='$k'; $x -f x", 'k=echo; bash -c "k=pkill"; $k -f x', 'echo bash -c "k=pkill; \\$k -f x"', "cat <<'EOF'\nbash -c \"k=pkill; \\$k -f x\"\nEOF", "echo $(echo pkill)", "k=pkill; echo $k", "k=pkill; k=echo; $k hello", 'k=echo; echo "k=pkill"; $k hello',
             "$(echo echo; echo pkill) -f foo", "cmd=echo; ${cmd} pkill -f foo", 'kill $PID; "$BIN" --version', "$V -m py_compile a.py; pgrep -af x",
-            "command -p -v pkill", "command -pv killall",
+            "command -p -v pkill", "command -pv killall", "echo pkill | grep pkill", "printf 'pkill -f x' | grep -c pkill",
+            "msg='pkill -f x'; echo \"$msg\"",
             "for p in $(pgrep -f x | head -3); do readlink /proc/$p/cwd; renice -n 19 -p $p; done"):
     assert rc("pattern-kill-guard.py", cmd) == 0, cmd
 assert rc("commit-trailer-guard.py", "git --no-pager commit -m 'Claude-Session: abc'") == 2
