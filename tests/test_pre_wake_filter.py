@@ -278,6 +278,15 @@ def test_30_task_id_without_its_row_is_queued_again():
     assert dec.action == "wake" and sent[0].rows == [task] and sent[0].task_ids == ["T"]
 
 
+def test_31_nudge_foreign_recipient_reports_only():
+    ask = {**nudge("b"), "recipient": "s2"}
+    dec, sent = tick(pwf.new_state(), ask, NOW)
+    assert dec.action == "report" and dec.reason == "owner_mismatch" and not sent
+    for recipient in ("s1", "owner-a"):
+        dec, sent = tick(pwf.new_state(), {**nudge("b"), "recipient": recipient}, NOW)
+        assert dec.action == "wake" and len(sent) == 1, recipient
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0
