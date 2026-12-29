@@ -683,10 +683,60 @@ def file_text(con, name):
     return "".join("".join(items[n]) for n in range(1, last + 1))
 
 
+def lock_holder(path):
+    """Who holds the flock on path, from /proc/locks; '' when it cannot be read."""
+    try:
+        st = os.stat(path)
+        lines = Path("/proc/locks").read_text().splitlines()
+    except OSError:
+        return ""
+    want = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 6 or parts[5] != want:
+            continue
+        pid = parts[4]
+        try:
+            comm = Path(f"/proc/{pid}/comm").read_text().strip()
+        except OSError:
+            comm = ""
+        return f"pid {pid}{f' ({comm})' if comm else ''}"
+    return ""
+
+
+@contextlib.contextmanager
+def flock_wait(path, label):
+    """A shared-flock wait with a deadline, so a stale holder cannot hang asks for 20 minutes."""
+    try:
+        timeout = float(os.environ.get("ASKS_LOCK_TIMEOUT") or 30)
+    except ValueError:
+        timeout = 30
+    try:
+        fh = open(path, "a")
+    except OSError as exc:
+        raise SystemExit(f"asks.py: {label} lock {path} cannot be opened: {exc}; nothing written") from exc
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    holder = lock_holder(path)
+                    raise SystemExit(f"asks.py: {label} lock {path} busy for {timeout:g}s"
+                                     f"{f', held by {holder}' if holder else ''}; nothing written")
+                time.sleep(0.1)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        fh.close()
+
+
 @contextlib.contextmanager
 def ledger_lock(path):
-    with path.with_name(path.name + ".lock").open("a") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+    with flock_wait(path.with_name(path.name + ".lock"), "ledger"):
         yield
 
 
@@ -695,8 +745,7 @@ def todo_lock():
     """asks-loop's todo_lock: same path, taken after (never around) the ledger lock."""
     path = Path(os.environ.get("ASKS_TODO_LOCK") or os.path.expanduser("~/.local/state/tgvnc/todo/lock"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+    with flock_wait(path, "todo"):
         yield
 
 

@@ -224,6 +224,14 @@ for held in ledger todo; do
   grep -q "added by the lock holder" "$file" || { echo "FAIL $held lock: holder's row lost"; fail=1; }
 done
 
+# A stale holder must not hang asks for 20 minutes: time out and name the process.
+fresh lk
+: >>"$D/ASKS.md.lock"; exec 9<"$D/ASKS.md.lock"; flock 9
+OUT=$(ASKS_LOCK_TIMEOUT=1 ASKS_OPEN_BIN=$STUB python3 "$A" add "blocked" --db "$D/db" 2>&1); RC=$?
+exec 9<&-
+chk "asks times out on a busy ledger lock and names its holder" 1 "busy for 1s, held by pid "
+eq "timed out add wrote no row" "$(q "$D/db" "select count(*) from asks where words='blocked'")" 0
+
 # Temp folders: the default one is removed; a reused --work forgets earlier files.
 mkdir "$T/tmp"
 TMPDIR=$T/tmp run migrate --ledger "$L"; chk "default work migrate" 0 "cmp ASKS.md: OK"
