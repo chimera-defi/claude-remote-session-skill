@@ -1179,6 +1179,12 @@ in_trunk() { # WT REV: REV is in the repository's local main (or, without one, m
   done
   return 1
 }
+review_branch() { # WT: its branch names a review job, whose kept branch makes a clean worktree safe to remove
+  local b
+  b=$(git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null) || return 1
+  case ${b##*/} in rv-*) return 0 ;; esac
+  return 1
+}
 unpushed() { # WT: HEAD has commits no remote holds (without a remote: not in local main/master); 2 git log failed
   local s
   s=$(git -C "$1" log HEAD --not --remotes --oneline) || return 2
@@ -1335,6 +1341,9 @@ reap_path() { # PATH
   head=$(git -C "$p" rev-parse HEAD 2>/dev/null) || kept "$p" "cannot read HEAD" || return 1
   if in_trunk "$p" "$head"; then safe=1; fi
   if [ "$safe" = 0 ] && [ -n "$(git -C "$p" for-each-ref --contains "$head" --format='%(refname)' refs/remotes 2>/dev/null)" ]; then safe=1; fi
+  # A finished review job's worktree is clean and has no running claude; its branch is kept below, so
+  # local-only review commits stay reachable and the folder can go without a manual cleanup.
+  if [ "$safe" = 0 ] && review_branch "$p"; then safe=1; fi
   [ "$safe" = 1 ] || kept "$p" "HEAD is not on main/master or a remote branch" || return 1
   n=${p##*/}-$(printf %s "$p" | cksum | cut -d' ' -f1) # folders of the same name must not share an archive
   archive_and_remove "$p" "$n" path
@@ -1378,6 +1387,7 @@ cmd_unpin() {
 }
 
 cmd_reap() {
+  case ${1:-} in -*) die "reap: unknown option: $1" ;; esac # before it is taken as a NAME and looked up
   local n=${1:-} force='' unpin='' p why='operator: crss reap'
   shift || true
   while [ $# -gt 0 ]; do

@@ -23,6 +23,8 @@ check "spawn: trust on a non-object config does not traceback" bash -c '! grep -
 check "spawn: trust on a non-object config leaves it unchanged" [ "$(cat "$HOME/.claude.json")" = '[]' ]
 cp -p "$T/claude.json.good" "$HOME/.claude.json"
 "$C" reap tr1 --force >/dev/null
+out=$(timeout 10 "$C" reap --dry-run 2>&1); rc=$?
+check "reap: an unknown option as NAME is refused at once" bash -c '[ "$1" = 1 ] && [[ $2 == *"reap: unknown option: --dry-run"* ]]' _ "$rc" "$out"
 "$C" reap r1 >/dev/null
 check "reap untracked: worktree kept, env kept so it can be reaped again" bash -c "[ -d '$(wt r1)' ] && [ -e '$CRSS_STATE/r1.env' ]"
 rm -f "$(wt r1)/untracked"
@@ -84,6 +86,10 @@ check "reap path: unmerged HEAD kept" bash -c '[ -d "$1" ] && [[ $2 == *"HEAD is
 git -C "$T/plain-3" checkout -q --detach main
 "$C" reap "$T/plain-3" >/dev/null
 check "reap path: detached HEAD at main removed" [ ! -d "$T/plain-3" ]
+git -C "$T/plain" worktree add -q -b lane/rv-demo-swarm "$T/plain-rv" main
+git -C "$T/plain-rv" commit -q --allow-empty -m "review fix"
+"$C" reap "$T/plain-rv" >/dev/null
+check "reap path: a clean review worktree with local-only commits is removed, its branch kept" bash -c "[ ! -d '$T/plain-rv' ] && git -C '$T/plain' rev-parse -q --verify lane/rv-demo-swarm >/dev/null"
 git -C "$T/plain" worktree add -q -b p4 "$T/plain-4" main
 git -C "$T/plain" worktree lock "$T/plain-4"
 out=$("$C" reap "$T/plain-4")
