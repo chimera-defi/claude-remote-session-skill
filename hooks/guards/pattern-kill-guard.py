@@ -679,6 +679,10 @@ def filled_cmds(cmd):
             i += 1
         if not depth:
             vals[m[1]] = "$(" + cmd[start:i - 1] + ")"
+            k = i
+            while k < n and (cmd[k].isalnum() or cmd[k] in "._-"):
+                k += 1
+            vals[m[1]] += cmd[i:k]
     for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)=`([^`]*)`", cmd):
         vals[m[1]] = "$(" + m[2] + ")"
     if not vals:
@@ -730,15 +734,26 @@ def ansi_words(cmd):
     return re.sub(r"\$'((?:\\.|[^'\\])*)'?", lambda m: ansi_decode(m[1]), cmd)
 
 
+def splice_subs(s):
+    """Shell text with an echo or printf substitution spliced in place, so $(printf pk)ill reads as pkill."""
+    def one(m):
+        inner = m[1] if m[1] is not None else m[2]
+        w = re.fullmatch(r"\s*(?:echo|printf)\s+([^\s;&|<>]+)\s*", inner)
+        if not w or "%" in w[1]:
+            return m[0]
+        return w[1].strip("'\"")
+    return re.sub(r"\$\(([^()]*)\)|`([^`]*)`", one, s)
+
+
 def main():
     cmd = shell_cmd(payload())
     if not cmd:
         return
     cmd = cmd.replace("\\\r\n", "").replace("\\\n", "")
     cmd = filled_cmds(cmd)
-    # as written, with p$(true)kill joined up, and with $(echo pkill) or k=pkill; $k filled in
-    readings = dict.fromkeys((cmd, strip_substs(cmd), *(resolve(c, r"p?kill|killall|pgrep") for c in (cmd, *scripts(cmd)))))
-    if (any(re.search(r"k\W*i\W*l\W*l", c) for c in (cmd, strip_substs(cmd), ansi_words(cmd)))
+    # as written, with p$(true)kill joined up, with an echo or printf substitution spliced in place, and with $(echo pkill) or k=pkill; $k filled in
+    readings = dict.fromkeys((cmd, strip_substs(cmd), splice_subs(cmd), *(resolve(c, r"p?kill|killall|pgrep") for c in (cmd, *scripts(cmd)))))
+    if (any(re.search(r"k\W*i\W*l\W*l", c) for c in (cmd, strip_substs(cmd), splice_subs(cmd), ansi_words(cmd)))
             and any(pattern_kill(c) for c in readings)):
         deny(MSG)
 
