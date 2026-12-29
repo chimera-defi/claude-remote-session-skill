@@ -766,7 +766,7 @@ cmd_peek() { # exit 2 when there is no such session
 }
 # A plain shell for the person at the Mac or phone: what the Desktop app's Terminal panel does for its own sessions
 cmd_term() {
-  local dir=$PWD run='' title='' close='' n i cmd h scope=() a='' b=''
+  local dir=$PWD run='' title='' close='' n i cmd h host='' scope=() a='' b=''
   while [ $# -gt 0 ]; do case $1 in
     --run) run=1; shift ;;
     --cwd | --title | --close) [ $# -ge 2 ] && [ -n "$2" ] || die "term: $1 needs a value"
@@ -779,6 +779,8 @@ cmd_term() {
     [ "$(tm show-options -qv -t "=ah_$close:" @crss_term 2>/dev/null)" = 1 ] || die "term: no open shell named $close"
     tm kill-session -t "=ah_$close" && echo "$close: closed"; return
   fi
+  host=${CRSS_TERM_HOST:-"$(id -un)@$(hostname -f 2>/dev/null || hostname)"}
+  [[ $host =~ ^[A-Za-z0-9._%+-]+@(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)$ ]] || die "term: bad CRSS_TERM_HOST: $host"
   cmd=${1:-}; [ $# -lt 2 ] || { printf -v cmd '%q ' "$@"; cmd=${cmd% }; } # one argument is a shell line, several are words
   [[ $cmd != *[[:cntrl:]]* ]] || die 'term: CMD must be one line; put a longer script in a file'
   [ -z "$run" ] || [ -n "$cmd" ] || die 'term: --run needs a CMD'
@@ -798,7 +800,7 @@ cmd_term() {
     done
     tm send-keys -t "=ah_$n:" -l -- "$cmd" && { [ -z "$run" ] || tm send-keys -t "=ah_$n:" Enter; } || die "term: $n is open, but the command could not be typed"
   fi
-  h="ssh -t ${CRSS_TERM_HOST:-$(id -un)@$(hostname -f 2>/dev/null || hostname)} tmux attach -t ah_$n"
+  h="ssh -t $host tmux attach -t ah_$n"
   echo "$n"; echo "$h"
   [ -n "${CRSS_TERM_PUSH:-}" ] || return 0
   read -ra scope <<<"$CRSS_TERM_PUSH"
