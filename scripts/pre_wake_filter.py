@@ -398,6 +398,8 @@ def _nudge(req, work, now, dry_run, send, caps, landed, registry, launcher):
     reg = registry if isinstance(registry, dict) else {}
     expected = req.get("registry_owner") or reg.get(owner)
     if expected and expected != owner: return Decision("report", "owner_mismatch", [], launcher, dry_run)
+    if req.get("recipient") and req["recipient"] not in (session, owner):
+        return Decision("report", "owner_mismatch", [], launcher, dry_run)
     landed_set = _strings(landed) | _strings(req.get("landed")) | _strings(work.get("landed"))
     entry = _entry(work, session, "nudge", owner=owner)
     candidates = {b["branch"]: b["signature"] for b in (entry or {}).get("branches", []) if isinstance(b, dict) and "branch" in b}
