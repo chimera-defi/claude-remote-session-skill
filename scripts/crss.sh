@@ -29,6 +29,8 @@ crss adopt SID NAME [DIR]         run such a transcript as crss session NAME (SI
 crss peek NAME [LINES]            header line (NAME STATUS TITLE) + last LINES (30) non-blank pane lines
 crss suggest NAME [1|2|3] | --check | --push   up to three likely next replies, one per line (nothing is sent), from its last answer, or its screen when it has no Claude transcript; one small model call; off unless CRSS_SUGGEST=haiku or codex; --check: exit 0 when on
                                   --push: for an async Stop hook, sends the choices with $CRSS_SUGGEST_PUSH when a session you are talking to from the Claude app ends a turn; with no replies when there is nothing to answer
+crss term [--run] [--cwd DIR] [--title T] [CMD...]   open a shell for the person to use, CMD typed in it (--run: also pressed Enter); prints its NAME (term-N) and the ssh line that opens it, and sends both with $CRSS_TERM_PUSH; crss peek NAME reads it
+crss term --close NAME            close it
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME [--key K] (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
                                   --key: safe to retry until 0, even after a kill; one key is pasted once per session
@@ -616,13 +618,15 @@ big_transcript_note() { # SID
   echo "transcript $mb MB: a HANDOFF + fresh session is cheaper"
 }
 
-cmd_up() {
-  local n ns cmd scope=() p rc=0
-  load_ptree
-  # own scope: stopping a unit must not kill the shared tmux server
+own_scope() { # sets the caller's scope: stopping a unit must not kill the shared tmux server
   if [ -z "${CRSS_NO_SYSTEMD:-}" ] && command -v systemd-run >/dev/null && [ -S "/run/user/$(id -u)/bus" ]; then
     scope=(systemd-run --user --scope --quiet --collect --)
   fi
+}
+cmd_up() {
+  local n ns cmd scope=() p rc=0
+  load_ptree
+  own_scope
   if [ $# -gt 0 ]; then local a; for a; do need "$a"; done; fi
   ns=$(names "$@") || return 1
   for n in $ns; do
@@ -759,6 +763,46 @@ cmd_peek() { # exit 2 when there is no such session
   t=$(title_of "$n"); echo "$n $(flat "$st") $(flat "${t:--}")"
   # -e keeps the colours, which tell Claude's suggested reply (dim) from something typed
   if [ "$st" != down ]; then tm capture-pane -p -e -S - -t "=ah_$n:" | records pane | { grep -v '^[[:space:]]*$' || true; } | tail -n "$k"; fi
+}
+# A plain shell for the person at the Mac or phone: what the Desktop app's Terminal panel does for its own sessions
+cmd_term() {
+  local dir=$PWD run='' title='' close='' n i cmd h scope=() a='' b=''
+  while [ $# -gt 0 ]; do case $1 in
+    --run) run=1; shift ;;
+    --cwd | --title | --close) [ $# -ge 2 ] && [ -n "$2" ] || die "term: $1 needs a value"
+      case $1 in --cwd) dir=$2 ;; --title) title=$2 ;; *) close=$2 ;; esac; shift 2 ;;
+    --) shift; break ;;
+    -*) die "term: unknown option: $1" ;;
+    *) break ;;
+  esac; done
+  if [ -n "$close" ]; then
+    [ "$(tm show-options -qv -t "=ah_$close:" @crss_term 2>/dev/null)" = 1 ] || die "term: no open shell named $close"
+    tm kill-session -t "=ah_$close" && echo "$close: closed"; return
+  fi
+  cmd=${1:-}; [ $# -lt 2 ] || { printf -v cmd '%q ' "$@"; cmd=${cmd% }; } # one argument is a shell line, several are words
+  [[ $cmd != *[[:cntrl:]]* ]] || die 'term: CMD must be one line; put a longer script in a file'
+  [ -z "$run" ] || [ -n "$cmd" ] || die 'term: --run needs a CMD'
+  dir=$(cd "$dir" 2>/dev/null && pwd) || die "term: no such folder: $dir"
+  own_scope
+  for ((i = 1; ; i++)); do # new-session refuses a taken name, so two callers never share one
+    n=term-$i; has_tmux "$n" && continue
+    # shellcheck disable=SC2086
+    "${scope[@]}" $CRSS_TMUX new-session -d -s "ah_$n" -x 100 -y 30 -c "$dir" 2>/dev/null && break
+    has_tmux "$n" || die 'term: tmux could not open a shell'
+  done
+  tm set-option -t "=ah_$n:" @crss_term 1 || { tm kill-session -t "=ah_$n"; die 'term: tmux could not mark the shell'; }
+  if [ -n "$cmd" ]; then
+    for ((i = 0; i < 25; i++)); do # wait for the prompt: keys typed before it are drawn twice
+      b=$(tm capture-pane -p -t "=ah_$n:" 2>/dev/null) || true; [ -z "${b//[[:space:]]/}" ] || [ "$a" != "$b" ] || break
+      a=$b; sleep 0.2
+    done
+    tm send-keys -t "=ah_$n:" -l -- "$cmd" && { [ -z "$run" ] || tm send-keys -t "=ah_$n:" Enter; } || die "term: $n is open, but the command could not be typed"
+  fi
+  h="ssh -t ${CRSS_TERM_HOST:-$(id -un)@$(hostname -f 2>/dev/null || hostname)} tmux attach -t ah_$n"
+  echo "$n"; echo "$h"
+  [ -n "${CRSS_TERM_PUSH:-}" ] || return 0
+  read -ra scope <<<"$CRSS_TERM_PUSH"
+  "${scope[@]}" "$n" "${title:-${cmd:-$n}}" "$h" >/dev/null || { echo "crss: term: $n is open, but ${scope[0]} did not send it" >&2; return 1; }
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
 # suggest NAME [N]: likely next replies, for sessions where Claude Code draws none itself (Haiku, Codex)
@@ -1564,6 +1608,7 @@ case $c in
   adopt) cmd_adopt "$@" ;;
   peek) cmd_peek "$@" ;;
   suggest) cmd_suggest "$@" ;;
+  term) cmd_term "$@" ;;
   wait) cmd_wait "$@" ;;
   send) cmd_send "$@" ;;
   restart) cmd_restart "$@" ;;
