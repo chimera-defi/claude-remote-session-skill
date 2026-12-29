@@ -290,6 +290,7 @@ submit_text() { # NAME FILE: submit the exact text already in the box, else past
   if [[ $(<"$2") == *[![:space:]]* ]] && box_is "$1" "$(<"$2")"; then
     tm send-keys -t "=ah_$1:" Enter || return 4
   else
+    ! box_is "$1" /compact || return 1 # left by a sweep since precompact looked: do not type onto it, a retry submits it first
     paste_buf "$1" "$2"
   fi
 }
@@ -325,6 +326,7 @@ submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it 
     for _ in $(seq 10); do sleep 0.3; ! box_is "$1" "" || break; done
     box_is "$1" "" || return 1
   fi
+  ! box_is "$1" /compact || return 1 # as in submit_text
   sz=0; [ -z "$4" ] || sz=$(wc -c <"$4") || sz=0
   tm load-buffer -b "$b" "$2" || return 1
   key_mark "$1" "$3" pasting "$sz" "$4" || return 7

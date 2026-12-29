@@ -245,6 +245,10 @@ check "sweep: it says it submitted it" grep -q '^pc1: submitted the /compact lef
 boxed '5 minutes'; "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a /compact typed just now is left alone" [ "$(n0)" = 0 ]
 out=$("$C" send pc1 "after stuck" 2>&1); rc=$?
 check "send: a /compact left in the box is submitted, then the message goes in alone" bash -c '[ "$1$2" = 01 ] && [ "$(tail -1 "$3")" = "\"after stuck\"" ]' _ "$rc" "$(n0)" "$FAKE_LOG"
+idle pc1; "$C" send pc1 hold-busy >/dev/null 2>&1; tmux -L "$SOCK" send-keys -t =ah_pc1: -l /compact; wait_for 5 '[[ $(tmux -L "$SOCK" capture-pane -p -t =ah_pc1:) == *"/compact"* ]]'
+out=$("$C" send pc1 "not onto it" 2>&1); rc=$?
+check "send: a message is never typed onto a /compact in the box" bash -c '[ "$1" = 2 ] && ! grep -q "not onto it" "$2"' _ "$rc" "$FAKE_LOG"
+tmux -L "$SOCK" send-keys -t =ah_pc1: Enter; sleep 1; "$C" send pc1 release-busy >/dev/null 2>&1; idle pc1
 touch "$FAKE_LOG.nocompact"; boxed '5 minutes'; out=$(CRSS_PRECOMPACT_WAIT=60 timeout 20 "$C" send pc1 "not now" 2>&1); rc=$?; rm -f "$FAKE_LOG.nocompact"
 check "send: a compact that fails refuses at once instead of waiting it out" bash -c '[ "$1" = 2 ] && [[ $2 == *"did not finish"* ]]' _ "$rc" "$out"
 idle pc1; "$C" send pc1 park >/dev/null 2>&1; wait_for 10 '[ "$(st pc1)" != busy ]'; bigline 200000; touch -d '-55 minutes' "$PF"
