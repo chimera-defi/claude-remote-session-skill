@@ -136,6 +136,7 @@ sudo -u root pgrep x | while read p; do kill $p; done
 while read p; do kill $p; done <<< \"$(sudo -n pgrep x)\"
 E
 while IFS= read -r c; do run "kill-named: $c" allow pattern-kill-guard.py "$(jcmd "$c")"; done <<'E'
+echo $(echo 'docs; pkill -f worker')
 rg pkill hooks/
 rg -n 'pkill|killall' .
 echo no pkill -f, killall or pgrep loop

@@ -752,8 +752,66 @@ def ansi_words(cmd):
 
 def splice_subs(s):
     """Shell text with an echo or printf substitution spliced in place, so $(printf pk)ill reads as pkill."""
+    ends, ops = [], []
+    depth, q, i = 0, None, 0
+    while i < len(s):
+        c = s[i]
+        if q:
+            if q == c:
+                q = None
+            i += 1
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if c in "'\"":
+            q = c
+            i += 1
+            continue
+        if c == "`":
+            j = s.find("`", i + 1)
+            i = len(s) if j < 0 else j + 1
+            continue
+        if c == "$" and i + 1 < len(s) and s[i + 1] == "(":
+            depth += 1
+            i += 2
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif not depth:
+            if c in ";&|\n":
+                ends.append(i)
+            elif c in "<>":
+                ops.append(i)
+        i += 1
+    cmdwords = {}
+
+    def word_of(a):
+        k = max((x for x in ends if x < a), default=-1)
+        if k not in cmdwords:
+            seg = s[k + 1:next((x for x in ends if x > k), len(s))]
+            words = seg.split()
+            j, cmd = 0, ""
+            while j < len(words):
+                w = words[j].strip("'\"")
+                if w.rsplit("/", 1)[-1] in WRAPPERS or re.fullmatch(r"\w+\+?=", w):
+                    j += 1
+                    continue
+                cmd = w
+                break
+            cmdwords[k] = cmd
+        return cmdwords[k]
+
+    def onward(a, b):
+        seg = next((x for x in ends if x > b), len(s))
+        return any(a <= x <= seg and s[x] in "<>&|" for x in ops + ends)
+
     def one(m):
         inner = m[1] if m[1] is not None else m[2]
+        if word_of(m.start()) in ("echo", "printf") and not onward(m.end(), m.end()):
+            return m[0]  # the substitution is only printed, its operators never run
         try:
             toks = shlex.split(inner)
         except ValueError:
