@@ -16,8 +16,12 @@ QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 SKIP = ("echo", "printf")
 MSG = ("swarm status ID... prints a job's row and verdict; "
        "swarm wait ID... --timeout S waits for it.")
-DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
-                   "crss", "swarm-status-hint")
+_state = os.environ.get("XDG_STATE_HOME") or ""
+if not os.path.isabs(_state):
+    _state = os.path.expanduser("~/.local/state")
+if not os.path.isabs(_state):
+    _state = "/tmp"
+DIR = os.path.join(_state, "crss", "swarm-status-hint")
 
 
 def segments(cmd):
