@@ -883,6 +883,14 @@ ASKS_OPEN_BIN=$STUB python3 "$A" build --ledger "$D" --db "$D/db" >/dev/null 2>&
 run tidy --db "$D/db"; chk "tidy on no-state-word row" 0 "nothing changed"
 grep -qF 'id 2: no state word; tidy: | 2 | 12-01 | OPEN thing | rook | us | OPEN: waiting | e | - |' <<<"$OUT" \
   || { echo "FAIL tidy missed no-state-word row: $OUT"; fail=1; }
+D=$T/t4; mkdir -p "$D"
+printf '# h\n| id | date | words | owner | owed-by | state | evidence | next |\n|---|---|---|---|---|---|---|---|\n| 7 | 12-01 | piped | rook | us | OPEN a\\|b | e | - |\n' >"$D/ASKS.md"
+printf '# t\n' >"$D/OPERATOR_TODO.md"
+ASKS_OPEN_BIN=$STUB python3 "$A" build --ledger "$D" --db "$D/db" >/dev/null 2>&1
+run tidy --db "$D/db"; chk "tidy on a piped state row" 0 "nothing changed"
+grep -qF 'id 7: state cell contains a pipe; tidy: close without the state-before-close note: | 7 | 12-01 | piped | rook | us | CLOSED RECEIPT: bus:0 | e | - |' <<<"$OUT" \
+  || { echo "FAIL tidy missed piped-state row: $OUT"; fail=1; }
+ed close 7 --receipt bus:1; chk "close still refuses a piped state row" 1 "contains a pipe"
 
 # 8. Closing an already closed row is a no-op with a message.
 fresh n1; ed close 1 --receipt bus:7; chk "first close" 0 "closed 1"

@@ -1584,6 +1584,15 @@ def cmd_tidy(args):
                         proposal = format_row(fixed)
                     else:
                         proposal = format_row(cells[:8])
+                elif "|" in cells[5]:
+                    issue = "state cell contains a pipe"
+                    fixed = list(cells)
+                    fixed[5] = "CLOSED RECEIPT: bus:0"
+                    if _try_close(ccon, r["line"], fixed) == "closed":
+                        proposal = "close without the state-before-close note: " + format_row(fixed)
+                    else:
+                        proposal = ("asks-open still reads this row open; edit its other open status "
+                                    "markers, then close: " + format_row(fixed))
                 elif not STATE_WORD.match(cells[5]):
                     issue = "no state word"
                     fixed = list(cells)
