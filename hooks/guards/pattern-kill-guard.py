@@ -329,7 +329,24 @@ def listing_cmd(words):
 
 
 def listing_filt(words):
-    return bool(PORT_PID.search(" ".join(words)))
+    stages, cur = [], []
+    for w in words:
+        if w in PIPES:
+            stages.append(cur)
+            cur = []
+        else:
+            cur.append(w)
+    stages.append(cur)
+    kept = []
+    for st in stages:
+        for i, w in enumerate(st):
+            if w.rsplit("/", 1)[-1] in ("grep", "egrep", "fgrep"):
+                opts = [a for a in st[i + 1:] if a.startswith("-")]
+                if any(a == "--invert-match" or not a.startswith("--") and "v" in a[1:] for a in opts):
+                    st = st[:i]
+                break
+        kept.extend(st)
+    return bool(PORT_PID.search(" ".join(kept)))
 
 
 def listing_source(toks, i):
@@ -342,6 +359,34 @@ def listing_source(toks, i):
         b += 1
     words = [w for w, _ in toks[a:b]]
     return not listing_filt(words)
+
+
+def listing_text(s):
+    """True when shell text s has a pipeline stage running an unfiltered listing."""
+    segs, cur = [], []
+    for _, t, inner in lex(s):
+        if t in ENDS or t in ("(", ")"):
+            if cur:
+                segs.append(cur)
+            cur = []
+        else:
+            cur.append((t, inner))
+    if cur:
+        segs.append(cur)
+    for seg in segs:
+        if listing_filt([t for t, _ in seg]):
+            continue
+        stage = []
+        for t, inner in seg:
+            if t in PIPES:
+                if listing_cmd([w for w, _ in stage]):
+                    return True
+                stage = []
+            else:
+                stage.append((t, inner))
+        if listing_cmd([w for w, _ in stage]):
+            return True
+    return False
 
 
 def loop_kill(toks):
@@ -367,7 +412,8 @@ def loop_kill(toks):
                             return True
         word = t.rsplit("/", 1)[-1]
         pgrep = start and word == "pgrep" or any(isinstance(s, str) and re.match(r"\s*(sudo\s+(-\S+\s+)*)?pgrep\b", s) for s in inner)
-        source = pgrep or start and word in LISTING and listing_source(toks, i)
+        source = (pgrep or any(isinstance(x, str) and listing_text(x) for x in inner)
+                  or start and word in LISTING and listing_source(toks, i))
         if start and t in LOOPS and depth == 0:
             fed = False
         if after == "<" and source:
@@ -501,6 +547,9 @@ def pattern_kill(cmd, level=0, under=""):
                 continue
             if runs():
                 return True
+            if (t not in PIPES and "kill" in (under, *(receiver(w) for w, _, read, _, _, _, _ in stack[-1:] if not read))
+                    and (lfeed or listing_cmd(words)) and not (lfilt or listing_filt(words))):
+                return True
             if t in PIPES and (text := said(words)):
                 bodies = [text]
             if t in PIPES:
@@ -563,6 +612,8 @@ def filled_cmds(cmd):
             i += 1
         if not depth:
             vals[m[1]] = "$(" + cmd[start:i - 1] + ")"
+    for m in re.finditer(r"(?<![\w$])([A-Za-z_]\w*)=`([^`]*)`", cmd):
+        vals[m[1]] = "$(" + m[2] + ")"
     if not vals:
         return cmd
     return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", lambda m: vals.get(m[1] or m[2], m[0]), cmd)

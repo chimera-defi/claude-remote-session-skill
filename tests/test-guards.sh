@@ -68,6 +68,13 @@ run lsof-unfiltered block pattern-kill-guard.py "$(jcmd 'kill $(lsof -ti)')"
 run lsof-port-allow allow pattern-kill-guard.py "$(jcmd 'kill $(lsof -ti :8080)')"
 run ss-port-allow allow pattern-kill-guard.py "$(jcmd 'ss -ltnp '\''sport = :8080'\'' | while read p; do kill $p; done')"
 run ss-port-kill-allow allow pattern-kill-guard.py "$(jcmd 'kill $(ss -ltnp '\''sport = :8080'\'' | awk '\''{print $NF}'\'')')"
+run lsof-backtick-block block pattern-kill-guard.py "$(jcmd 'kill `lsof -ti`')"
+run lsof-backtick-port-allow allow pattern-kill-guard.py "$(jcmd 'kill `lsof -ti :8080`')"
+run ss-backtick-for block pattern-kill-guard.py "$(jcmd 'for p in `ss -ltnp`; do kill $p; done')"
+run ss-backtick-assign block pattern-kill-guard.py "$(jcmd 'P=`ss -ltnp`; kill $P')"
+run ss-backtick-shell block pattern-kill-guard.py "$(jcmd 'bash -c '\''kill `ss -ltnp`'\''')"
+run ss-grep-invert block pattern-kill-guard.py "$(jcmd 'ss -ltnp | grep -v :22 | xargs kill')"
+run ss-grep-invert-port allow pattern-kill-guard.py "$(jcmd 'ss -ltnp | grep -v :22 | grep :8080 | xargs kill')"
 
 # only a word the shell runs counts
 while IFS= read -r c; do run "kill-runs: $c" block pattern-kill-guard.py "$(jcmd "$c")"; done <<'E'
