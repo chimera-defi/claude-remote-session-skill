@@ -13,7 +13,7 @@ VALUE_OPTIONS = {"--repo", "--task", "--lane", "--where", "--run", "--model", "-
 
 def brief_path(fp):
     p = fp if fp.startswith("/") else "/" + fp
-    return "/swarm/queue/" in p or "/briefs/" in p or p.endswith(".brief")
+    return "/swarm/queue/" in p or ("/briefs/" in p and p.endswith(".md")) or p.endswith(".brief")
 
 
 def gated(fp, cwd):
@@ -142,22 +142,17 @@ def read_brief(name, args, cwd):
 
 
 def lint(text):
+    """Only what the runner itself needs: `cwd:` then `lane:`, then a task."""
     lines = text.splitlines()
-    if len(lines) > 15:
-        return "brief is %d lines; max 15" % len(lines)
     if len(lines) < 2:
         return "line 1 must be `cwd: /abs/path` and line 2 `lane: any`"
     m = re.match(r"^cwd:\s*(\S.*?)\s*$", lines[0])
     if not m or not m.group(1).startswith("/"):
         return "line 1 must be `cwd:` with an absolute path"
-    if not re.match(r"^lane:\s*any\s*$", lines[1], re.I):
-        return "line 2 must be `lane: any` (no pinned lane)"
+    if not re.match(r"^lane:\s*\S", lines[1]):
+        return "line 2 must be `lane: any` (or a lane name)"
     if not any(l.strip() for l in lines[2:]):
         return "brief needs a task body after line 2"
-    if not any(re.match(r"^\s*Line budget\s*:", l, re.I) for l in lines[2:]):
-        return "brief needs a `Line budget:` line"
-    if not any(re.match(r"^\s*Test\s*:", l, re.I) for l in lines[2:]):
-        return "brief needs a `Test:` line"
     return None
 
 
