@@ -777,7 +777,13 @@ def splice_subs(s):
                 if len(rest) > 1 and not re.search(r"\s", fmt):
                     rest = ["".join(rest)]
         if len(rest) != 1 or " " in rest[0] or "%" in rest[0]:
-            return m[0]
+            # a substitution that stands alone as a word feeds its whole output to whatever runs it:
+            # eval "$(echo pkill -f x)" runs pkill, so join the words instead of leaving the shell to it
+            alone = (m.start() == 0 or s[m.start() - 1] in " \t\n;&|()<>\"'`{}") and \
+                    (m.end() == len(s) or s[m.end()] in " \t\n;&|()<>\"'`{}")
+            if not alone or not rest or "%" in "".join(rest) or any("%" in r for r in rest):
+                return m[0]
+            return " ".join(r.strip("'\"") for r in rest)
         return rest[0].strip("'\"")
     return re.sub(r"\$\(([^()]*)\)|`([^`]*)`", one, s)
 
