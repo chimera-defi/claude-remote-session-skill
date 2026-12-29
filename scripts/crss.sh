@@ -294,9 +294,17 @@ submit_text() { # NAME FILE: submit the exact text already in the box, else past
     paste_buf "$1" "$2"
   fi
 }
-key_mark() { # NAME KEY STATE [SIZE] [TRANSCRIPT]: on disk before the caller goes on
+key_mark() { # NAME KEY STATE [SIZE] [TRANSCRIPT] [DIGEST]: on disk before the caller goes on
   local f=$CRSS_STATE/.$1.sent
-  ( umask 077; printf '%s\t%s\t%s\t%s\n' "$2" "$3" "${4:-0}" "${5:--}" >>"$f" ) && { sync -d "$f" 2>/dev/null || true; }
+  ( umask 077; printf '%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "${4:-0}" "${5:--}" "${6:-}" >>"$f" ) && { sync -d "$f" 2>/dev/null || true; }
+}
+msg_digest() { cksum <"$1" | cut -d' ' -f1; } # FILE: content checksum kept on a key's delivered row
+key_body_differs() { # NAME KEY FILE: 1 when the delivered row records a different body
+  local row d
+  row=$(key_row "$1" "$2"); [ -n "$row" ] || return 1
+  d=$(cut -f5 <<<"$row"); [ -n "$d" ] || return 1
+  [ "$d" = "$(msg_digest "$3")" ] && return 1
+  return 0
 }
 key_row() { awk -F'\t' -v k="$2" '$1 "" == k "" { r = $0 } END { if (r != "") print r }' "$CRSS_STATE/.$1.sent" 2>/dev/null || true; } # NAME KEY: its last row
 placeholder() { [[ $(tm capture-pane -p -t "=ah_$1:" 2>/dev/null | sed 's/\xc2\xa0/ /g' | grep '^❯' | tail -n1) =~ ^❯\ *(\[Pasted\ text\ #[0-9]+(\ \+[0-9]+\ lines)?\])\ *$ ]] && box_is "$1" "${BASH_REMATCH[1]}"; } # NAME: its box holds one long paste, shown folded
@@ -311,7 +319,7 @@ submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it 
   last=$(awk -F'\t' '$2 == "delivered" { d[$1 ""] = 1; next } { k = $1 ""; delete d[k] } END { if (k != "" && !(k in d)) print k }' "$f" 2>/dev/null) || true # the last key pasted, unless it was seen delivered
   if [ -n "$st" ] && { [ "$st" = pasted ] || ! tm show-buffer -b "$b" >/dev/null 2>&1; }; then
     if [ "$tf" = - ]; then tf=$4 sz=0; fi
-    if [ -n "$tf" ] && new_msg "$tf" "$sz" "$2"; then key_mark "$1" "$3" delivered; return 5; fi
+    if [ -n "$tf" ] && new_msg "$tf" "$sz" "$2"; then key_mark "$1" "$3" delivered 0 - "$(msg_digest "$2")"; return 5; fi
     if box_is "$1" "$(<"$2")" || { [ "$last" = "$3" ] && placeholder "$1"; }; then # killed before Enter
       key_mark "$1" "$3" pasted "$sz" "${tf:--}" || return 7
       tm send-keys -t "=ah_$1:" Enter || return 4
@@ -1034,7 +1042,12 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
   fi
   known "$n" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
-  if [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\tdelivered\t'* ]]; then echo "already delivered (key $key)"; return 0; fi
+  if [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\tdelivered\t'* ]]; then
+    if key_body_differs "$n" "$key" "$tmp"; then
+      echo "crss: $n: key $key already delivered a different message; nothing sent" >&2; return 2
+    fi
+    echo "already delivered (key $key)"; return 0
+  fi
   if [[ $(<"$tmp") =~ ^/(clear|reset|new)([[:space:]]|$) ]] && s=$(pin_note "$n"); then echo "crss: $n: /${BASH_REMATCH[1]} not sent: $s" >&2; return 2; fi
   has_tmux "$n" || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is down (crss up $n)" >&2; return 2; }
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
@@ -1058,7 +1071,12 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   how=(submit_text "$n" "$tmp"); [ -z "$key" ] || how=(submit_keyed "$n" "$tmp" "$key" "$tf")
   if paste_lock "$n" "${how[@]}"; then :; else
     rc=$?
-    if [ "$rc" -eq 5 ]; then echo "already delivered (key $key)"; return 0; fi
+    if [ "$rc" -eq 5 ]; then
+      if key_body_differs "$n" "$key" "$tmp"; then
+        echo "crss: $n: key $key already delivered a different message; nothing sent" >&2; return 2
+      fi
+      echo "already delivered (key $key)"; return 0
+    fi
     if [ "$rc" -eq 6 ]; then echo "UNVERIFIED: already pasted (key $key), not pasted again"; return 1; fi
     bus_mirror "$n" "$tmp" "$f"
     if [ "$rc" -eq 1 ]; then echo "crss: $n: could not paste the message; nothing sent" >&2
@@ -1069,7 +1087,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     return 2
   fi
   [ -z "$key" ] || { IFS=$'\t' read -r _ _ sz tf < <(key_row "$n" "$key") || true; [ "$tf" != - ] || tf=''; } # as measured under the lock
-  acked() { [ -z "$key" ] || key_mark "$n" "$key" delivered || true; bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; owner_hint "$n" "$tmp"; } # only once delivery is seen: an acked row is never re-delivered
+  acked() { [ -z "$key" ] || key_mark "$n" "$key" delivered 0 - "$(msg_digest "$tmp")" || true; bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; owner_hint "$n" "$tmp"; } # only once delivery is seen: an acked row is never re-delivered
   [ -n "$key" ] || case $before in busy | shell) acked queued; echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
   follow() { [ ! -f "$(envf "$n")" ] || ! ( load "$n" ) 2>/dev/null || sync_sid "$n" "$1"; }

@@ -31,6 +31,7 @@ killed() { # STALL-WHEN SUBCOMMAND SEND-ARGS...: a send killed, children too, on
 out=$("$C" send k1 --key j0 plain); check "key: a first send is delivered" [ "$?/$out" = 0/delivered ]
 idle k1; rm -f "$T/pastes"
 out=$("$C" send k1 --key j0 plain); check "key: the same key again returns 0 and pastes nothing" [ "$?/$out/$(pastes)" = "0/already delivered (key j0)/0" ]
+out=$("$C" send k1 --key j0 different 2>&1); check "key: a new body under a delivered key is refused, not silently dropped" [ "$?/$out" = "2/crss: k1: key j0 already delivered a different message; nothing sent" ]
 
 killed after paste-buffer k1 --key j1 msg-one
 check "killed after the paste: nothing was submitted" [ "$(pastes)/$(got msg-one)" = 1/0 ]
