@@ -60,7 +60,7 @@ sessions; the session is listed under the title in `crss ls` ([names](SKILL.md#c
 | `SKILL.md` | spawning and operating sessions |
 | `scripts/` | `crss.sh`; `crss-records.py`, which reads Claude's session records and transcripts for it; `crss-ledger.py` for ledger queries; `suggest-next.py` for `crss suggest`; `costate`; `coland`; `crss-compat.sh` for the old command names; `asks.py` (deployed as `asks`); `install.sh`; `install-deps.sh`; `cf2.py`, `owner-live`, `pre_wake_filter.py`, `pr-watch.py`, `reap-idle-report.sh`, `rook-report.py`, `workspace-audit.py` |
 | `systemd/` | units and timers for `crss-up`, `workspace-audit`, `workspace-audit-procs`, `pr-watch` |
-| `hooks/` | the PreToolUse guards and the one `Stop` hook (`guards/end-turn.py`), and the Telegram approval plugin prototype |
+| `hooks/` | the swarm status hint and the one `Stop` hook (`guards/end-turn.py`), and the Telegram approval plugin prototype |
 | `.claude/commands/` | the `/create-session` slash command |
 | `examples/crss-overlay/` | host-local overlay docs and env knobs |
 | `tests/` | shell tests for `crss`, the hooks and tools, plus the public-repo leak check |
