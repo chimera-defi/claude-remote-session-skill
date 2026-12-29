@@ -25,5 +25,6 @@ chk "only a stopped session" 1 "gone: no live session" gone
 chk "json" 1 '{"desk-a": "desk-a-1214", "gone": null}' --json desk-a gone
 OWNER_LIVE_TODAY=2027-01-03 chk "January beats last December, undated below dated" 0 s-0102 s
 OWNER_LIVE_TODAY=2026-12-31 chk "New Year's Eve keeps this December over last January" 0 s-1224 s
+OWNER_LIVE_TODAY=2026-12-24 chk "a name dated today is the newest, also after February in a non-leap year" 0 s-1224 s
 export BAD=1; chk "unreadable crss" 2 "owner-live: crss ls --json unreadable" desk-a
 if [ "$fail" = 0 ]; then echo "PASS test-owner-live"; else echo "FAILED test-owner-live"; exit 1; fi
