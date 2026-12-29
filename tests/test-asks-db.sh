@@ -315,6 +315,12 @@ eq "note column" "$(q "$D/db" "select words from asks where id='1'")" "plain ope
 ed note 100 "second note"; chk "second note" 0 "noted 100"
 rebuilds note
 
+fresh nx; ed next 1 "2027-01-10 09:00"; chk "next" 0 "next 1: 2027-01-10 09:00"
+eq "next column" "$(q "$D/db" "select next_check from asks where id='1'")" "2027-01-10 09:00"
+grep -q '| 2027-01-10 09:00 |$' "$D/ASKS.md" || { echo "FAIL next check not rendered"; fail=1; }
+ed next 901e x; chk "next on a short row" 1 "not 8"
+ed next 1 "a | b"; chk "next with a pipe" 1 "pipe"
+
 fresh e2; ed close 1 --receipt "RECEIPT: bus:77"; chk "close with receipt" 0 "closed 1"
 grep -qF "| plain open [$TODAY state before close: OPEN] | rook | us | CLOSED RECEIPT: bus:77 | e |" "$D/ASKS.md" \
   || { echo "FAIL old state not kept beside the receipt"; fail=1; }

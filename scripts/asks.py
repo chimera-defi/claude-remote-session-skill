@@ -15,6 +15,7 @@ writing the live ledger, then renders the files back and compares them byte-for-
   counts  --db FILE                     row counts by status and kind
   tidy    --db FILE                     refused open rows + a proposed tidy (read-only)
   note ID TEXT --db FILE                 add a dated note to a row's text cell
+  next ID WHEN --db FILE                 set a row's next-check cell
   close ID --receipt TOKEN --db FILE     set a row's state to CLOSED
   add TEXT --db FILE                     new row after the last one; prints its id
 
@@ -1422,6 +1423,20 @@ def cmd_note(args):
     return 0
 
 
+def cmd_next(args):
+    when = one_line("next", args.when)
+
+    def change(con):
+        r, cells = full_row(con, "next", args.id)
+        cells[7] = when
+        save_cells(con, r["line"], cells)
+        restatus(con)
+
+    edit_and_render(args.db, "next", change)
+    print(f"next {args.id}: {when}")
+    return 0
+
+
 def cmd_close(args):
     receipt = re.sub(r"(?i)^receipt:\s*", "", one_line("close", args.receipt))
     if not RECEIPT.fullmatch(f"RECEIPT: {receipt}"):
@@ -1698,6 +1713,7 @@ def main(argv=None):
     t.set_defaults(fn=cmd_tidy)
     for name, fn, helptext, operands in (
             ("note", cmd_note, "add a dated note to a row", ("id", "text")),
+            ("next", cmd_next, "set a row's next-check cell", ("id", "when")),
             ("close", cmd_close, "close a row, with an optional receipt", ("id",)),
             ("add", cmd_add, "add a row and print its id", ("text",))):
         e = sub.add_parser(name, help=helptext)
