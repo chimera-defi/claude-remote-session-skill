@@ -1,0 +1,16 @@
+#!/bin/sh
+# Shared git hook for every repo on this host: set as global core.hooksPath, one symlink per hook name.
+# commit-msg drops Claude session links; every name then runs the repo's own hook, as git would have:
+# crss.hooksPath if the repo sets it (for a repo that used core.hooksPath itself), else .git/hooks.
+# Nothing here can fail a commit: only the repo's own hook decides the exit status.
+n=${0##*/}
+if [ "$n" = commit-msg ] && [ -f "$1" ]; then
+  python3 -I "$(dirname -- "$(readlink -f -- "$0")")/strip-session-links.py" "$1" >/dev/null 2>&1
+fi
+h=$(git config --type=path --get crss.hooksPath 2>/dev/null) || h=$(git rev-parse --git-common-dir 2>/dev/null)/hooks
+# -ef (dash and bash both have it): a hooks path that leads back here must not loop
+# shellcheck disable=SC3013
+if [ -x "$h/$n" ] && ! [ "$h/$n" -ef "$0" ]; then
+  exec "$h/$n" "$@"
+fi
+exit 0
