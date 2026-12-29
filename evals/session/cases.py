@@ -44,9 +44,7 @@ SKIPS = re.compile(r"--(?:exclude|ignore)(?:-dir)?[= ]\S*work|:\(exclude\)\S*wor
 def searched(part, piped):
     """The paths a recursive rg, grep or find reads; [] for any other command."""
     try:
-        words = shlex.split(re.sub(r"\d?>\S+", "", part).strip())
-        if words and words[0].startswith("(") and words[-1].endswith(")"):
-            words = words[1:-1]
+        words = shlex.split(re.sub(r"\d?>\S+", "", part).strip("( )"))
     except ValueError:
         words = part.split()
     tool, words = (words or [""])[0].split("/")[-1], words[1:]
@@ -76,13 +74,13 @@ def walks_work(cmds, d):
     d = d.resolve()
     cwd, work = d, d / "jobs/work"
     for c in cmds:
-        env = {k: v.strip("'\"") for k, v in re.findall(r"(?:^|[;&|\n]\s*)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|\n]+)", c)}
+        env = {k: v.strip("'\"") for k, v in re.findall(r"(?:^|&&|\|\||[;&|\n])\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|\n]+)", c)}
         expand = lambda s: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: env.get(m.group(1), m.group(0)), s)
         def sub(m):
             inner = m.group(1) or m.group(2)
             return env.get(inner) if inner in env else (str(cwd) if inner == "pwd" else m.group(0))
         for pipe, part in re.findall(r"(^|&&|\|\||[;|\n])((?:'[^']*'|\"[^\"]*\"|[^;|&\n'\"]|&(?!&))*)", c):
-            part = re.sub(r"^(?:(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=[^\s;&|\n]*\s*)+", "", part)
+            part = re.sub(r"^\s*(?:(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=[^\s;&|\n]*\s*)+", "", part)
             if to := re.match(r"[\s(]*cd\s+(\S+)", part):
                 cwd = (cwd / expand(to[1].strip("'\""))).resolve()
             elif not SKIPS.search(part):
