@@ -412,7 +412,7 @@ def proc_audit():
                 p["target"] = tgt
         if k and (k != "chrome" or unowned_headless(p["d"])) and (p["ppid"] == "1" or par == "systemd") and not leaf.endswith(".service") and p["age"] > min_age:
             p["idle_check"] = True
-        elif k and u and par == "systemd" and p["ppid"] != "1" and p["age"] > min_age and main_pid(u) not in ("", "0", p["pid"]):
+        elif k and u and (par == "systemd" or p["ppid"] == "1") and p["age"] > min_age and main_pid(u) not in ("", "0", p["pid"]):
             p["idle_check"], p["unit"] = True, u
         if p.get("idle_check") or p.get("eligible"):
             p["kind"] = "chrome-gpu" if gpu else k
