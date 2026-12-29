@@ -9,14 +9,14 @@ term() { out=$("$C" term "$@" 2>&1); rc=$?; }
 pane() { tmux -L "$SOCK" capture-pane -p -J -t "=ah_$1:"; }
 mkdir -p "$T/work"
 term --cwd "$T/work" "touch $T/typed"; check "prints NAME and the ssh line" [ "$rc/$out" = "0/term-1"$'\n'"ssh -t me@box tmux attach -t ah_term-1" ]
-check "the command is typed" wait_for 10 'pane term-1 | grep -qF "touch $T/typed"'
+check "the command is typed" wait_for 10 'pane term-1 | grep -F "touch $T/typed" >/dev/null'
 sleep 0.5; check "not run" [ ! -e "$T/typed" ]
 tmux -L "$SOCK" send-keys -t =ah_term-1: Enter; check "Enter runs it" wait_for 10 '[ -e "$T/typed" ]'
 printf '%s\na  b $x\n' "$(cd "$T/work" && pwd)" >"$T/want"
 term --run --cwd "$T/work" "pwd >$T/ran; echo 'a  b \$x' >>$T/ran"
 check "a second shell gets its own name" [ "${out%%$'\n'*}" = term-2 ]
 check "--run runs it in --cwd, text unchanged" wait_for 10 'cmp -s "$T/want" "$T/ran"'
-term touch "$T/a b"; check "several words keep their quoting" wait_for 10 'pane term-3 | grep -qF "a\\ b"'; "$C" term --close term-3 >/dev/null
+term touch "$T/a b"; check "several words keep their quoting" wait_for 10 'pane term-3 | grep -F "a\\ b" >/dev/null'; "$C" term --close term-3 >/dev/null
 term; check "no command: an empty shell" [ "$rc/${out%%$'\n'*}" = 0/term-3 ]
 term $'a\nb'; check "two lines are refused, nothing opened" bash -c '[ "$1" = 1 ] && ! tmux -L "$2" has-session -t =ah_term-4 2>/dev/null' _ "$rc" "$SOCK"
 term --cwd "$T/nosuch" ls; check "a missing folder is refused" [ "$rc" = 1 ]
