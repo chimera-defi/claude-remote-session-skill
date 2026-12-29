@@ -23,6 +23,7 @@ crss ls [NAME...] [--json]       # name, status (idle|busy|shell|parked|waiting|
 crss ls --all [--hours N] [--tmp]  # also conversations no crss session has: "- STATE AGE SID DIR TITLE [entrypoint, pid]"
 crss adopt SID NAME [DIR]        # run one of those as crss session NAME (SID: the id or its first 8+ characters)
 crss peek NAME [LINES]           # "NAME STATUS TITLE" line + last LINES (30) non-blank pane lines; exit 2 if no such session
+crss term [--run] [--cwd DIR] [--title T] [CMD...]  # a shell for the person with CMD typed in it (--run: started), as the Desktop app's Terminal panel gives its own sessions; prints term-N and the ssh line that opens it. Read it with crss peek term-N, close it with crss term --close term-N
 crss wait NAME... [--timeout S] [--notify MAILBOX]  # until each is idle or parked, on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other (a NAME that is no session is refused at once)
 crss ls/peek/wait/send/reap NAME  # a NAME that is no crss session passes through to the same swarm command when it is a swarm job id
 crss restart NAME... | --all [--wait-idle]

@@ -76,6 +76,8 @@ recreated (end `ah_NAME`, then `crss up NAME`). `crss-compat` reads only the env
 | `CRSS_SUGGEST_PUSH` | `crss suggest --push` | command that shows the replies, run as `COMMAND NAME [REPLY...]`; with no reply, clear what it showed for the last turn (unset: the hook does nothing) |
 | `CRSS_SUGGEST_OPEN_MIN` | `crss suggest --push` | minutes after a message from the Claude app during which a session counts as open (60) |
 | `CRSS_SUGGEST_WAIT` | `crss suggest --push` | seconds to wait before reading the answer, so other Stop hooks and a quick reply come first (10) |
+| `CRSS_TERM_HOST` | `crss term` | `user@host` in the ssh line it prints (this user at `hostname -f`) |
+| `CRSS_TERM_PUSH` | `crss term` | command that shows the shell to the person, run as `COMMAND NAME TITLE SSH-LINE` (unset: only printed) |
 | `CRSS_NOW` | `crss fable` | reference date for yearless `MM-DD` arguments and ledger rows (today UTC) |
 | `CRSS_SWARM` | `crss` swarm delegation, `lint-brief`, `notify` | swarm CLI to call (`swarm`) |
 | `CRSS_ROUTING` | `crss lanes` | routing file (`$SWARM_ROUTING`, else `$CRSS_HOME/routing.json`) |
