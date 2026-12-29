@@ -224,6 +224,14 @@ for held in ledger todo; do
   grep -q "added by the lock holder" "$file" || { echo "FAIL $held lock: holder's row lost"; fail=1; }
 done
 
+# A stale holder must not hang asks for 20 minutes: time out and name the process.
+fresh lk
+: >>"$D/ASKS.md.lock"; exec 9<"$D/ASKS.md.lock"; flock 9
+OUT=$(ASKS_LOCK_TIMEOUT=1 ASKS_OPEN_BIN=$STUB python3 "$A" add "blocked" --db "$D/db" 2>&1); RC=$?
+exec 9<&-
+chk "asks times out on a busy ledger lock and names its holder" 1 "busy for 1s, held by pid "
+eq "timed out add wrote no row" "$(q "$D/db" "select count(*) from asks where words='blocked'")" 0
+
 # Temp folders: the default one is removed; a reused --work forgets earlier files.
 mkdir "$T/tmp"
 TMPDIR=$T/tmp run migrate --ledger "$L"; chk "default work migrate" 0 "cmp ASKS.md: OK"
@@ -314,6 +322,12 @@ eq "note changes one row" "$(changed)" "< | 1 | 12-01 | plain open | rook | us |
 eq "note column" "$(q "$D/db" "select words from asks where id='1'")" "plain open [$TODAY: a / b ✓]"
 ed note 100 "second note"; chk "second note" 0 "noted 100"
 rebuilds note
+
+fresh nx; ed next 1 "2027-01-10 09:00"; chk "next" 0 "next 1: 2027-01-10 09:00"
+eq "next column" "$(q "$D/db" "select next_check from asks where id='1'")" "2027-01-10 09:00"
+grep -q '| 2027-01-10 09:00 |$' "$D/ASKS.md" || { echo "FAIL next check not rendered"; fail=1; }
+ed next 901e x; chk "next on a short row" 1 "not 8"
+ed next 1 "a | b"; chk "next with a pipe" 1 "pipe"
 
 fresh e2; ed close 1 --receipt "RECEIPT: bus:77"; chk "close with receipt" 0 "closed 1"
 grep -qF "| plain open [$TODAY state before close: OPEN] | rook | us | CLOSED RECEIPT: bus:77 | e |" "$D/ASKS.md" \
