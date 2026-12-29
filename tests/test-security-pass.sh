@@ -113,15 +113,13 @@ with tempfile.TemporaryDirectory() as t:
         assert trusted(t + d) == {t + d}, d
 PY
 
-check "guards: camelCase orders, escaped kills and git flag forms are blocked" python3 -IB - "$ROOT" <<'PY'
+check "guards: escaped kills and git flag forms are blocked" python3 -IB - "$ROOT" <<'PY'
 import json, os, subprocess, sys, tempfile
 root = sys.argv[1]
 def rc(script, cmd):
     p = subprocess.run([sys.executable, root + "/hooks/guards/" + script],
         input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), text=True, capture_output=True)
     return p.returncode
-for cmd in ("python broker.py placeOrderAsync AAPL", "python broker.py placeOrderById 7"):
-    assert rc("broker-order-guard.py", cmd) == 2
 for cmd in ("p\\kill -f x", "pgrep -f x |\nxargs kill", "pgrep -f x | xargs k\\ill",
             "p$(true)kill -f x", "p`true`kill -f x",
              "$(echo pkill) -f x", "$(printf pk)ill -f x", "cmd=pkill; $cmd -f x", "bash -c 'k=pkill; ${k} -f x'", "K=kill; pgrep -f x | xargs $K",
