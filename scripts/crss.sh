@@ -90,6 +90,7 @@ nosess_hint() { # " (did you mean: NAME?)": sessions that start with the typed n
 }
 resolve_name() { # NAME: the live session a seat name, registry old name, title or older dated name means; exit 1 if none or several
   local n=$1 s stem hit=() d re='^(.*)-([0-9]{4})[a-z]?$'
+  [ -n "$n" ] || return 1
   if valid_name "$n"; then
     ! has_tmux "$n" || { echo "$n"; return 0; }
     s=$(mailbox_successor "$n" || true)

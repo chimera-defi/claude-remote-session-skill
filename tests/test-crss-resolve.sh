@@ -7,6 +7,8 @@ set -uo pipefail
 export CRSS_MAILBOX_OWNERS=$T/owners.json
 printf '%s\n' '{"mailboxes":[],"aliases":{"oldname":"solo-1226"}}' >"$CRSS_MAILBOX_OWNERS"
 "$C" spawn solo-1226 "$T/work" --title "Solo desk, fresh" >/dev/null
+out=$("$C" resolve "" 2>&1); rc=$?
+check "an empty NAME does not resolve to an untitled session" [ "$rc/$out" = "2/crss: no such session: " ]
 "$C" spawn twin-1224 "$T/work" >/dev/null
 "$C" spawn twin-1226 "$T/work" >/dev/null
 "$C" spawn twin-desk "$T/work" >/dev/null
