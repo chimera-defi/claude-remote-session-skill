@@ -562,6 +562,89 @@ def runs_unresolved(cmd, depth=0):
         if any(runs_unresolved(s, depth + 1) for s in subs):
             return True
     return False
+SHELLS = frozenset(("bash", "sh", "dash", "zsh", "ksh", "su"))
+def words_until(cmd, i):
+    words, n = [], len(cmd)
+    while i < n:
+        c = cmd[i]
+        if c in " \t":
+            i += 1; continue
+        if c in "\n;&|()<>":
+            break
+        w, i, _ = shell_word(cmd, i)
+        words.append(w)
+    return words, i
+def quote_content(raw):
+    """Text the word passes on with its quotes gone, as the inner shell re-parses it."""
+    out, i, n = [], 0, len(raw)
+    while i < n:
+        c = raw[i]
+        if c == "'":
+            k = raw.find("'", i + 1)
+            if k < 0:
+                out.append(raw[i + 1:]); break
+            out.append(raw[i + 1:k]); i = k + 1; continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if raw[j] == "\\":
+                    j += 2; continue
+                if raw[j] == '"':
+                    break
+                j += 1
+            if j < n:
+                out.append(raw[i + 1:j]); i = j + 1
+            else:
+                out.append(raw[i + 1:]); break
+            continue
+        if c == "\\" and i + 1 < n:
+            out.append(raw[i + 1]); i += 2; continue
+        out.append(c); i += 1
+    return "".join(out)
+def nested_scripts(cmd, depth=0):
+    """Scripts a shell wrapper or eval re-parses: bash only learns rm when it expands them there."""
+    if depth > 4:
+        return []
+    out, n, i, head, wrapped = [], len(cmd), 0, True, ""
+    while i < n:
+        c = cmd[i]
+        if c in " \t":
+            i += 1; continue
+        if c in "\n;&|()":
+            head, wrapped = True, ""; i += 1; continue
+        if c == "#":
+            k = cmd.find("\n", i); i = n if k < 0 else k; continue
+        if c in "<>":
+            while i < n and cmd[i] in "<>&| \t":
+                i += 1
+            if i < n:
+                _, i, _ = shell_word(cmd, i)
+            continue
+        word, i, subs = shell_word(cmd, i)
+        if (head or wrapped) and not (word.isdigit() and i < n and cmd[i] in "<>"):
+            if word in SHELLS or word == "eval":
+                toks, _ = words_until(cmd, i)
+                if word == "eval":
+                    out.append(" ".join(quote_content(t) for t in toks))
+                else:
+                    for k, t in enumerate(toks):
+                        if t in ("-c", "-lc") and k + 1 < len(toks):
+                            out.append(quote_content(toks[k + 1]))
+                            break
+            elif word in WRAPPERS or word == "alias" and not wrapped:
+                wrapped = word
+            elif word not in KEYWORDS:
+                head = False
+        for s in subs:
+            out.extend(nested_scripts(s, depth + 1))
+    return out
+def script_denies(s, depth=0):
+    if depth > 4:
+        return True
+    if runs_unresolved(s) or any(names_rm(normalize_command(s, drop, join))
+                                 for drop, join in ((False, False), (True, False), (True, True))):
+        return True
+    return any(script_denies(t, depth + 1) for t in nested_scripts(s, depth))
 def prompt(event):
     if not isinstance(event, dict):
         raise ValueError
@@ -576,7 +659,8 @@ def prompt(event):
             raise ValueError
         if mode == "bypassPermissions" and (runs_unresolved(cmd) or any(
                 names_rm(normalize_command(cmd, drop, join))
-                for drop, join in ((False, False), (True, False), (True, True)))):
+                for drop, join in ((False, False), (True, False), (True, True)))
+                or any(script_denies(s) for s in nested_scripts(cmd))):
             raise ValueError  # preserve rm-prompt-deny even if hooks race
     return json.dumps({"tool": tool, "session": sid, "cwd": cwd, "input": args}, indent=2)
 
