@@ -346,7 +346,16 @@ def main():
         if os.path.islink(STATE):
             raise ValueError("state is a symlink")
         if os.path.exists(STATE):
-            with open(STATE) as f: old = json.load(f)
+            sfd = os.open(STATE, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+            try:
+                if not stat.S_ISREG(os.fstat(sfd).st_mode):
+                    raise ValueError("state is not a regular file")
+                with os.fdopen(sfd) as f:
+                    sfd = None
+                    old = json.load(f)
+            finally:
+                if sfd is not None:
+                    os.close(sfd)
             if not isinstance(old, dict):
                 raise ValueError("state is not an object")
             if not isinstance(old.get("_deploy", {}), dict) or not isinstance(old.get("_pending", []), list):

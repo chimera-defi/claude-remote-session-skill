@@ -8,7 +8,7 @@ usage: whoowns TEXT...                  live owner, ASKS row and similar open wo
 Reads open ASKS rows, FLEET_HIERARCHY.md, BRIEF.md and STATE.md of live sessions, and queued and running swarm briefs.
 LAUNCHER_LEDGER, WHOOWNS_SESSIONS, WHOOWNS_BUS_DB and CRSS_STATE name other places.
 """
-import argparse, collections, contextlib, datetime, glob, importlib.machinery, importlib.util, json, math, os, re, sqlite3, sys
+import argparse, collections, contextlib, datetime, glob, importlib.machinery, importlib.util, json, math, os, re, sqlite3, stat, sys
 
 HOME = os.path.expanduser("~")
 SESSIONS = os.environ.get("WHOOWNS_SESSIONS") or HOME + "/.sessions"
@@ -35,10 +35,20 @@ def words(text):
 
 def read(path, limit=None):
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return ""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return ""
+        with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
+            fd = None
             return f.read(limit)
     except OSError:
         return ""
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def asks():
