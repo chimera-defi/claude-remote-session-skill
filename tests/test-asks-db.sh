@@ -1360,4 +1360,27 @@ before=$(sum "$HOME/evil/operator-repeats.md" "$D/ASKS.md")
 run render --db "$D/db" --out "$D"; refused "render to a repointed repeats source under HOME" "$HOME/evil/operator-repeats.md" "$D/ASKS.md"
 chk "repointed repeats message" 1 "outside the folders this run may write into; nothing written"
 
+# A legacy DB (no ledger_folder/repeats_folder) still renders edits to its repeats source.
+LG=$T/legacy; mkdir -p "$LG/led" "$LG/rep"
+cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$LG/led/"
+cat >"$LG/rep/operator-repeats.md" <<'X'
+# repeats elsewhere
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | original rule | s | a | c | k | 01-01 | x | OK | - |
+X
+run build --ledger "$LG/led" --db "$LG/db" --repeats "$LG/rep/operator-repeats.md"
+chk "legacy repeats build" 0 "repeats: $LG/rep/operator-repeats.md"
+python3 - "$LG/db" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("delete from meta where key in ('ledger_folder','repeats_folder')")
+line, cells = con.execute("select line, cells from repeats where id='1'").fetchone()
+cells = json.loads(cells); cells[1] = "legacy edit"
+con.execute("update repeats set rule=?, cells=? where id='1'", ("legacy edit", json.dumps(cells)))
+con.commit()
+PY
+run render --db "$LG/db" --out "$LG/led"; chk "legacy repeats render" 0 "render"
+grep -qF '| 1 | legacy edit |' "$LG/rep/operator-repeats.md" || { echo "FAIL legacy repeats render not written to source"; fail=1; }
+
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi
