@@ -28,6 +28,7 @@ done
 idle a1; out=$(s a1 --now now-flag); idle a1; check "--now pastes" [ "$(got now-flag)" = 1 ]
 out=$(CRSS_SEND_NOW=1 s a1 now-env); idle a1; check "CRSS_SEND_NOW=1 pastes" [ "$(got now-env)" = 1 ]
 out=$("$C" send a1 from-timer 2>&1); idle a1; check "a sender with no session (timer, operator) pastes" [ "$(got from-timer)" = 1 ]
+out=$(BUS_SENDER=a1 s a1 self-wake); idle a1; check "a session's send to itself pastes" [ "$(got self-wake)" = 1 ]
 
 : >"$BUSLOG"; for _ in $(seq 2000); do printf 'word '; done >"$T/long"; echo end >>"$T/long"
 out=$(s a1 --file "$T/long")

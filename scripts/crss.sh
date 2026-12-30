@@ -1051,6 +1051,7 @@ routine() { # NAME MESSAGE-FILE SESSION-ID [--file PATH]: true when the watcher 
   t=$(<"$2"); t=${t%"${t##*[![:space:]]}"}
   [[ ! $t =~ ^(/[A-Za-z0-9:_-]+([[:space:]]|$)|BLOCKER|QUESTION) && $t != *'?' ]] || return 1
   [ -n "$(transcript_of "$3")" ] || return 1 # a new session's kickoff
+  [ -n "${CRSS_NO_BUS_MIRROR:-}" ] || [ "$(session_name "${BUS_SENDER:-${CRSS_NAME:-$(caller)}}")" != "$1" ] || return 1 # a self-wake
   [ -r "$f" ] && [ ! -e "${CRSS_MAILBOX_PAUSED:-$HOME/.local/state/agent-host-mailbox-watch/paused}/$1" ] || return 1
   while IFS= read -r p; do # shellcheck disable=SC2053 # p is a pattern
     [[ $1 != $p ]] || return 1
