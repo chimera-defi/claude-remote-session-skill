@@ -89,7 +89,7 @@ nosess_hint() { # " (did you mean: NAME?)": sessions that start with the typed n
   [ -z "$out" ] || printf ' (did you mean:%s?)' "$out"
 }
 resolve_name() { # NAME: the live session a seat name, registry old name, title or older dated name means; exit 1 if none or several
-  local n=$1 s stem hit=() re='^(.*)-[0-9]{4}[a-z]?$'
+  local n=$1 s stem hit=() d re='^(.*)-([0-9]{4})[a-z]?$'
   if valid_name "$n"; then
     ! has_tmux "$n" || { echo "$n"; return 0; }
     s=$(mailbox_successor "$n" || true)
@@ -98,9 +98,12 @@ resolve_name() { # NAME: the live session a seat name, registry old name, title 
   mapfile -t hit < <(cmd_ls --json 2>/dev/null | jq -r --arg n "$n" '.[] | select(.name != "-" and .status != "down" and (.title | ascii_downcase) == ($n | ascii_downcase)) | .name')
   if [ ${#hit[@]} -ne 1 ]; then # an older dated name (x-1214, or bare x) means the one live x-MMDD
     valid_name "$n" || return 1
-    stem=$n; [[ ! $n =~ $re ]] || stem=${BASH_REMATCH[1]}
+    ! env_ok "$n" || grep -qs '^REAPED=' "$(envf "$n")" || return 1 # a session that is only down keeps its mail
+    stem=$n d=''; [[ ! $n =~ $re ]] || { stem=${BASH_REMATCH[1]}; d=${BASH_REMATCH[2]}; }
     mapfile -t hit < <(tm list-sessions -F '#S' 2>/dev/null | sed -n 's/^ah_//p' | grep -xE "$stem(-[0-9]{4}[a-z]?)?")
     [ ${#hit[@]} -eq 1 ] || return 1
+    # only forward in time: MMDD, wrapping at the new year
+    [ -z "$d" ] || { [[ ${hit[0]} =~ $re ]] && ((s = (10#${BASH_REMATCH[2]} - 10#$d + 1300) % 1300, s < 650)); } || return 1
   fi
   echo "${hit[0]}"
 }

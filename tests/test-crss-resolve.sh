@@ -20,6 +20,16 @@ is "solo desk, FRESH" solo-1226
 is twin-1201 none:2
 is twin-desk twin-desk
 is nothing-here none:2
+is solo-1228 none:2
+is solo-1230 none:2
+"$C" spawn wrap-0102 "$T/work" >/dev/null
+is wrap-1230 wrap-0102
+"$C" spawn down-1224 "$T/work" >/dev/null
+"$C" spawn down-1226 "$T/work" >/dev/null
+tmux -L "$SOCK" kill-session -t =ah_down-1224
+is down-1224 none:2
+echo REAPED=1 >>"$CRSS_STATE/down-1224.env"
+is down-1224 down-1226
 idle solo-1226
 out=$("$C" send solo-1214 by-old-name 2>"$T/err"); rc=$?
 check "send to an older dated name reaches the live session and says so" [ "$rc/$out/$(cat "$T/err")" = "0/delivered/crss: solo-1214 is solo-1226 now, sent there" ]
