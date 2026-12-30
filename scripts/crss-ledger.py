@@ -551,6 +551,8 @@ def cmd_fable(args):
             return fail(f"fable: bad date (want MM-DD or YYYY-MM-DD): {args.since}", 2)
     if args.file:
         path = Path(args.file)
+        if not readable_root(path):
+            return fail(f"fable: {path} is outside the ledgers this session may read")
     else:  # fable-usage.md beside crss.env, else the only fable-*.md there
         home = Path(os.environ.get("CRSS_CONFIG") or f"{H}/.config/crss/crss.env").parent
         path = home / "fable-usage.md"
@@ -577,10 +579,38 @@ def cmd_fable(args):
     return 0
 
 
+def readable_root(p):
+    """The ledger queries read a file the caller names: keep the read inside $HOME, /tmp, the ledger,
+    this process's cwd, or a root passed in CRSS_LEDGER_ROOTS (crss.sh names the session's folder)."""
+    try:
+        rp = os.path.realpath(p)
+        cwd = os.path.realpath(os.getcwd())
+    except OSError:
+        return False
+    roots = [os.path.realpath(os.path.expanduser("~")), os.path.realpath("/tmp"),
+             os.path.realpath(LEDGER), cwd]
+    for k in ("TMPDIR", "TMP", "TEMP"):
+        v = os.environ.get(k)
+        if v:
+            try:
+                roots.append(os.path.realpath(v))
+            except OSError:
+                pass
+    for v in os.environ.get("CRSS_LEDGER_ROOTS", "").split(":"):
+        if v:
+            try:
+                roots.append(os.path.realpath(v))
+            except OSError:
+                pass
+    return any(rp == r or rp.startswith(r + os.sep) for r in roots if r)
+
+
 def cmd_handoff(args):
     path = Path(args.file)
     if not path.is_file():
         return fail(f"handoff: no such file: {path}")
+    if not readable_root(path):
+        return fail(f"handoff: {path} is outside the ledgers this session may read")
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError as e:

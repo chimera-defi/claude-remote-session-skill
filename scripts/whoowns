@@ -130,11 +130,24 @@ def search(text):
 
 def dups(hours, until):
     """Groups of like messages that reached two or more sessions; an answer to a message is not a duplicate of it."""
-    end = datetime.datetime.fromisoformat(until) if until else datetime.datetime.now(datetime.timezone.utc)
+    try:
+        end = datetime.datetime.fromisoformat(until) if until else datetime.datetime.now(datetime.timezone.utc)
+    except ValueError:
+        print(f"whoowns: bad --until: {until}", file=sys.stderr)
+        return 1
     iso = lambda t: t.astimezone(datetime.timezone.utc).isoformat()[:19]
-    with contextlib.closing(sqlite3.connect(f"file:{BUS_DB}?mode=ro", uri=True)) as con:
-        rows = con.execute("select sender, recipient, summary from coordination_messages where created_at >= ? and created_at < ? order by sequence",
-                           (iso(end - datetime.timedelta(hours=hours)), iso(end))).fetchall()
+    try:
+        conn = sqlite3.connect(f"file:{BUS_DB}?mode=ro", uri=True)
+    except sqlite3.Error as e:
+        print(f"whoowns: no bus rows: {BUS_DB}: {e}", file=sys.stderr)
+        return 1
+    with contextlib.closing(conn) as con:
+        try:
+            rows = con.execute("select sender, recipient, summary from coordination_messages where created_at >= ? and created_at < ? order by sequence",
+                               (iso(end - datetime.timedelta(hours=hours)), iso(end))).fetchall()
+        except sqlite3.Error as e:
+            print(f"whoowns: no bus rows: {BUS_DB}: {e}", file=sys.stderr)
+            return 1
     dated = {re.sub(r"-\d{4}[a-z]?$", "", n): n for r in rows for n in r[:2] if re.search(r"-\d{4}[a-z]?$", n)}
     dated = {n: d for n, d in dated.items() if not os.path.exists(f"{STATE}/{n}.env")}  # an undated name in use is its own session
     session = lambda n: re.search(r"-\d{4}[a-z]?$", n) or n.endswith(("-desk", "-owner")) or os.path.exists(f"{STATE}/{n}.env")
