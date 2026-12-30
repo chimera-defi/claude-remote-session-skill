@@ -27,6 +27,9 @@ Claude-Session: $url"
 git commit -q --allow-empty -m "three" -m "$url"
 [[ $(msg) == three ]] || fail "link-only paragraph: $(msg)"
 
+git commit -q --allow-empty -m "unrelated https://example.com/docs/claude.ai/code/session_01ABCdef and https://notclaude.ai/code/session_01ABCdef"
+[[ $(msg) == "unrelated https://example.com/docs/claude.ai/code/session_01ABCdef and https://notclaude.ai/code/session_01ABCdef" ]] || fail "unrelated URL changed: $(msg)"
+
 git commit -q --allow-empty -m "Claude-Session: $url" || fail "a message that is only a link blocked the commit"
 
 git checkout -q -b side; git commit -q --allow-empty -m side; git checkout -q main; git commit -q --allow-empty -m main2
