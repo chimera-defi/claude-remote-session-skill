@@ -598,7 +598,8 @@ def main():
         unchanged = bool(turn and turn[3] and not changed(turn[0], turn[1]) and full and not asks(full))
         why += part(lambda: lint(cfg, raw, unchanged), [])  # first: the slow parts below must not cost its findings
         if not waiting:  # mid-task, waiting on the operator: keep the tabs and processes
-            if tabs(h) and not OPWAIT.search(msg):
+            opwait_close = OPWAIT.search(msg.rstrip().rsplit("\n", 1)[-1])
+            if tabs(h) and not opwait_close:
                 why.append(MSG)
             left = contract(h, full, turn) if turn else []
             why += left
