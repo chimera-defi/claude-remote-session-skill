@@ -26,7 +26,31 @@ DIR = os.path.join(_state, "crss", "swarm-status-hint")
 
 def segments(cmd):
     out, cur = [], ""
-    for ch in cmd:
+    q = None
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        i += 1
+        if q:
+            cur += ch
+            if ch == "\\" and q == '"':
+                if i < n:
+                    cur += cmd[i]
+                    i += 1
+            elif ch == q:
+                q = None
+            continue
+        if ch == "\\":
+            cur += ch
+            if i < n:
+                cur += cmd[i]
+                i += 1
+            continue
+        if ch in "'\"":
+            q = ch
+            cur += ch
+            continue
         if ch in "\n;|&":
             if cur.strip():
                 out.append(cur)

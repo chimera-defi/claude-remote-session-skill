@@ -36,6 +36,7 @@ run sed "$(hintjson S7 'sed -n 1,5p STATUS.tsv')" hint
 run rg "$(hintjson S8 'rg verdict STATUS.tsv')" hint
 run path "$(hintjson S9 'grep -n x /swarm/work/job/STATUS.tsv')" hint
 run pipe "$(hintjson SA 'cat STATUS.tsv | grep verdict')" hint
+run quoted-sep "$(hintjson SQ "grep \"x|y\" STATUS.tsv")" hint
 run multi "$(hintjson SB 'cd x; grep foo STATUS.tsv')" hint
 run mention-commit "$(hintjson SC 'git commit -m "STATUS.tsv"')" none
 run mention-swarm "$(hintjson SD 'swarm status x')" none
