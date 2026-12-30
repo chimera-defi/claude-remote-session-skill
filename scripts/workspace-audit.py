@@ -61,8 +61,14 @@ def bus_post(key, to, summary):
         head = summary[:BUS_MAX - len(tail)]
         cut = max(head.rfind(" | "), head.rfind("; "))
         summary = (head[:cut] if cut > 0 else head) + tail
-    r = subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
-        "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR, capture_output=True, text=True, errors="replace")
+    try:
+        r = subprocess.run(["python3", "bin/coordination_bus_cli.py", "post", "--idempotency-key", key, "--sender", "workspace-audit",
+            "--recipient", to, "--kind", "report", "--summary", summary], cwd=BUS_DIR, capture_output=True, text=True, errors="replace")
+    except OSError as e:
+        # missing or unreadable bus dir, missing python3 on PATH: fail as a rejected post, never a traceback
+        print(f"workspace-audit: bus post failed: {e}", file=sys.stderr, flush=True)
+        POST_FAILED.append(key)
+        return
     print(r.stdout, end="", flush=True)
     print(r.stderr, end="", file=sys.stderr, flush=True)
     # a key reused within the day is refused as a conflict: that post already went out
