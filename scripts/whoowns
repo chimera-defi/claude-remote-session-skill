@@ -165,8 +165,11 @@ def dups(hours, until):
     many = [g for g in groups if len({x[1] for x in g}) > 1]
     extra = sum(len({x[1] for x in g}) - 1 for g in many)
     wide = [len({x[1] for x in g}) - 1 for g in many if len({x[1] for x in g}) >= 8]
+    rec = collections.Counter(x[1] for x in msgs)
+    tops = ", ".join(f"to={n}:{c}" for n, c in sorted(rec.items(), key=lambda kv: (-kv[1], kv[0]))[:5])
     print(f"{len(msgs)} messages, {len(many)} topics to 2+ sessions, {extra} extra copies ({100 * extra / max(1, len(msgs)):.1f}%); "
-          f"{sum(wide)} of them from {len(wide)} fleet-wide notices (8+ sessions)")
+          f"{sum(wide)} of them from {len(wide)} fleet-wide notices (8+ sessions)"
+          + (f"; top recipients {tops}" if tops else ""))
     for g in sorted(many, key=lambda g: -len({x[1] for x in g})):
         print(f"  {len({x[1] for x in g})}: {', '.join(sorted({x[0] for x in g}))} -> {', '.join(sorted({x[1] for x in g}))} | {' '.join(g[0][2].split())[:90]}")
 
