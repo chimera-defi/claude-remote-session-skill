@@ -88,6 +88,7 @@ def main():
     message = sys.stdin.read().strip()[-6000:]
     if not message:
         return
+    message = message.replace("<message>", "< message>").replace("</message>", "< /message>")
     message = "<message>\n%s\n</message>" % message
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as cwd:
