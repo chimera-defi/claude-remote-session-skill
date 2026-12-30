@@ -91,6 +91,8 @@ pid first, and don't reopen an adopted conversation in the app. The rules are `o
   `references/spawn-guide.md`; env knobs: `examples/crss-overlay/README.md#env-knobs`). Local spawns
   are paced: at least `CRSS_SPAWN_GAP` seconds apart (default 2, `0` disables), with concurrent
   spawns serialized so a burst does not hit the provider at once.
+- **Names**: `send` also takes a session's title, a registry old name or an older dated name (`x-1214` reaches the one live
+  `x-1226`, never `x-desk`); `crss resolve NAME` prints which session that is.
 - **send** holds a session's routine message to a mailbox the watcher carries (registered, or a session it
   took on itself): it stays unread on the bus and goes out with the
   mailbox watcher's next wake (`held`, exit 0; a caller that set `CRSS_NO_BUS_MIRROR` gets `UNVERIFIED: held`, exit 1).

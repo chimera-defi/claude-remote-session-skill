@@ -133,7 +133,20 @@ def hook(event):
         body = json.dumps(body, ensure_ascii=False)
     if SECRET.search(args.get("summary") or ""):
         body = "body withheld"
-    mirror(args["to"], outcome, body, os.getenv("CRSS_NAME") or pane_session() or event.get("session_id"), via="SendMessage")
+    seat = resolve(args["to"])
+    mirror(seat or args["to"], outcome, body, os.getenv("CRSS_NAME") or pane_session() or event.get("session_id"), via="SendMessage")
+    if outcome == "refused" and seat:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
+              f"SendMessage did not reach {args['to']}; `crss send {seat}` does."}}))
+
+
+def resolve(name):
+    """The live crss session a title, old name or seat name means, else None."""
+    try:
+        return subprocess.run(["crss", "resolve", name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=5, check=True).stdout.decode(errors="replace").strip() or None
+    except Exception:
+        return None
 
 
 def expired(*_):
