@@ -48,7 +48,9 @@ cur ',"implicit_session":"ah_a1"'; : >"$BUSLOG"; out=$(s a1 implicit-held)
 check "a watcher-implicit session is held" [ "$out/$(got implicit-held)/$(cat "$BUSLOG")" = "held: goes with the next wake/0/BUS|post|a1|direct: implicit-held|note|orch" ]
 out=$(s a1 "implicit ready?"); idle a1; check "an urgent send to an implicit session pastes" [ "$(got "implicit ready?")" = 1 ]
 cur ''; out=$(s a1 other-session); idle a1; check "the watcher reads it into another tmux session: pasted" [ "$(got other-session)" = 1 ]
-cur ',"implicit_session":"ah_a1"'; echo '{"mailboxes":[]}' >"$reg"
+cur ',"implicit_session":"ah_a1"'; echo '{"unregistered":{"launcher":"x"},"mailboxes":[],"aliases":{"a1":"gone"}}' >"$reg"
+out=$(s a1 aliased); idle a1; check "an aliased name can be skipped by the watcher: pasted" [ "$(got aliased)" = 1 ]
+echo '{"mailboxes":[]}' >"$reg"
 out=$(s a1 no-template); idle a1; check "no unregistered template, so nothing is carried: pasted" [ "$(got no-template)" = 1 ]
 mv "$reg.on" "$reg"; rm -f "$T/cursors.json"
 

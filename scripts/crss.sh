@@ -1061,7 +1061,7 @@ routine() { # NAME MESSAGE-FILE SESSION-ID [--file PATH]: true when the watcher 
   if mailbox_registered "$1"; then # a relay entry is woken for a few kinds only, a note not among them
     jq -e --arg n "$1" 'any(.mailboxes[]?; type == "object" and .mailbox == $n and (has("relay") | not))' "$f" >/dev/null 2>&1
   else # the watcher also carries the sessions it took on itself, while the registry has its "unregistered" template
-    jq -e --arg n "$1" --slurpfile r "$f" '$r[0].unregistered and any(.implicit[]?; . == $n)
+    jq -e --arg n "$1" --slurpfile r "$f" '$r[0].unregistered and ($r[0].aliases[$n]? | not) and any(.implicit[]?; . == $n)
       and .mailboxes[$n].implicit_session == "ah_" + $n' "$c" >/dev/null 2>&1
   fi
 }
