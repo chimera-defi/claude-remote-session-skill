@@ -115,6 +115,9 @@ check "new-session: a down launcher gets no launcher line" bash -c '[ -f "$1" ] 
 rm -f "$T/brief-copy"
 "$T/bin/new-session" proj workspace --alias Lr --launcher ah_idl --task-file "$T/b2" >/dev/null 2>&1
 check "new-session: a launcher that is a session still gets the line" grep -q "^Launcher: ah_idl\." "$T/brief-copy"
+rm -f "$T/brief-copy"
+"$T/bin/new-session" proj workspace --alias Lw --launcher ah_wtg --task-file "$T/b2" >/dev/null 2>&1
+check "new-session: a waiting launcher gets no launcher line" bash -c '[ -f "$1" ] && ! grep -q "^Launcher:" "$1"' _ "$T/brief-copy"
 
 [ "$F" = 0 ] && { echo "test-crss-compat: PASS"; exit 0; }
 echo "test-crss-compat: FAIL"; exit 1
