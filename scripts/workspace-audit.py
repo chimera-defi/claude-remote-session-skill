@@ -132,11 +132,12 @@ def _mk_private(path):
     if not todo and path.is_dir():
         home = Path.home()
         try:
-            inside = home in path.parents or path == home
+            rp = os.path.realpath(path)
+            inside = str(home) == rp or rp.startswith(str(home) + os.sep)
         except OSError:
             inside = False
         if inside:
-            os.chmod(path, 0o700)
+            os.chmod(rp, 0o700)
 
 def workspace_repo(path):
     if WS in path.parents:

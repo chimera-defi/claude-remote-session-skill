@@ -1685,16 +1685,18 @@ case $c in
   notify | pulse) need_swarm "$c"; swarm_cli "$c" "$@" ;;
   tasks | asks | fleet | repeats | tool | lanes | fable | handoff)
     lhp=${CRSS_LEDGER_HELPER:-$(helper crss-ledger)}; [ -r "$lhp" ] || die "$c: crss-ledger helper not found beside $SELF (set CRSS_LEDGER_HELPER)"
-    # handoff show: a session name, before or after --section S, stands for the HANDOFF.md in its folder
-    if [ "$c" = handoff ]; then
-      for ((i = 2; i <= $#; i++)); do
-        a=${!i}
-        if [ "$a" = --section ]; then i=$((i + 1)); continue; fi
-        if [ -f "$a" ] || ! valid_name "$a" || ! env_ok "$a"; then continue; fi
-        ( load "$a" ) 2>/dev/null || { echo "crss: $a: bad env file, skipped" >&2; continue; }
-        load "$a"; [ -z "$DIR" ] || [ ! -f "$DIR/HANDOFF.md" ] || set -- "${@:1:i-1}" "$DIR/HANDOFF.md" "${@:i+1}"
-      done
-    fi
+     # handoff show: a session name, before or after --section S, stands for the HANDOFF.md in its folder
+     if [ "$c" = handoff ]; then
+       roots=""
+       for ((i = 2; i <= $#; i++)); do
+         a=${!i}
+         if [ "$a" = --section ]; then i=$((i + 1)); continue; fi
+         if [ -f "$a" ] || ! valid_name "$a" || ! env_ok "$a"; then continue; fi
+         ( load "$a" ) 2>/dev/null || { echo "crss: $a: bad env file, skipped" >&2; continue; }
+         load "$a"; [ -z "$DIR" ] || [ ! -f "$DIR/HANDOFF.md" ] || { roots="$roots:$DIR"; set -- "${@:1:i-1}" "$DIR/HANDOFF.md" "${@:i+1}"; }
+       done
+       [ -z "$roots" ] || export CRSS_LEDGER_ROOTS="${CRSS_LEDGER_ROOTS:+$CRSS_LEDGER_ROOTS}$roots"
+     fi
     CRSS_CONFIG=$cfg; export "${!CRSS_@}" "${!SWARM_@}" # settings made in crss.env reach the helper too
     exec python3 "$lhp" "$c" "$@"
     ;;
