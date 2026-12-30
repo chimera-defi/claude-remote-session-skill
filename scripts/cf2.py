@@ -80,15 +80,22 @@ def main(argv):
             path = "NOW.md"
     path = os.path.expanduser(path)
     try:
-        st = os.stat(path)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except OSError as e:
         print(f"cf2: cannot read {path}: {e.strerror or e}", file=sys.stderr)
         return 1
+    try:
+        st = os.fstat(fd)
+    except OSError as e:
+        os.close(fd)
+        print(f"cf2: cannot read {path}: {e.strerror or e}", file=sys.stderr)
+        return 1
     if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
         print(f"cf2: not a regular file: {path}", file=sys.stderr)
         return 1
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
     except MemoryError:
         print(f"cf2: {path} is too large to read", file=sys.stderr)
