@@ -33,6 +33,8 @@ crss term [--run] [--cwd DIR] [--title T] [CMD...]   open a shell for the person
 crss term --close NAME            close it
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME [--key K] [--now] (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
+                                  NAME may be a title, a registry old name or an older dated name (x-1214 -> the one live x-1226)
+crss resolve NAME                 print the live session NAME means (the same rules); exit 2 if none or several
                                   a session's routine message to a mailbox the watcher carries is held instead: left unread on the bus for the watcher's
                                   next wake ("held", 0). --now or CRSS_SEND_NOW=1 pastes; so do slash commands, BLOCKER/QUESTION/"?" and kickoffs
                                   --key: safe to retry until 0, even after a kill; one key is pasted once per session
@@ -85,6 +87,26 @@ nosess_hint() { # " (did you mean: NAME?)": sessions that start with the typed n
     [[ $p == "$stem" || -z $out ]] || break
   done
   [ -z "$out" ] || printf ' (did you mean:%s?)' "$out"
+}
+resolve_name() { # NAME: the live session a seat name, registry old name, title or older dated name means; exit 1 if none or several
+  local n=$1 s stem hit=() re='^(.*)-[0-9]{4}[a-z]?$'
+  if valid_name "$n"; then
+    ! has_tmux "$n" || { echo "$n"; return 0; }
+    s=$(mailbox_successor "$n" || true)
+    if [ -n "$s" ] && valid_name "$s" && has_tmux "$s"; then echo "$s"; return 0; fi
+  fi
+  mapfile -t hit < <(cmd_ls --json 2>/dev/null | jq -r --arg n "$n" '.[] | select(.name != "-" and .status != "down" and (.title | ascii_downcase) == ($n | ascii_downcase)) | .name')
+  if [ ${#hit[@]} -ne 1 ]; then # an older dated name (x-1214, or bare x) means the one live x-MMDD
+    valid_name "$n" || return 1
+    stem=$n; [[ ! $n =~ $re ]] || stem=${BASH_REMATCH[1]}
+    mapfile -t hit < <(tm list-sessions -F '#S' 2>/dev/null | sed -n 's/^ah_//p' | grep -xE "$stem(-[0-9]{4}[a-z]?)?")
+    [ ${#hit[@]} -eq 1 ] || return 1
+  fi
+  echo "${hit[0]}"
+}
+cmd_resolve() { # NAME: print the live session it means
+  [ $# -eq 1 ] || die "usage: crss resolve NAME"
+  resolve_name "$1" || { echo "crss: no such session: $1$(nosess_hint "$1")" >&2; return 2; }
 }
 pin_note() { # NAME: "pinned by WHO ..." when a pin covers it, else 1. A pin file that cannot be read covers every name
   local p who at why
@@ -1130,12 +1152,10 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
   if [ -n "$f" ]; then cat -- "$f" >"$tmp" || { echo "crss: cannot read $f" >&2; return 2; }; else printf '%s' "$*" >"$tmp"; fi
   [ -s "$tmp" ] || { echo "crss: empty message; nothing sent" >&2; return 2; }
-  if valid_name "$n" && { ! known "$n" 2>/dev/null || ! has_tmux "$n"; }; then
-    s=$(mailbox_successor "$n" || true)
-    if [ -n "$s" ] && known "$s" 2>/dev/null && has_tmux "$s"; then
-      echo "crss: $n is retired, sent to $s" >&2
-      n=$s
-    fi
+  if { ! valid_name "$n" || ! has_tmux "$n"; } && s=$(resolve_name "$n"); then
+    if [ "$s" = "$(mailbox_successor "$n" || true)" ]; then echo "crss: $n is retired, sent to $s" >&2
+    else echo "crss: $n is $s now, sent there" >&2; fi
+    n=$s
   fi
   known "$n" || { bus_mirror "$n" "$tmp" "$f"; return 2; }
   if [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\tdelivered\t'* ]]; then
@@ -1680,6 +1700,7 @@ case $c in
   term) cmd_term "$@" ;;
   wait) cmd_wait "$@" ;;
   send) cmd_send "$@" ;;
+  resolve) cmd_resolve "$@" ;;
   restart) cmd_restart "$@" ;;
   reap) cmd_reap "$@" ;;
   gc) cmd_gc "$@" ;;
