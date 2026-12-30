@@ -58,6 +58,8 @@ def sub(j, key):
 def records():
     """(pid, record) of every session record whose process runs."""
     for name in listdir(SESSIONS):
+        if not os.path.isfile(f"{SESSIONS}/{name}"):
+            continue
         try:
             with open(f"{SESSIONS}/{name}", errors="replace") as fh:
                 j = obj(fh.read())
@@ -107,6 +109,8 @@ def tail(path, n=400):
     """The last n lines as bytes; a last line still being written counts as one."""
     parts, seen = [], 0
     try:
+        if not os.path.isfile(path):
+            return []
         with open(path, "rb") as fh:
             pos = fh.seek(0, 2)
             while pos > 0 and seen <= n:
@@ -167,6 +171,8 @@ def cmd_title(path):
 def cmd_ended(path):
     lines = tail(path, 200)
     # a half-written last line would be skipped and an older message read: not known to be over
+    if not os.path.isfile(path):
+        return 1
     with open(path, "rb") as fh:
         if fh.seek(0, 2):
             fh.seek(-1, 2)
@@ -304,6 +310,9 @@ def cmd_trust(folder):
             keys.add(root)
     for _ in range(6):
         try:
+            if os.path.exists(path) and not os.path.isfile(path):
+                time.sleep(0.5)
+                continue
             with open(path) as fh:
                 j = json.load(fh)
             projs = j.setdefault("projects", {})
