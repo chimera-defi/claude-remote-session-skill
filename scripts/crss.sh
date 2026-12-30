@@ -1509,6 +1509,7 @@ cmd_reap() {
   [ -n "$n" ] || die "reap: usage: crss reap NAME|PATH [--force] [--unpin] [--why TEXT]"
   if [[ $n == /* ]]; then reap_path "$n" || true; return 0; fi
   if swarm_only "$n"; then swarm_cli reap "$n" --why "$why"; return; fi
+  need "$n"
   ( load "$n" ) 2>/dev/null || die "$n: bad env file, nothing reaped"
   load "$n"
   if [ -z "$unpin" ] && p=$(pin_note "$n"); then die "$n: not reaped: $p, or crss reap $n --unpin"; fi # --force does not skip it
