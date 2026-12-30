@@ -804,6 +804,7 @@ cmd_term() {
   echo "$n"; echo "$h"
   [ -n "${CRSS_TERM_PUSH:-}" ] || return 0
   read -ra scope <<<"$CRSS_TERM_PUSH"
+  [ ${#scope[@]} -gt 0 ] || { echo "crss: term: $n is open, but the push command is empty" >&2; return 1; }
   "${scope[@]}" "$n" "${title:-${cmd:-$n}}" "$h" >/dev/null || { echo "crss: term: $n is open, but ${scope[0]} did not send it" >&2; return 1; }
 }
 # settled: tmux gone, a dialog open, or idle (or parked) on two polls in a row with the brief sent (its transcript exists)
