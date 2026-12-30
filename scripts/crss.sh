@@ -761,6 +761,7 @@ cmd_peek() { # exit 2 when there is no such session
   [[ $k =~ ^[0-9]{1,7}$ ]] || { echo "crss: peek: LINES must be a non-negative number" >&2; return 2; }
   if swarm_only "$n"; then swarm_cli peek "$@"; return; fi
   known "$n" || return 2
+  if [ -f "$(envf "$n")" ] && ! ( load "$n" ) 2>/dev/null; then die "$n: bad env file"; fi
   if has_tmux "$n"; then st=$(status_of "$n"); st=${st:-?}; fi
   t=$(title_of "$n"); echo "$n $(flat "$st") $(flat "${t:--}")"
   # -e keeps the colours, which tell Claude's suggested reply (dim) from something typed
