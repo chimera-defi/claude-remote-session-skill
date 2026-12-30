@@ -7,7 +7,7 @@ set -uo pipefail
 unset CRSS_SEND_NOW CRSS_NO_BUS_MIRROR CRSS_MAILBOX_OWNERS
 export CRSS_MAILBOX_PAUSED=$T/paused CRSS_NO_PRECOMPACT=1
 reg=$HOME/.config/agent-host/mailbox-owners.json
-printf '%s\n' '{"ignore":["*crypto*"],"mailboxes":[{"mailbox":"a1","owner_session_prefix":"ah_a1"},{"mailbox":"c-crypto","owner_session_prefix":"ah_a1"},{"mailbox":"rl","owner_session_prefix":"ah_a1","relay":{"kinds":["alert"]}},{"mailbox":"fb","owner_session_prefix":"ah_desk","fallback_session_prefix":"ah_a1"}]}' >"$reg"
+printf '%s\n' '{"ignore":["*crypto*"],"mailboxes":[{"mailbox":"a1","owner_session_prefix":"ah_a1"},{"mailbox":"c-crypto","owner_session_prefix":"ah_a1"},{"mailbox":"rl","owner_session_prefix":"ah_a1","relay":{"kinds":["alert"]}}]}' >"$reg"
 got() { grep -cxF "\"$1\"" "$FAKE_LOG"; }
 rows() { grep -c "^BUS|$1|" "$BUSLOG"; }
 s() { CLAUDE_CODE_SESSION_ID=sender "$C" send "$@" 2>&1; }
@@ -18,7 +18,7 @@ idle a1; : >"$BUSLOG"
 
 out=$(s a1 routine-one); rc=$?
 check "routine send is held" [ "$rc/$out/$(got routine-one)" = "0/held: goes with the next wake/0" ]
-check "held: one unread row with the full text and sender" [ "$(cat "$BUSLOG")" = "BUS|post|a1|routine-one|note|orch" ]
+check "held: one unread row with the full text and sender" [ "$(cat "$BUSLOG")" = "BUS|post|a1|direct: routine-one|note|orch" ]
 
 n=0
 for m in "BLOCKER: x" "QUESTION: y" "ready? " "/localx"; do
@@ -28,8 +28,10 @@ done
 idle a1; out=$(s a1 --now now-flag); idle a1; check "--now pastes" [ "$(got now-flag)" = 1 ]
 out=$(CRSS_SEND_NOW=1 s a1 now-env); idle a1; check "CRSS_SEND_NOW=1 pastes" [ "$(got now-env)" = 1 ]
 out=$("$C" send a1 from-timer 2>&1); idle a1; check "a sender with no session (timer, operator) pastes" [ "$(got from-timer)" = 1 ]
-out=$(BUS_SENDER=a1 s a1 from-wake-session); idle a1; check "the woken session's own send pastes" [ "$(got from-wake-session)" = 1 ]
 
+: >"$BUSLOG"; for _ in $(seq 2000); do printf 'word '; done >"$T/long"; echo end >>"$T/long"
+out=$(s a1 --file "$T/long")
+check "each part of a long held row is marked direct" [ "$(rows post)/$(grep -c "^BUS|post|a1|direct: .*part [1-3]/3 " "$BUSLOG")/$(rows ack)" = 3/3/0 ]
 : >"$BUSLOG"; printf 'password=example-value\n' >"$T/secret"
 out=$(s a1 --file "$T/secret"); check "a body the mirror withholds is pasted, not held" [ "$out" = "${out#*held}" ]
 idle a1; : >"$T/paused"; mkdir -p "$T/p"; CRSS_MAILBOX_PAUSED=$T/p; : >"$T/p/a1"

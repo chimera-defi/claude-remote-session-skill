@@ -1045,7 +1045,7 @@ bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
 # The mailbox watcher delivers an owner's unread bus rows in one message, so a routine send from a session (or a
 # swarm notice, whose caller posted the row) waits there as the unacked mirror row instead of waking NAME now.
 routine() { # NAME MESSAGE-FILE SESSION-ID [--file PATH]: true when the watcher can carry this message
-  local t p f=${CRSS_MAILBOX_OWNERS:-$HOME/.config/agent-host/mailbox-owners.json} own back s wake='' me
+  local t p f=${CRSS_MAILBOX_OWNERS:-$HOME/.config/agent-host/mailbox-owners.json}
   [ -n "${CLAUDE_CODE_SESSION_ID:-}${CRSS_NO_BUS_MIRROR:-}" ] || return 1 # a timer or the operator's terminal
   [[ ${4##*/} != mailbox-watch-* ]] && ! watcher_send || return 1
   t=$(<"$2"); t=${t%"${t##*[![:space:]]}"}
@@ -1056,17 +1056,7 @@ routine() { # NAME MESSAGE-FILE SESSION-ID [--file PATH]: true when the watcher 
     [[ $1 != $p ]] || return 1
   done < <(jq -r '.ignore[]?' "$f" 2>/dev/null)
   # a relay entry is woken for a few kinds only, a note not among them
-  IFS=$'\t' read -r own back < <(jq -r --arg n "$1" 'first(.mailboxes[]? | select(type == "object" and .mailbox == $n and (has("relay") | not)))
-    | [.owner_session_prefix // "-", .fallback_session_prefix // "-"] | @tsv' "$f" 2>/dev/null) || return 1
-  for p in "${own#ah_}" "${back#ah_}"; do
-    [ "$p" != - ] && [ -n "$p" ] || continue
-    while IFS= read -r s; do [[ $s != "ah_$p"* ]] || wake=$p; done < <(tm list-sessions -F '#S' 2>/dev/null)
-    [ -z "$wake" ] || break
-  done
-  [ -n "$wake" ] || return 1
-  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] || return 0
-  me=$(session_name "${BUS_SENDER:-${CRSS_NAME:-$(caller)}}")
-  [[ $me != "$wake"* ]] # the session the wake goes to (a desk passing mail on) would get its own message back
+  jq -e --arg n "$1" 'any(.mailboxes[]?; type == "object" and .mailbox == $n and (has("relay") | not))' "$f" >/dev/null 2>&1
 }
 
 hold() { # NAME MESSAGE-FILE [--file PATH]: caller holds paste_lock; 1 when no unacked row could be left
