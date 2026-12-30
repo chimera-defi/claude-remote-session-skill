@@ -36,7 +36,7 @@ mkdir -p "$T/pw/bin" "$T/pw/st"
 printf '#!/bin/sh\necho "[]"\n' >"$T/pw/bin/gh"; chmod +x "$T/pw/bin/gh"
 pw() { PATH="$T/pw/bin:$PATH" PR_WATCH_STATE="$1" PR_WATCH_DIGEST_CMD=true PR_WATCH_NOTIFY=true python3 "$ROOT/scripts/pr-watch.py"; }
 i=0
-for state in '[]' '"str"' '{"_deploy":"x"}' '{"_pending":"x"}' '{"o/r#1":"bad"}'; do
+for state in '[]' '"str"' '{"_deploy":"x"}' '{"_pending":"x"}' '{"o/r#1":"bad"}' '{"../evil#1":{"title":"t","checks":"none","review":"none"}}' '{"_deploy":{"../evil#1":{"sha":"abc","title":"t","wf":1,"seen":0,"t":0}}}'; do
   i=$((i + 1)); f="$T/pw/st/bad$i.json"; printf '%s' "$state" >"$f"; cp "$f" "$T/pw/st/before$i"
   out=$(pw "$f" 2>&1); rc=$?
   chkrc "pr-watch malformed state $state" "$rc" 1
