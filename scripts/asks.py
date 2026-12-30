@@ -527,10 +527,10 @@ def write_roots(meta, out, to_ledger, name):
     if name != REPEATS:
         return roots
     home = Path(os.path.expanduser("~"))
-    roots.append(home)
     if os.environ.get("CRSS_REPEATS"):
         roots.append(os.environ["CRSS_REPEATS"])
-    crss_home = Path(os.environ.get("CRSS_HOME") or f"{os.environ.get('XDG_CONFIG_HOME') or home}/.config/crss")
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    crss_home = Path(os.environ.get("CRSS_HOME") or ((Path(xdg) if xdg else home / ".config") / "crss"))
     roots.append(crss_home)
     folder = meta.get("repeats_folder") or (Path(meta["source_path:REPEATS"]).parent
                                            if "source_path:REPEATS" in meta else None)
