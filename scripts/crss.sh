@@ -98,7 +98,7 @@ resolve_name() { # NAME: the live session a seat name, registry old name, title 
   mapfile -t hit < <(cmd_ls --json 2>/dev/null | jq -r --arg n "$n" '.[] | select(.name != "-" and .status != "down" and (.title | ascii_downcase) == ($n | ascii_downcase)) | .name')
   if [ ${#hit[@]} -ne 1 ]; then # an older dated name (x-1214, or bare x) means the one live x-MMDD
     valid_name "$n" || return 1
-    ! env_ok "$n" || grep -qs '^REAPED=' "$(envf "$n")" || return 1 # a session that is only down keeps its mail
+    if env_ok "$n" && ! grep -qs '^REAPED=' "$(envf "$n")"; then return 1; fi # a session that is only down keeps its mail
     stem=$n d=''; [[ ! $n =~ $re ]] || { stem=${BASH_REMATCH[1]}; d=${BASH_REMATCH[2]}; }
     mapfile -t hit < <(tm list-sessions -F '#S' 2>/dev/null | sed -n 's/^ah_//p' | grep -xE "$stem(-[0-9]{4}[a-z]?)?")
     [ ${#hit[@]} -eq 1 ] || return 1
