@@ -90,6 +90,7 @@ def table_rows(text):
     for n, line in enumerate(text.splitlines(), 1):
         s = line.strip()
         if not s or s.startswith("#"):
+            header = None
             continue
         if s.startswith("|"):
             cells = split_row(s)
