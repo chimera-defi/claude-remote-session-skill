@@ -46,7 +46,12 @@ def resolve(base, live):
     def key(n):
         parts = n[len(base) + 1 :].split("-")
         token = next((t for t in parts if mmdd.fullmatch(t)), None)
-        order = tuple((1, int(t)) if t.isdigit() else (0, t) for t in parts)
+        def _num(t):
+            try:
+                return int(t)
+            except ValueError:
+                return None
+        order = tuple((1, n) if (n := _num(t)) is not None else (0, t) for t in parts)
         if token is None:
             return False, 0, order
         doy = offsets[int(token[:2]) - 1] + int(token[2:]) - 1
