@@ -16,7 +16,7 @@ audit tools (`scripts/rook-report.py`, `scripts/workspace-audit.py`, `scripts/pr
 ```bash
 crss spawn my-lane ~/workspace/my-repo --model sonnet --worktree --brief brief.md
 crss spawn sw1 ~/workspace/my-repo --via-swarm --brief brief.md   # queue a swarm brief instead of a session
-crss send my-lane --file next-task.md     # delivered | queued (exit 0), UNVERIFIED (1), refused (2)
+crss send my-lane --file next-task.md     # delivered | queued | held (exit 0), UNVERIFIED (1), refused (2); --now pastes at once
 crss ls                                   # name, status, version, conversation id, folder, title
 crss wait my-lane                         # until it is idle or parked; crss peek my-lane shows its screen
 crss restart --all --wait-idle            # onto a new claude binary, same conversations

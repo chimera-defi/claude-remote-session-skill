@@ -49,6 +49,7 @@ def summaries(header, body):
 
 
 def mirror(name, outcome, body, sender, registered=False, path="", via="crss send"):
+    held = outcome == "held"
     if via == "crss send" and outcome == "queued":
         outcome_note = "delivered"  # history counts delivered mirrors by this note
     else:
@@ -64,11 +65,14 @@ def mirror(name, outcome, body, sender, registered=False, path="", via="crss sen
                               stderr=subprocess.DEVNULL, check=True).stdout
 
     recipient = name if registered else "audit"
-    header = "" if registered else f"to={name} outcome={outcome} "
+    # "direct: " tells the watcher to hand a held row to the session of the mailbox's name, not to its desk
+    header = ("direct: " if held else "") if registered else f"to={name} outcome={outcome} "
     if path:
         path = os.path.realpath(path)
     if SECRET.search(body) or SECRET.search(path):
         body = "body withheld"
+        if held:
+            return None  # nothing to hold: the caller pastes the text itself
     elif path:
         if len(header) + len(path) < 3900:
             header += path + ": "
