@@ -25,6 +25,7 @@ CRSS_TERM_HOST='me@box; id' term true; check "a CRSS_TERM_HOST with shell metach
 printf '#!/bin/sh\nfor a; do printf "%%s|" "$a"; done >%s\n' "$T/pushed" >"$T/push"; chmod +x "$T/push"
 CRSS_TERM_PUSH="$T/push --x" term --title "Log in" true; check "the push command gets NAME, title, ssh line" [ "$(<"$T/pushed")" = '--x|term-4|Log in|ssh -t me@box tmux attach -t ah_term-4|' ]
 CRSS_TERM_PUSH=false term true; check "a failed push: exit 1, says the shell is open" bash -c '[ "$1" = 1 ] && grep -qF "term-5 is open" <<<"$2"' _ "$rc" "$out"
+CRSS_TERM_PUSH=' ' term true; check "a whitespace-only push: exit 1, says the shell is open, runs no command named for the shell" bash -c '[ "$1" = 1 ] && grep -qF "term-6 is open, but the push command is empty" <<<"$2" && ! grep -qF "unbound variable" <<<"$2" && ! grep -qF "command not found" <<<"$2"' _ "$rc" "$out"
 term --close term-1; check "--close closes it" bash -c '[ "$1" = 0 ] && ! tmux -L "$2" has-session -t =ah_term-1 2>/dev/null' _ "$rc" "$SOCK"
 tmux -L "$SOCK" new-session -d -s ah_other 'sleep 600'
 term --close other; check "--close leaves other sessions alone" bash -c '[ "$1" = 1 ] && tmux -L "$2" has-session -t =ah_other' _ "$rc" "$SOCK"
