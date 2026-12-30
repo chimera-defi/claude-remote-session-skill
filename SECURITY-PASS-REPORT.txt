@@ -1,0 +1,51 @@
+claude-remote-session-skill — security pass report
+Branch: lane/sec-claude-remote-session-skill-t123001-swarm (HEAD = main = 9aaea95, no remote/origin/main in this checkout)
+
+Scope reviewed (changed files only, per brief):
+  scripts/crss.sh, scripts/cf2.py, scripts/reap-idle-report.sh, scripts/install.sh,
+  hooks/git/dispatch, hooks/git/strip-session-links.py, hooks/guards/swarm-status-hint.py,
+  evals/session/cases.py (test data), plus tests/test-security-pass.sh,
+  tests/test-crss-term.sh, tests/test-reap-idle-report.sh, tests/test-install.sh,
+  tests/test-git-hook.sh, README.md, CLAUDE.md.
+Removed since last pass (not present): hooks/guards/{commit-trailer,pattern-kill,private-repo}-guard.py,
+tests/test-guards.sh, tests/test-guards-speed.sh (commit bb901a2).
+
+Finding: no security flaw reproduces; nothing fixed, nothing added.
+
+Categories checked: secrets, files, shell commands, network input, permissions.
+Result per file:
+
+- scripts/crss.sh — term host validated as user@host before the ssh line (874cb93); reap_path refuses
+  non-linked-worktree, locked, dirty, or unpushed heads and archives ignored files via tar -T + ln -T
+  (no overwrite); state files are regular-only, symlinks never sourced/edited, edited under flock, written
+  with umask 077 and %q quoting; send --file uses readable_file (no FIFO/socket/device) plus mktemp; no eval
+  anywhere — unquoted $CRSS_TMUX/$CRSS_CLAUDE are intentional argv word-splitting ("may carry words").
+- scripts/cf2.py — refuses non-regular --file/CF2_NOW before opening (222b33c); expands ~ first (7660f99);
+  --limit is ASCII digits only (99526b1). Read-only; path is operator-supplied via env.
+- scripts/reap-idle-report.sh — slug maps every non-alnum to '-' (af290ff); crss ls --json bounded and
+  schema-validated (d466da5); REAP_IDLE_HOURS=08 read as decimal (a8d5fdc); PENDING/BLOCKED/TODO/WAITING
+  asks kept (e28e93b). Read-only, never reaps.
+- scripts/install.sh — refuses FIFO/special-file targets before reading (2b40925); --apply requires HEAD ==
+  origin/main and a clean tree; live-patch guards are detected and refused, never silently overwritten.
+- hooks/git/dispatch + hooks/git/strip-session-links.py — commit-msg link/trailer stripping never blocks a
+  commit, errors swallowed, -ef self-check prevents hook loops (ea255b2).
+- hooks/guards/swarm-status-hint.py — marker home only from absolute XDG_STATE_HOME, O_NOFOLLOW dir open,
+  O_EXCL marker create, modes 0o700/0o600 (b6d262d, 5b41bcb, 30d6d36). Adds context only, never blocks.
+- evals/session/cases.py — fabricated eval data only; no product code paths.
+
+Tests run — all PASS:
+  bash tests/test-security-pass.sh
+  bash tests/test-reap-idle-report.sh
+  bash tests/test-git-hook.sh
+  bash tests/test-install.sh
+  shellcheck -S warning scripts/*.sh tests/*.sh  (clean on all changed shell scripts)
+
+Note: test-install.sh prints "fatal: bad revision 'origin/main'" because this checkout has no remote;
+that is the origin/main refusal behaving fail-closed, not a test failure (it exits 0).
+
+Not run (per AGENTS.md full suites never run on this host):
+  for t in tests/test-*.sh; do bash "$t"; done
+  CRSS_LEAK_DENYLIST=... bash tests/test-no-host-leaks.sh (no overlay configured)
+
+Hardening commit shas already in HEAD (not redone): 874cb93, 7660f99, 99526b1, 222b33c, af290ff,
+d466da5, a8d5fdc, e28e93b, 2b40925, ea255b2, b6d262d, 5b41bcb, 30d6d36, bb901a2.
