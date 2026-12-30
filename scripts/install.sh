@@ -51,12 +51,13 @@ one() {  # source target mode
   local src=$1 dst=$2 mode=$3 name=${2##*/} curmode=''
   refuse_target "$dst" install
   if [[ -e $dst || -L $dst ]]; then
-    curmode=$(stat -c %a -- "$dst" 2>/dev/null || true)
+    curmode=''
+    if [[ ! -L $dst ]]; then curmode=$(stat -c %a -- "$dst" 2>/dev/null || true); fi
     if [[ ! -L $dst && -f $dst && $curmode == "$mode" ]] && cmp -s -- "$src" "$dst"; then
       printf 'same %s\n' "$name"; return
     fi
     printf 'UPDATE %s\n' "$name"
-    diff -u -- "$dst" "$src" || true
+    [[ -L $dst ]] || diff -u -- "$dst" "$src" || true
   else
     printf 'NEW %s\n' "$name"
   fi
@@ -70,26 +71,28 @@ one() {  # source target mode
 }
 # A live hook is replaced only when its content is a version this repo had; anything else is somebody's own patch.
 checked() {  # source target label repo-path...
-  local f=$1 dst=$2 label=$3 past bk base verb=UPDATE
+  local f=$1 dst=$2 label=$3 past bk base verb=UPDATE live_mode
   shift 3
   refuse_target "$dst" install
-  if cmp -s -- "$f" "$dst"; then printf 'same %s\n' "$label"; return; fi
+  if [[ ! -L $dst ]] && cmp -s -- "$f" "$dst"; then printf 'same %s\n' "$label"; return; fi
   bk=${CRSS_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/crss}/guards-backup/$stamp
   (( ! apply )) || verb=UPDATED
   base=$(git -C "$ROOT" rev-parse -q --verify origin/main) || base=HEAD
   past=$(git -C "$ROOT" rev-list --objects "$base" -- "$@")
   if ! grep -q "^$(git hash-object --no-filters -- "$dst") " <<<"$past"; then
-    printf 'LIVE-PATCH %s\n' "$label"; diff -u -- "$dst" "$f" || true; guards_refused=1; return
+    printf 'LIVE-PATCH %s\n' "$label"; [[ -L $dst ]] || diff -u -- "$dst" "$f" || true; guards_refused=1; return
   fi
   printf '%s %s (backup %s)\n' "$verb" "$label" "$bk/${dst##*/}"
-  diff -u -- "$dst" "$f" || true
+  [[ -L $dst ]] || diff -u -- "$dst" "$f" || true
   differs=1
   if (( apply )); then
-    mkdir -p -- "$bk"; install -m "$(stat -Lc %a -- "$dst")" -- "$f" "$dst.new.$$"
+    mkdir -p -- "$bk"; live_mode=$(stat -Lc %a -- "$dst" 2>/dev/null || true)
+    if [[ -L $dst ]]; then live_mode=$(stat -c %a -- "$f"); fi
+    install -m "$live_mode" -- "$f" "$dst.new.$$"
     # the backup is the live file itself where a hard link works, so an edit saved during this run is in it;
-    # the rename means no session ever runs a half-written guard
-    ln -L -- "$dst" "$bk/${dst##*/}" 2>/dev/null || cp -p -- "$dst" "$bk/${dst##*/}"
-    mv -f -- "$dst.new.$$" "$dst"
+    # the rename means no session ever runs a half-written guard; a symlink target is never linked or read
+    if [[ -L $dst ]]; then cp -P -- "$dst" "$bk/${dst##*/}"; else ln -L -- "$dst" "$bk/${dst##*/}" 2>/dev/null || cp -p -- "$dst" "$bk/${dst##*/}"; fi
+    mv -fT -- "$dst.new.$$" "$dst"
   fi
 }
 guards() {
