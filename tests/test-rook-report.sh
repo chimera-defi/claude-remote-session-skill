@@ -96,7 +96,7 @@ out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z run all) || { echo "FAIL exit: $out"; ex
 for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +approved +3d' 'other-x-1 +no remote' 'total: 0 of 1 git' 'TIMERCOST' 'sterling-a-1 .*opus-5-5' 'other-x-1 .*sonnet-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
   grep -Eq "$w" <<<"$out" || { echo "FAIL missing: $w"; fail=1; }
 done
-# messages: whoowns --dups 24 summary with per-session recipient counts, topics truncated to the first three
+# messages: whoowns --dups 24 summary with per-session recipient counts, every duplicate topic listed
 MOUT=$(run messages); MRC=$?
 [ "$MRC" = 0 ] || { echo "FAIL messages exit $MRC"; fail=1; }
 grep -q '4 topics to 2+ sessions' <<<"$MOUT" || { echo "FAIL no summary"; fail=1; }
@@ -104,7 +104,7 @@ grep -q 'to=mail-b:2, to=mail-d:2, to=mail-e:2, to=mail-a:1, to=mail-c:1' <<<"$M
 grep -q 'zebra quota rebase urgent fix' <<<"$MOUT" || { echo "FAIL first topic missing"; fail=1; }
 grep -q 'quota rebase please again' <<<"$MOUT" || { echo "FAIL second topic missing"; fail=1; }
 grep -q 'lunch menu soup salad pick' <<<"$MOUT" || { echo "FAIL third topic missing"; fail=1; }
-grep -q 'fourth topic never shown' <<<"$MOUT" && { echo "FAIL fourth topic shown"; fail=1; }
+grep -q 'fourth topic never shown' <<<"$MOUT" || { echo "FAIL fourth topic missing"; fail=1; }
 grep -q '## MESSAGES' <<<"$MOUT" || { echo "FAIL no messages header"; fail=1; }
 grep -q 'done ask' <<<"$out" && { echo "FAIL closed row listed"; fail=1; }
 grep -q 'done thing' <<<"$out" && { echo "FAIL checked todo listed"; fail=1; }

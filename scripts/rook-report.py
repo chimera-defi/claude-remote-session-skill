@@ -473,7 +473,7 @@ def sec_messages():
     raw = sh("whoowns", "--dups", "24")
     if down("MESSAGES", "whoowns"): return
     print("## MESSAGES  (24h duplicate messages; whoowns --dups 24)")
-    for ln in raw.splitlines()[:4]:
+    for ln in raw.splitlines():
         print(f"  {ln}")
     print()
 
