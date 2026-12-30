@@ -36,6 +36,30 @@ def shell_cmd(p):
     return command(args)
 
 
+def quoted(text):
+    """(start, end) of each quoted span as bash reads it; an unterminated quote runs to the end."""
+    out, i, n, q, s = [], 0, len(text), None, 0
+    while i < n:
+        c = text[i]
+        if q:
+            if q == '"' and c == "\\":
+                i += 2
+                continue
+            if c == q:
+                out.append((s, i + 1))
+                q = None
+            i += 1
+        elif c == "\\":
+            i += 2
+        else:
+            if c in "'\"":
+                q, s = c, i
+            i += 1
+    if q is not None:
+        out.append((s, n))
+    return out
+
+
 def drop_heredocs(cmd):
     """The command without the heredoc bodies that nothing in their segment can execute."""
     lines = cmd.split("\n")
@@ -48,7 +72,10 @@ def drop_heredocs(cmd):
         # separators inside quotes do not end a segment
         masked = QUOTED.sub(lambda m: "_" * len(m[0]), text)
         head = text + "\n" if "'" in masked or '"' in masked else ""
+        spans = quoted(text)
         for h in HEREDOC.finditer(line):
+            if any(a <= len(text) - len(line) + h.start() < b for a, b in spans):
+                continue
             quote, word = h.groups()
             if last.get(word, -1) < n:
                 continue
