@@ -33,7 +33,7 @@ crss term [--run] [--cwd DIR] [--title T] [CMD...]   open a shell for the person
 crss term --close NAME            close it
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
 crss send NAME [--key K] [--now] (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
-                                  a session's routine message to a watched mailbox is held instead: left unread on the bus for the watcher's
+                                  a session's routine message to a mailbox the watcher carries is held instead: left unread on the bus for the watcher's
                                   next wake ("held", 0). --now or CRSS_SEND_NOW=1 pastes; so do slash commands, BLOCKER/QUESTION/"?" and kickoffs
                                   --key: safe to retry until 0, even after a kill; one key is pasted once per session
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
@@ -1047,6 +1047,7 @@ bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
 # swarm notice, whose caller posted the row) waits there as the unacked mirror row instead of waking NAME now.
 routine() { # NAME MESSAGE-FILE SESSION-ID [--file PATH]: true when the watcher can carry this message
   local t p f=${CRSS_MAILBOX_OWNERS:-$HOME/.config/agent-host/mailbox-owners.json}
+  local c=${CRSS_MAILBOX_CURSORS:-$HOME/.local/state/agent-host-mailbox-watch/cursors.json}
   [ -n "${CLAUDE_CODE_SESSION_ID:-}${CRSS_NO_BUS_MIRROR:-}" ] || return 1 # a timer or the operator's terminal
   [[ ${4##*/} != mailbox-watch-* ]] && ! watcher_send || return 1
   t=$(<"$2"); t=${t%"${t##*[![:space:]]}"}
@@ -1057,8 +1058,12 @@ routine() { # NAME MESSAGE-FILE SESSION-ID [--file PATH]: true when the watcher 
   while IFS= read -r p; do # shellcheck disable=SC2053 # p is a pattern
     [[ $1 != $p ]] || return 1
   done < <(jq -r '.ignore[]?' "$f" 2>/dev/null)
-  # a relay entry is woken for a few kinds only, a note not among them
-  jq -e --arg n "$1" 'any(.mailboxes[]?; type == "object" and .mailbox == $n and (has("relay") | not))' "$f" >/dev/null 2>&1
+  if mailbox_registered "$1"; then # a relay entry is woken for a few kinds only, a note not among them
+    jq -e --arg n "$1" 'any(.mailboxes[]?; type == "object" and .mailbox == $n and (has("relay") | not))' "$f" >/dev/null 2>&1
+  else # the watcher also carries the sessions it took on itself, while the registry has its "unregistered" template
+    jq -e --arg n "$1" --slurpfile r "$f" '$r[0].unregistered and ($r[0].aliases[$n]? | not) and any(.implicit[]?; . == $n)
+      and .mailboxes[$n].implicit_session == "ah_" + $n' "$c" >/dev/null 2>&1
+  fi
 }
 
 hold() { # NAME MESSAGE-FILE [--file PATH]: caller holds paste_lock; 1 when no unacked row could be left
