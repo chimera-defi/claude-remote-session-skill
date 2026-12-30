@@ -17,7 +17,7 @@ kind report). Flags go first; a failed flag leaves state unwritten and resends n
 written; a failed digest, and lines cut off by DIGEST_MAX (line boundary, "+N more" appended), are carried in state key
 `_pending` and sent first on the next run (over PENDING_MAX the oldest become one "+N older dropped" line). Send commands time out after 60 s.
 """
-import fcntl, json, math, os, re, shlex, signal, subprocess, sys, tempfile, time
+import fcntl, json, math, os, re, shlex, signal, stat, subprocess, sys, tempfile, time
 
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
@@ -193,6 +193,8 @@ def deploy_check(dep, flags, cache):
             if not isinstance(runs, list) or (runs and (not isinstance(runs[0], dict) or not isinstance(runs[0].get("headSha"), str))):
                 raise ValueError("run list is malformed")
             head = runs[0]["headSha"] if runs else ""
+            if head and not re.fullmatch(r"[0-9a-fA-F]{7,40}", head):
+                raise ValueError("run headSha is not a commit sha")
         except (RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as err:
             unavailable += 1
             print(f"pr-watch: UNAVAILABLE: deploy run lookup for {ref}: {err}", file=sys.stderr)
@@ -219,6 +221,16 @@ def open_asks(ref):
         raise ValueError("ref is not a valid repo#number")
     repo, _, n = ref.rpartition("#")
     if not ASKS or not os.path.exists(ASKS): return []
+    try:
+        afd = os.open(ASKS, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except OSError as e:
+        raise ValueError(f"asks table cannot be read: {e.strerror or e}")
+    try:
+        ast = os.fstat(afd)
+    except OSError as e:
+        os.close(afd); raise ValueError(f"asks table cannot be read: {e.strerror or e}")
+    if not stat.S_ISREG(ast.st_mode):
+        os.close(afd); raise ValueError("asks table is not a regular file")
     short = repo.rpartition("/")[2]
     pat = re.compile(rf"\bPR ?#?{re.escape(n)}\b|(?<![\w/])#{re.escape(n)}\b|/pull/{re.escape(n)}\b")
     unnamed_pat = re.compile(rf"\bPR ?#?{re.escape(n)}\b|/pull/{re.escape(n)}\b")
@@ -236,7 +248,8 @@ def open_asks(ref):
         if t.endswith(".git"): t = t[:-4]
         return t in (repo.lower(), short.lower())
     out, state_idx = [], None
-    for l in open(ASKS, errors="replace"):
+    asks = os.fdopen(afd, encoding="utf-8", errors="replace")
+    for l in asks:
         if not l.lstrip().startswith("|"):
             continue
         c = [x.strip() for x in l.strip().strip("|").split("|")]
@@ -315,9 +328,16 @@ def main():
     try:
         parent = os.path.dirname(STATE)
         if parent: os.makedirs(parent, exist_ok=True)
-        fd = os.open(f"{STATE}.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = os.open(f"{STATE}.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), 0o600)
         lock = os.fdopen(fd, "w")
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        for _ in range(60):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(1)
+        else:
+            raise OSError("state lock is busy")
     except OSError as e:
         print(f"pr-watch: UNAVAILABLE: cannot lock state: {e}", file=sys.stderr); return 1
     try:
@@ -340,7 +360,7 @@ def main():
                 ent["title"] = clean(ent["title"])
             for ref, e in old.get("_deploy", {}).items():
                 if not (valid_ref(ref) and isinstance(e, dict)
-                        and isinstance(e.get("sha"), str) and re.fullmatch(r"[A-Za-z0-9._-]+", e["sha"])
+                        and isinstance(e.get("sha"), str) and re.fullmatch(r"[0-9A-Za-z_-]+", e["sha"])
                         and isinstance(e.get("title"), str)
                         and isinstance(e.get("wf"), (int, str)) and not isinstance(e.get("wf"), bool)
                         and isinstance(e.get("seen"), int) and not isinstance(e.get("seen"), bool)
