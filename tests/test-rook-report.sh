@@ -33,6 +33,25 @@ ln -s "$(realpath "$generator")" "$T/bin/asks-open" || exit 1
 git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t.t commit -q --allow-empty -m one && echo x >"$T/repo/u.txt"
 echo 'ARGS=(--model claude-opus-5-5 )' >"$T/st/sterling-a-1.env"
 echo 'ARGS=(--model=claude-sonnet-5 )' >"$T/st/other-x-1.env"
+ln -s "$(cd "$(dirname "$0")/.." && pwd)/scripts/whoowns" "$T/bin/whoowns" || exit 1
+export WHOOWNS_BUS_DB="$T/bus.sqlite"
+python3 - "$WHOOWNS_BUS_DB" <<'P'
+import sqlite3, sys, datetime
+con = sqlite3.connect(sys.argv[1])
+con.execute("create table coordination_messages(sequence integer primary key, sender, recipient, summary, created_at)")
+stamp = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat()[:19] + "+00:00"
+rows = [("mail-a", "mail-b", "zebra quota rebase urgent fix"),
+        ("mail-a", "mail-c", "zebra quota rebase urgent fix"),
+        ("mail-b", "mail-d", "quota rebase please again"),
+        ("mail-b", "mail-e", "quota rebase please again"),
+        ("mail-c", "mail-d", "lunch menu soup salad pick"),
+        ("mail-c", "mail-e", "lunch menu soup salad pick"),
+        ("mail-d", "mail-a", "fourth topic never shown"),
+        ("mail-d", "mail-b", "fourth topic never shown")]
+con.executemany("insert into coordination_messages(sender, recipient, summary, created_at) values (?,?,?,?)", [(s, r, m, stamp) for s, r, m in rows])
+con.commit()
+P
+for n in mail-a mail-b mail-c mail-d mail-e; do : >"$T/st/$n.env"; done
 cat >"$T/led/ASKS.md" <<'X'
 | id | date | words | owner | owed | state | ev | next |
 | 1 | 12-20 | old ask | sterling-a-1 | us | OPEN | e | - |
@@ -77,6 +96,16 @@ out=$(ROOK_REPORT_NOW=2027-01-02T00:00Z run all) || { echo "FAIL exit: $out"; ex
 for w in 'MONEY .*1 cash' 'wire USDC to desk.*OPERATOR_TODO.md:3' 'o/r#7 +fail +approved +3d' 'other-x-1 +no remote' 'total: 0 of 1 git' 'TIMERCOST' 'sterling-a-1 .*opus-5-5' 'other-x-1 .*sonnet-5' 'wren-b-1 .*shell' 'Sterling .*open asks 1' 'ASKS.md:2' 'DEADLINES.tsv:1' 'OPERATOR_TODO.md:1' 'stale ask #1' 'deadline past' 'ROOK REPORT 2027-01-02' 'stale ask #1 \(last dated mention 13d' 'Sterling .*idle 2 .*busy 0' 'Wren .*busy 1'; do
   grep -Eq "$w" <<<"$out" || { echo "FAIL missing: $w"; fail=1; }
 done
+# messages: whoowns --dups 24 summary with per-session recipient counts, every duplicate topic listed
+MOUT=$(run messages); MRC=$?
+[ "$MRC" = 0 ] || { echo "FAIL messages exit $MRC"; fail=1; }
+grep -q '4 topics to 2+ sessions' <<<"$MOUT" || { echo "FAIL no summary"; fail=1; }
+grep -q 'to=mail-b:2, to=mail-d:2, to=mail-e:2, to=mail-a:1, to=mail-c:1' <<<"$MOUT" || { echo "FAIL no per-session recipient counts"; fail=1; }
+grep -q 'zebra quota rebase urgent fix' <<<"$MOUT" || { echo "FAIL first topic missing"; fail=1; }
+grep -q 'quota rebase please again' <<<"$MOUT" || { echo "FAIL second topic missing"; fail=1; }
+grep -q 'lunch menu soup salad pick' <<<"$MOUT" || { echo "FAIL third topic missing"; fail=1; }
+grep -q 'fourth topic never shown' <<<"$MOUT" || { echo "FAIL fourth topic missing"; fail=1; }
+grep -q '## MESSAGES' <<<"$MOUT" || { echo "FAIL no messages header"; fail=1; }
 grep -q 'done ask' <<<"$out" && { echo "FAIL closed row listed"; fail=1; }
 grep -q 'done thing' <<<"$out" && { echo "FAIL checked todo listed"; fail=1; }
 if [ ! -f "$LEDG/ASKS_OPEN.json" ] || ! grep -q "2 OPEN of 3 rows" <<<"$out"; then
@@ -229,4 +258,14 @@ chk "open_status count" 0 '2 OPEN of 3 rows'
 chk "partial row listed" 0 '#902 '
 chk "short row listed" 0 '#907 '
 python3 "$S" bogus >/dev/null 2>&1 && { echo "FAIL bad arg accepted"; fail=1; }
+# messages failure: whoowns down, then the bus db down, both UNAVAILABLE, no topics, exit 1
+rm -f "$T/bin/whoowns"
+printf '#!/bin/sh\necho boom >&2; exit 3\n' >"$T/bin/whoowns"; chmod +x "$T/bin/whoowns"
+OUT=$(run messages); RC=$?; chk "whoowns down" 1 'UNAVAILABLE: whoowns --dups 24 exit 3: boom'
+grep -q 'zebra quota' <<<"$OUT" && { echo "FAIL topic leaked past a down whoowns"; fail=1; }
+ln -sfn "$(cd "$(dirname "$0")/.." && pwd)/scripts/whoowns" "$T/bin/whoowns"
+printf garbage >"$WHOOWNS_BUS_DB"
+OUT=$(run messages); RC=$?; chk "bus db down" 1 'UNAVAILABLE: whoowns --dups 24 exit 1'
+grep -q Traceback <<<"$OUT" && { echo "FAIL bus db traceback leaked"; fail=1; }
+grep -q '## MESSAGES' <<<"$OUT" || { echo "FAIL no messages header when down"; fail=1; }
 [ $fail = 0 ] && echo "ok rook-report"; exit $fail

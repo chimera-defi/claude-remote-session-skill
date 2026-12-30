@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""rook-report [fleet|clusters|timers|timercost|money|prs|branches|asks|blockers|forgotten|all]: one scannable report for the launcher.
+"""rook-report [fleet|clusters|timers|timercost|money|prs|branches|asks|blockers|forgotten|messages|all]: one scannable report for the launcher.
 
 Reads `crss ls --json`, $CRSS_STATE/NAME.env (model), session transcripts (idle time),
 `systemctl --user` timers, `gh` (open PRs), `git` (session dirs), and the ledger files ASKS.md, DEADLINES.tsv, OPERATOR_TODO.md, FLEET_TABLE.md.
-Runs asks-open to refresh a missing or stale ASKS_OPEN.json.
+Runs asks-open to refresh a missing or stale ASKS_OPEN.json. The messages section runs `whoowns --dups 24`.
 Env: LAUNCHER_LEDGER (default ~/.sessions/launcher-ledger), CRSS_STATE (default ~/.local/state/crss),
 CLAUDE_PROJECTS (default ~/.claude/projects), ROOK_REPORT_NOW (fixed clock, e.g. 2027-01-02T00:00Z),
 ROOK_REPORT_CLUSTERS (groups for session names, "Cluster=prefix,Cluster=prefix", also read from crss.env;
@@ -75,7 +75,7 @@ def sh(*a, env=None):
     if p.returncode != 0:
         errors = p.stderr.strip().splitlines() or [""]
         # A Python traceback puts the exception and failing ledger path last.
-        err = errors[-1] if a[0] == "asks-open" else errors[0]
+        err = errors[-1] if a[0] == "asks-open" or errors[0].startswith("Traceback") else errors[0]
         FAILED.setdefault(a[0], f"UNAVAILABLE: {cmd} exit {p.returncode}: {err}")
         return ""
     return p.stdout
@@ -469,6 +469,14 @@ def sec_prs(P):
     if not P: print("  none")
     print()
 
+def sec_messages():
+    raw = sh("whoowns", "--dups", "24")
+    if down("MESSAGES", "whoowns"): return
+    print("## MESSAGES  (24h duplicate messages; whoowns --dups 24)")
+    for ln in raw.splitlines():
+        print(f"  {ln}")
+    print()
+
 def sec_branches(S):
     rows, n, tot = [], 0, 0
     for s in S:
@@ -537,7 +545,7 @@ def sec_forgotten(S, A, D):
 
 def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if arg in ("-h", "--help") or arg not in ("fleet", "clusters", "timers", "timercost", "money", "prs", "branches", "asks", "blockers", "forgotten", "all"):
+    if arg in ("-h", "--help") or arg not in ("fleet", "clusters", "timers", "timercost", "money", "prs", "branches", "asks", "blockers", "forgotten", "messages", "all"):
         print(__doc__); return 0 if arg in ("-h", "--help") else 2
     S, D = sessions(), deadlines()
     A = asks() if arg in ("clusters", "asks", "forgotten", "all") else []
@@ -554,6 +562,7 @@ def main():
     if arg in ("asks", "all"): sec_asks(A, D)
     if arg in ("blockers", "all"): sec_blockers(todos())
     if arg in ("forgotten", "all"): sec_forgotten(S, A, D)
+    if arg in ("messages", "all"): sec_messages()
     return 1 if SHOWN else 0
 
 if __name__ == "__main__":

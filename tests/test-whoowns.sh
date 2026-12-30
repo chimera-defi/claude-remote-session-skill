@@ -64,4 +64,5 @@ con.commit()
 P
 out=$("$W" --dups 24 --until 2026-01-02T12:00:00+00:00)
 check "counts one topic to three sessions once, a forward included; replies, later parts, refused sends, mailboxes, scripts and older mail do not count" has "6 messages, 1 topics to 2+ sessions, 2 extra copies (33.3%)" "$out"
+check "summary names top recipient sessions, per-session counts over the same direct-message rows" has "top recipients to=pay-desk:2, to=pay-owner:2, to=a-owner:1, to=boss:1" "$out"
 exit $F
