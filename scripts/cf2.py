@@ -90,6 +90,9 @@ def main(argv):
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
+    except MemoryError:
+        print(f"cf2: {path} is too large to read", file=sys.stderr)
+        return 1
     except OSError as e:
         print(f"cf2: cannot read {path}: {e.strerror or e}", file=sys.stderr)
         return 1
