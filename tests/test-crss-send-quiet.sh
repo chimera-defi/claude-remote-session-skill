@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# A session's routine send to a watched mailbox is held as an unread bus row; urgent and first messages paste.
+set -uo pipefail
+# shellcheck disable=SC1091
+# shellcheck source=tests/lib/crss-test-setup.sh
+. "$(dirname "$0")/lib/crss-test-setup.sh"
+unset CRSS_SEND_NOW CRSS_NO_BUS_MIRROR CRSS_MAILBOX_OWNERS
+export CRSS_MAILBOX_PAUSED=$T/paused CRSS_NO_PRECOMPACT=1
+reg=$HOME/.config/agent-host/mailbox-owners.json
+printf '%s\n' '{"ignore":["*crypto*"],"mailboxes":[{"mailbox":"a1","owner_session_prefix":"ah_a1"},{"mailbox":"c-crypto","owner_session_prefix":"ah_a1"},{"mailbox":"rl","owner_session_prefix":"ah_a1","relay":{"kinds":["alert"]}},{"mailbox":"fb","owner_session_prefix":"ah_desk","fallback_session_prefix":"ah_a1"}]}' >"$reg"
+got() { grep -cxF "\"$1\"" "$FAKE_LOG"; }
+rows() { grep -c "^BUS|$1|" "$BUSLOG"; }
+s() { CLAUDE_CODE_SESSION_ID=sender "$C" send "$@" 2>&1; }
+
+"$C" spawn a1 "$T/work" >/dev/null; idle a1
+out=$(s a1 kickoff); check "first message to a new session is pasted" [ "$out" != "${out#*delivered}" ]
+idle a1; : >"$BUSLOG"
+
+out=$(s a1 routine-one); rc=$?
+check "routine send is held" [ "$rc/$out/$(got routine-one)" = "0/held: goes with the next wake/0" ]
+check "held: one unread row with the full text and sender" [ "$(cat "$BUSLOG")" = "BUS|post|a1|routine-one|note|orch" ]
+
+n=0
+for m in "BLOCKER: x" "QUESTION: y" "ready? " "/localx"; do
+  n=$((n + 1)); idle a1; out=$(s a1 "$m")
+  check "urgent $n is not held" [ "$out" = "${out#*held}" ]
+done
+idle a1; out=$(s a1 --now now-flag); idle a1; check "--now pastes" [ "$(got now-flag)" = 1 ]
+out=$(CRSS_SEND_NOW=1 s a1 now-env); idle a1; check "CRSS_SEND_NOW=1 pastes" [ "$(got now-env)" = 1 ]
+out=$("$C" send a1 from-timer 2>&1); idle a1; check "a sender with no session (timer, operator) pastes" [ "$(got from-timer)" = 1 ]
+out=$(BUS_SENDER=a1 s a1 from-wake-session); idle a1; check "the woken session's own send pastes" [ "$(got from-wake-session)" = 1 ]
+
+: >"$BUSLOG"; printf 'password=example-value\n' >"$T/secret"
+out=$(s a1 --file "$T/secret"); check "a body the mirror withholds is pasted, not held" [ "$out" = "${out#*held}" ]
+idle a1; : >"$T/paused"; mkdir -p "$T/p"; CRSS_MAILBOX_PAUSED=$T/p; : >"$T/p/a1"
+out=$(s a1 while-paused); idle a1; check "a paused mailbox pastes" [ "$(got while-paused)" = 1 ]
+rm -f "$T/p/a1"; mv "$reg" "$reg.on"; echo '{"mailboxes":[]}' >"$reg"
+out=$(s a1 unregistered); idle a1; check "an unregistered target pastes" [ "$(got unregistered)" = 1 ]
+mv "$reg.on" "$reg"
+
+: >"$BUSLOG"
+out=$(s a1 --key k1 keyed); out2=$(s a1 --key k1 keyed); out3=$(s a1 --key k1 --now keyed)
+check "a key retried while held leaves one row and no paste" [ "$out|$out2|$out3|$(rows post)/$(rows ack)/$(got keyed)" = "held: goes with the next wake|held: goes with the next wake|held: goes with the next wake|1/0/0" ]
+out=$(s a1 --key k1 other-body); rc=$?; check "a held key with a new body is refused" [ "$rc/$(rows post)" = 2/1 ]
+
+: >"$BUSLOG"
+out=$(CRSS_NO_BUS_MIRROR=1 "$C" send a1 notice 2>&1); rc=$?
+check "a swarm notice is held, unverified, with no second row" [ "$rc/$out/$(rows post)/$(got notice)" = "1/UNVERIFIED: held/0/0" ]
+
+printf '#!/bin/sh\nexit 1\n' >"$T/bin/bus"
+out=$(s a1 bus-down); idle a1; check "no row could be left: it is pasted" [ "$(got bus-down)" = 1 ]
+cp "$T/bus-contract" "$T/bin/bus"
+exit "$F"

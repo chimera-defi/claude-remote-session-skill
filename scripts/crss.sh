@@ -32,7 +32,9 @@ crss suggest NAME [1|2|3] | --check | --push   up to three likely next replies, 
 crss term [--run] [--cwd DIR] [--title T] [CMD...]   open a shell for the person to use, CMD typed in it (--run: also pressed Enter); prints its NAME (term-N) and the ssh line that opens it, and sends both with $CRSS_TERM_PUSH; crss peek NAME reads it
 crss term --close NAME            close it
 crss wait NAME... [--timeout S] [--notify MAILBOX]   until each is idle or parked (turn over, brief sent), on a dialog, or down; exit 0 all idle or parked, 1 timeout, 2 other; --notify posts one bus line per idle session
-crss send NAME [--key K] (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
+crss send NAME [--key K] [--now] (TEXT... | --file F)   paste + Enter; delivered | queued (0), UNVERIFIED (1), refused (2)
+                                  a session's routine message to a watched mailbox is held instead: left unread on the bus for the watcher's
+                                  next wake ("held", 0). --now or CRSS_SEND_NOW=1 pastes; so do slash commands, BLOCKER/QUESTION/"?" and kickoffs
                                   --key: safe to retry until 0, even after a kill; one key is pasted once per session
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME|PATH [--force] [--unpin] [--why TEXT]   kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); a NAME that is no crss session drops the swarm job when it is a swarm job id (--why, default operator: crss reap); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
@@ -318,7 +320,7 @@ submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it 
   command -v flock >/dev/null 2>&1 || return 7 # without the lock two retries could both paste
   IFS=$'\t' read -r _ st sz tf < <(key_row "$1" "$3") || true
   if [ "$st" = delivered ]; then return 5; fi
-  last=$(awk -F'\t' '$2 == "delivered" { d[$1 ""] = 1; next } { k = $1 ""; delete d[k] } END { if (k != "" && !(k in d)) print k }' "$f" 2>/dev/null) || true # the last key pasted, unless it was seen delivered
+  last=$(awk -F'\t' '$2 == "held" { next } $2 == "delivered" { d[$1 ""] = 1; next } { k = $1 ""; delete d[k] } END { if (k != "" && !(k in d)) print k }' "$f" 2>/dev/null) || true # the last key pasted, unless it was seen delivered
   if [ -n "$st" ] && { [ "$st" = pasted ] || ! tm show-buffer -b "$b" >/dev/null 2>&1; }; then
     if [ "$tf" = - ]; then tf=$4 sz=0; fi
     if [ -n "$tf" ] && new_msg "$tf" "$sz" "$2"; then key_mark "$1" "$3" delivered 0 - "$(msg_digest "$2")"; return 5; fi
@@ -1040,6 +1042,46 @@ bus_mirror() { # NAME MESSAGE-FILE [--file PATH] [OUTCOME]
   BUS_SENDER=${s:-crss} python3 "$helper" "$route" "$1" "${4:-refused}" "$3" <"$2" >/dev/null || return 0
 }
 
+# The mailbox watcher delivers an owner's unread bus rows in one message, so a routine send from a session (or a
+# swarm notice, whose caller posted the row) waits there as the unacked mirror row instead of waking NAME now.
+routine() { # NAME MESSAGE-FILE SESSION-ID [--file PATH]: true when the watcher can carry this message
+  local t p f=${CRSS_MAILBOX_OWNERS:-$HOME/.config/agent-host/mailbox-owners.json} own back s wake='' me
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}${CRSS_NO_BUS_MIRROR:-}" ] || return 1 # a timer or the operator's terminal
+  [[ ${4##*/} != mailbox-watch-* ]] && ! watcher_send || return 1
+  t=$(<"$2"); t=${t%"${t##*[![:space:]]}"}
+  [[ ! $t =~ ^(/[A-Za-z0-9:_-]+([[:space:]]|$)|BLOCKER|QUESTION) && $t != *'?' ]] || return 1
+  [ -n "$(transcript_of "$3")" ] || return 1 # a new session's kickoff
+  [ -r "$f" ] && [ ! -e "${CRSS_MAILBOX_PAUSED:-$HOME/.local/state/agent-host-mailbox-watch/paused}/$1" ] || return 1
+  while IFS= read -r p; do # shellcheck disable=SC2053 # p is a pattern
+    [[ $1 != $p ]] || return 1
+  done < <(jq -r '.ignore[]?' "$f" 2>/dev/null)
+  # a relay entry is woken for a few kinds only, a note not among them
+  IFS=$'\t' read -r own back < <(jq -r --arg n "$1" 'first(.mailboxes[]? | select(type == "object" and .mailbox == $n and (has("relay") | not)))
+    | [.owner_session_prefix // "-", .fallback_session_prefix // "-"] | @tsv' "$f" 2>/dev/null) || return 1
+  for p in "${own#ah_}" "${back#ah_}"; do
+    [ "$p" != - ] && [ -n "$p" ] || continue
+    while IFS= read -r s; do [[ $s != "ah_$p"* ]] || wake=$p; done < <(tm list-sessions -F '#S' 2>/dev/null)
+    [ -z "$wake" ] || break
+  done
+  [ -n "$wake" ] || return 1
+  [ -z "${CRSS_NO_BUS_MIRROR:-}" ] || return 0
+  me=$(session_name "${BUS_SENDER:-${CRSS_NAME:-$(caller)}}")
+  [[ $me != "$wake"* ]] # the session the wake goes to (a desk passing mail on) would get its own message back
+}
+
+hold() { # NAME MESSAGE-FILE [--file PATH]: caller holds paste_lock; 1 when no unacked row could be left
+  local s out helper=${SELF%/*}/bus-audit
+  [ -z "${key:-}" ] || [[ $(key_row "$1" "$key") != *$'\theld\t'* ]] || return 0 # a retry leaves no second row
+  if [ -z "${CRSS_NO_BUS_MIRROR:-}" ]; then
+    command -v bus >/dev/null 2>&1 || return 1
+    s=$(session_name "${BUS_SENDER:-${CRSS_NAME:-$(caller)}}")
+    [ -x "$helper" ] || helper=$helper.py
+    out=$(BUS_SENDER=${s:-crss} python3 "$helper" registered "$1" held "${3:-}" <"$2" 2>&1 >/dev/null) || return 1
+    [[ $out == *'left unread'* && $out != *'not acked'* ]] || return 1
+  fi
+  [ -z "${key:-}" ] || key_mark "$1" "$key" held 0 - "$(msg_digest "$2")" || return 1
+}
+
 owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has another owner; the send goes on either way
   local s bin=${SELF%/*}/whoowns
   [ -x "$bin" ] && [[ ! $(<"$2") =~ ^/[A-Za-z0-9:_-]+([[:space:]]|$) ]] && ! watcher_send || return 0
@@ -1048,17 +1090,22 @@ owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has ano
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} argc=$# f='' key='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline how orig=("$@") kp=0 pf=("${@:2}")
+  local n=${1:-} argc=$# f='' key='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline how orig=("$@") kp=0 urgent=${CRSS_SEND_NOW:-} pf=("${@:2}")
   while [ ${#pf[@]} -gt 0 ]; do
     case ${pf[0]} in
       --key) kp=1; pf=("${pf[@]:2}") ;;
       --file|--expect-identity) pf=("${pf[@]:2}") ;;
+      --now) pf=("${pf[@]:1}") ;;
       *) break ;;
     esac
   done
-  if [ "$kp" = 0 ] && swarm_only "$n"; then swarm_cli send "${orig[@]}"; return; fi
+  if [ "$kp" = 0 ] && swarm_only "$n"; then
+    [ "${orig[1]:-}" != --now ] || orig=("$n" "${orig[@]:2}") # swarm takes no flag of ours
+    swarm_cli send "${orig[@]}"; return
+  fi
   [ $# -gt 0 ] || { known "$n"; return 2; }
   shift
+  [ "${1:-}" != --now ] || { urgent=1; shift; }
   while [ $# -gt 0 ]; do
     case $1 in
       --file)
@@ -1070,6 +1117,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
       --expect-identity)
         [ $# -ge 2 ] || { echo "crss: send: --expect-identity needs a value" >&2; return 2; }
         shift 2 ;; # legacy callers
+      --now) urgent=1; shift ;;
       *) break ;;
     esac
   done
@@ -1100,6 +1148,17 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   r=$(rec "$n"); before=$(status_of "$n" "$r"); sid0=$(jf "$r" sessionId)
   # no record means claude is starting or backing off: the text would sit in the terminal for the next launch
   [ -n "$before" ] || { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n has no live claude yet; retry shortly" >&2; return 2; }
+  if [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\theld\t'* ]] && key_body_differs "$n" "$key" "$tmp"; then
+    echo "crss: $n: key $key already holds a different message; nothing sent" >&2; return 2
+  fi
+  if { [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\theld\t'* ]]; } ||
+    { [ "$urgent" != 1 ] && { [ -z "$key" ] || [ -z "$(key_row "$n" "$key")" ]; } && routine "$n" "$tmp" "$sid0" "$f"; }; then
+    if paste_lock "$n" hold "$n" "$tmp" "$f"; then
+      # a caller that posted its own row must not ack it: this exit keeps it unread
+      [ -z "${CRSS_NO_BUS_MIRROR:-}" ] || { echo "UNVERIFIED: held"; return 1; }
+      echo "held: goes with the next wake"; return 0
+    fi
+  fi
   # a dialog is open: pasted text and Enter would answer it
   [ "$before" = waiting ] && { bus_mirror "$n" "$tmp" "$f"; echo "crss: $n is waiting on a dialog; look at the pane" >&2; return 2; }
   # a retried key may have its text in the box already, which compaction would refuse

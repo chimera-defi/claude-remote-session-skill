@@ -69,6 +69,8 @@ def mirror(name, outcome, body, sender, registered=False, path="", via="crss sen
         path = os.path.realpath(path)
     if SECRET.search(body) or SECRET.search(path):
         body = "body withheld"
+        if outcome == "held":
+            return None  # nothing to hold: the caller pastes the text itself
     elif path:
         if len(header) + len(path) < 3900:
             header += path + ": "

@@ -91,7 +91,10 @@ pid first, and don't reopen an adopted conversation in the app. The rules are `o
   `references/spawn-guide.md`; env knobs: `examples/crss-overlay/README.md#env-knobs`). Local spawns
   are paced: at least `CRSS_SPAWN_GAP` seconds apart (default 2, `0` disables), with concurrent
   spawns serialized so a burst does not hit the provider at once.
-- **send** pastes the text as one message and presses Enter; status comes from Claude's session
+- **send** holds a session's routine message to a watched mailbox: it stays unread on the bus and goes out with the
+  mailbox watcher's next wake (`held`, exit 0; a caller that set `CRSS_NO_BUS_MIRROR` gets `UNVERIFIED: held`, exit 1).
+  `--now` (or `CRSS_SEND_NOW=1`) pastes at once, as do timers, slash commands, text starting BLOCKER or QUESTION or
+  ending `?`, and a new session's first message. Otherwise it pastes the text as one message and presses Enter; status comes from Claude's session
   record. `delivered` (exit 0): idle or parked went to busy or shell, a `/rename T` shows as the title, the conversation id changed (as after `/clear`), or a local slash command such as `/mcp ...` wrote to the transcript (its output line follows, indented). `queued` (0): it was busy or running a shell
   command. `UNVERIFIED` (1): nothing changed; `crss peek NAME` before resending. Refused
   (2): no such session, down or starting, a dialog is open (`waiting`), or the message could not
