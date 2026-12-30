@@ -92,7 +92,7 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
   # a launcher that is a live session gets reports back; any other says how in the brief
   lb=$(base "$launcher")
   lstat=$(jq -r --arg n "$lb" '[.[] | select(.name == $n) | .status | strings] | .[0] // ""' <<<"$rows")
-  if [ -n "$brief" ] && [ -n "$launcher" ] && [ -n "$lstat" ] && [ "$lstat" != down ]; then
+  if [ -n "$brief" ] && [ -n "$launcher" ] && [ -n "$lstat" ] && [ "$lstat" != down ] && [ "$lstat" != waiting ]; then
     t=$(mktemp); trap 'rm -f "$t"' EXIT; { printf 'Launcher: %s. Send questions and your final report with: session-send %s --file F\n\n' "$launcher" "$launcher"; cat -- "$brief"; } >"$t"; brief=$t
   fi
   if [ -n "$brief" ]; then b=(--brief "$brief"); fi
