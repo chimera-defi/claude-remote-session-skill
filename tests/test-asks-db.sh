@@ -172,6 +172,13 @@ fresh r2; sql "delete from meta where key='schema_version'"
 before=$(sum "$D/ASKS.md"); run render --db "$D/db" --out "$D"; refused "render without a completed build" "$D/ASKS.md"
 run render --db "$D/nodb" --out "$D"
 if [ "$RC" = 0 ] || [ -e "$D/nodb" ]; then echo "FAIL render created a missing DB"; fail=1; fi
+fresh r2; mkdir -p "$T/evil"; cp "$D/OPERATOR_TODO.md" "$T/evil/TODO.md"
+before=$(sum "$T/evil/TODO.md")
+sql "update meta set value='$T/evil/TODO.md' where key='source_path:OPERATOR_TODO.md'"
+run render --db "$D/db" --out "$D"; refused "render to a repointed todo source" "$T/evil/TODO.md"
+chk "repointed render message" 1 "asks.py: $T/evil/TODO.md is not OPERATOR_TODO.md; nothing written"
+run note 1 hi --db "$D/db"; refused "note with a repointed todo source" "$T/evil/TODO.md"
+chk "repointed note message" 1 "asks.py: $T/evil/TODO.md is not OPERATOR_TODO.md; nothing written"
 
 # Atomic exchange replaces the inode while preserving permissions.
 fresh r3; chmod 640 "$D/ASKS.md"; ino=$(stat -c %i "$D/ASKS.md")
@@ -1325,5 +1332,55 @@ else:
     assert todo.read_bytes() == boxes.replace(b"- [ ] first", b"- [x] first")
 PY
 done
+
+# 20. write_roots: XDG_CONFIG_HOME is already the config dir; REPEATS is confined to its own roots.
+XDG=$T/xdg; mkdir -p "$XDG/crss"
+python3 - "$A" "$XDG" <<'PY'
+import importlib.util, os, pathlib, sys
+script, xdg = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("asks_wr", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+os.environ.pop("CRSS_HOME", None); os.environ.pop("CRSS_REPEATS", None)
+os.environ["XDG_CONFIG_HOME"] = xdg
+roots = asks.write_roots({}, xdg, True, "operator-repeats.md")
+home = os.path.expanduser("~")
+assert any(asks.under_root(pathlib.Path(f"{xdg}/crss/operator-repeats.md"), r) for r in roots), roots
+assert not any(asks.under_root(pathlib.Path(f"{home}/.config/crss/operator-repeats.md"), r) for r in roots), roots
+assert not any(asks.under_root(pathlib.Path(f"{home}/other/operator-repeats.md"), r) for r in roots), roots
+PY
+eq "write_roots uses XDG_CONFIG_HOME/crss and not all of home" "$?" 0
+fresh r20; cp "$L/operator-repeats.md" "$D/"; run build --ledger "$D" --db "$D/db"
+mkdir -p "$HOME/evil"; cp "$L/ASKS.md" "$HOME/evil/operator-repeats.md"
+python3 - "$D/db" "$HOME/evil/operator-repeats.md" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("update meta set value=? where key='source_path:operator-repeats.md'", (sys.argv[2],)); con.commit()
+PY
+before=$(sum "$HOME/evil/operator-repeats.md" "$D/ASKS.md")
+run render --db "$D/db" --out "$D"; refused "render to a repointed repeats source under HOME" "$HOME/evil/operator-repeats.md" "$D/ASKS.md"
+chk "repointed repeats message" 1 "outside the folders this run may write into; nothing written"
+
+# A legacy DB (no ledger_folder/repeats_folder) still renders edits to its repeats source.
+LG=$T/legacy; mkdir -p "$LG/led" "$LG/rep"
+cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$LG/led/"
+cat >"$LG/rep/operator-repeats.md" <<'X'
+# repeats elsewhere
+| # | Rule | Said | Agents | Fix location | Kind | Fix date | Check | Status | After-fix repeats |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | original rule | s | a | c | k | 01-01 | x | OK | - |
+X
+run build --ledger "$LG/led" --db "$LG/db" --repeats "$LG/rep/operator-repeats.md"
+chk "legacy repeats build" 0 "repeats: $LG/rep/operator-repeats.md"
+python3 - "$LG/db" <<'PY'
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("delete from meta where key in ('ledger_folder','repeats_folder')")
+line, cells = con.execute("select line, cells from repeats where id='1'").fetchone()
+cells = json.loads(cells); cells[1] = "legacy edit"
+con.execute("update repeats set rule=?, cells=? where id='1'", ("legacy edit", json.dumps(cells)))
+con.commit()
+PY
+run render --db "$LG/db" --out "$LG/led"; chk "legacy repeats render" 0 "render"
+grep -qF '| 1 | legacy edit |' "$LG/rep/operator-repeats.md" || { echo "FAIL legacy repeats render not written to source"; fail=1; }
 
 if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi

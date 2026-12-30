@@ -511,6 +511,45 @@ def same_file(a, b):
     return a.resolve() == b.resolve() or (a.exists() and b.exists() and os.path.samefile(a, b))
 
 
+def under_root(path, root):
+    """True when path resolves inside root (or is root)."""
+    p, r = path.resolve(), Path(root).resolve()
+    return p == r or r in p.parents
+
+
+def write_roots(meta, out, to_ledger, name):
+    """Folders a render of this DB may write name into."""
+    ledger = meta.get("ledger_folder") or (Path(meta["source_path:ASKS.md"]).parent
+                                           if "source_path:ASKS.md" in meta else None)
+    roots = [] if to_ledger else [out]
+    if ledger is not None:
+        roots.append(ledger)
+    if name != REPEATS:
+        return roots
+    home = Path(os.path.expanduser("~"))
+    if os.environ.get("CRSS_REPEATS"):
+        roots.append(os.environ["CRSS_REPEATS"])
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    crss_home = Path(os.environ.get("CRSS_HOME") or ((Path(xdg) if xdg else home / ".config") / "crss"))
+    roots.append(crss_home)
+    folder = meta.get("repeats_folder") or (Path(meta[f"source_path:{REPEATS}"]).parent
+                                           if f"source_path:{REPEATS}" in meta else None)
+    if folder:
+        roots.append(folder)
+    return roots
+
+
+def confined_targets(meta, out, targets, to_ledger):
+    """Refuse a write to any path outside the folders this run may write into."""
+    for name, target in targets.items():
+        roots = write_roots(meta, out, to_ledger, name)
+        if target.name != name:
+            raise SystemExit(f"asks.py: {target} is not {name}; nothing written")
+        if any(under_root(target, r) for r in roots):
+            continue
+        raise SystemExit(f"asks.py: {target} is outside the folders this run may write into; nothing written")
+
+
 def unrendered(db):
     """Names whose DB rows hold edits that build would lose.
 
@@ -586,6 +625,9 @@ def cmd_build(args):
                 print(f"repeats: {rp}")
             con.execute("INSERT INTO meta VALUES ('tool',?)", (TOOL,))
             con.execute("INSERT INTO meta VALUES ('schema_version',?)", (SCHEMA_VERSION,))
+            con.execute("INSERT INTO meta VALUES ('ledger_folder',?)", (str(Path(args.ledger).resolve()),))
+            if rp is not None:
+                con.execute("INSERT INTO meta VALUES ('repeats_folder',?)", (str(rp.resolve().parent),))
             con.commit()
             counts = dict(con.execute("SELECT status, count(*) FROM asks GROUP BY status").fetchall())
             n_legacy = con.execute("SELECT count(*) FROM legacy").fetchone()[0]
@@ -1191,6 +1233,7 @@ def publish(con, out, replaced, allow_append=False):
         if raw[n].is_symlink():  # resolve() below would write through it
             raise SystemExit(f"render: {raw[n]} is a symlink; nothing written")
     targets = {n: raw[n].resolve() for n in names}
+    confined_targets(meta, out, targets, to_ledger)
     merged, consumed = (0, None)
     if allow_append and "ASKS.md" in names:
         apply_status_edits(con, meta)
@@ -1252,6 +1295,28 @@ def publish(con, out, replaced, allow_append=False):
     return names
 
 
+def check_writable(db, out):
+    """Before any lock or write: every target this run may write must be inside the folders it owns."""
+    try:
+        with contextlib.closing(connect(db, readonly=True)) as con:
+            meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
+    except sqlite3.Error:
+        return
+    if "source_path:ASKS.md" not in meta:
+        return
+    ledger_folder = Path(meta["source_path:ASKS.md"]).parent.resolve()
+    to_ledger = out.resolve() == ledger_folder
+    targets = {}
+    for name in FILES:
+        if f"source_sha256:{name}" not in meta:
+            continue
+        raw = Path(meta[f"source_path:{name}"]) if to_ledger and f"source_path:{name}" in meta else out / name
+        if raw.is_symlink():  # publish refuses it with its own message
+            continue
+        targets[name] = raw.resolve()
+    confined_targets(meta, out, targets, to_ledger)
+
+
 def require_db(path, cmd):
     ver = db_version(path)
     if ver == SCHEMA_VERSION:
@@ -1267,6 +1332,7 @@ def cmd_render(args):
         raise SystemExit(f"render: --db {args.db} is a symlink; refused")
     require_db(args.db, "render")
     out = Path(args.out)
+    check_writable(args.db, out)
     with render_locks(args.db, out):
         with rsi_lock() if repeats_lock_needed(args.db, out) else contextlib.nullcontext():
             recover_pending(args.db)
@@ -1385,6 +1451,7 @@ def edit_and_render(db, cmd, change):
     if ask is not None and todo is not None and ask.parent.resolve() != todo.parent.resolve():
         raise SystemExit(f"{cmd}: ASKS.md and OPERATOR_TODO.md are in different folders; nothing written")
     out = ask.parent if ask is not None else sources[0].parent
+    check_writable(db, out)
     with render_locks(db, out):
         with rsi_lock() if repeats_lock_needed(db, out) else contextlib.nullcontext():
             recover_pending(db)
