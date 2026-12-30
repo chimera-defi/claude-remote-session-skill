@@ -172,6 +172,13 @@ fresh r2; sql "delete from meta where key='schema_version'"
 before=$(sum "$D/ASKS.md"); run render --db "$D/db" --out "$D"; refused "render without a completed build" "$D/ASKS.md"
 run render --db "$D/nodb" --out "$D"
 if [ "$RC" = 0 ] || [ -e "$D/nodb" ]; then echo "FAIL render created a missing DB"; fail=1; fi
+fresh r2; mkdir -p "$T/evil"; cp "$D/OPERATOR_TODO.md" "$T/evil/TODO.md"
+before=$(sum "$T/evil/TODO.md")
+sql "update meta set value='$T/evil/TODO.md' where key='source_path:OPERATOR_TODO.md'"
+run render --db "$D/db" --out "$D"; refused "render to a repointed todo source" "$T/evil/TODO.md"
+chk "repointed render message" 1 "asks.py: $T/evil/TODO.md is not OPERATOR_TODO.md; nothing written"
+run note 1 hi --db "$D/db"; refused "note with a repointed todo source" "$T/evil/TODO.md"
+chk "repointed note message" 1 "asks.py: $T/evil/TODO.md is not OPERATOR_TODO.md; nothing written"
 
 # Atomic exchange replaces the inode while preserving permissions.
 fresh r3; chmod 640 "$D/ASKS.md"; ino=$(stat -c %i "$D/ASKS.md")
