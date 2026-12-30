@@ -39,9 +39,18 @@ PENDING_MAX = 200  # carried digest lines kept while the bus is down
 SEND_TIMEOUT = 60  # a hung digest or notify command must not block the oneshot unit
 DROPPED = re.compile(r"\+(\d+) older dropped$")
 CAP = 200  # a search that returns CAP rows may be truncated: that is an error, never a silent drop
+_SEG = r"(?!-)(?!(?:\.{1,2})(?:/|#|$))[A-Za-z0-9_.-]+"
+REPO_RE = re.compile(rf"^{_SEG}/{_SEG}$")
+REF_RE = re.compile(rf"^{_SEG}/{_SEG}#[1-9][0-9]*$")
 
 def clean(s):
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", s)
+
+def valid_ref(ref):
+    return isinstance(ref, str) and bool(REF_RE.fullmatch(ref))
+
+def valid_repo(repo):
+    return isinstance(repo, str) and bool(REPO_RE.fullmatch(repo))
 
 def gh(*a):
     p = subprocess.run(("gh",) + a, capture_output=True, text=True, timeout=60)
@@ -78,18 +87,27 @@ def snapshot():
         raise RuntimeError(f"gh search prs returned {len(found)} rows (cap {CAP}); list may be truncated")
     for p in found:
         repo = clean(p["repository"]["nameWithOwner"])
+        if not valid_repo(repo):
+            raise ValueError("search response has an invalid repository name")
+        if p["number"] < 1:
+            raise ValueError("search response has an invalid PR number")
+        ref = f"{repo}#{p['number']}"
+        if not valid_ref(ref):
+            raise ValueError("search response has an invalid PR ref")
         v = gh("pr", "view", str(p["number"]), "-R", repo, "--json", "statusCheckRollup,reviewDecision")
         if not isinstance(v, dict):
             raise ValueError("pr view response is not an object")
         rev = v.get("reviewDecision")
         if rev is not None and not isinstance(rev, str):
             raise ValueError("reviewDecision is not a string")
-        snap[f"{repo}#{p['number']}"] = dict(title=clean(p["title"]), checks=checks(v.get("statusCheckRollup")),
-                                             review=clean(rev) if rev else "none")
+        snap[ref] = dict(title=clean(p["title"]), checks=checks(v.get("statusCheckRollup")),
+                         review=clean(rev) if rev else "none")
     return snap
 
 def final_state(ref):
     """(state, merge sha, base branch) once merged/closed, else None. A gh or shape error raises, never 'still open'."""
+    if not valid_ref(ref):
+        raise ValueError("ref is not a valid repo#number")
     repo, _, n = ref.rpartition("#")
     v = gh("pr", "view", n, "-R", repo, "--json", "state,mergeCommit,baseRefName")
     if not isinstance(v, dict) or not isinstance(v.get("state"), str):
@@ -109,12 +127,16 @@ def final_state(ref):
     return (st, oid, base) if st in ("merged", "closed") else None
 
 def default_branch(repo):
+    if not valid_repo(repo):
+        raise ValueError("repo is not a valid owner/name")
     v = gh("api", f"repos/{repo}")
     if not isinstance(v, dict) or not isinstance(v.get("default_branch"), str):
         raise ValueError("repo response has no default_branch string")
     return v["default_branch"]
 
 def deploy_wf(repo, cache):
+    if not valid_repo(repo):
+        raise ValueError("repo is not a valid owner/name")
     if repo not in cache:
         root = gh("api", f"repos/{repo}/actions/workflows")
         if not isinstance(root, dict):
@@ -152,6 +174,8 @@ def deploy_check(dep, flags, cache):
     """Drop deployed or old entries; require a valid ancestry verdict before flagging."""
     unavailable = 0
     for ref, e in list(dep.items()):
+        if not valid_ref(ref):
+            raise ValueError(f"state _deploy entry {ref} is malformed")
         repo = ref.rpartition("#")[0]
         if time.time() - e.get("t", 0) > 7 * 86400: del dep[ref]; continue
         try:
@@ -191,6 +215,8 @@ def deploy_check(dep, flags, cache):
     return unavailable
 
 def open_asks(ref):
+    if not valid_ref(ref):
+        raise ValueError("ref is not a valid repo#number")
     repo, _, n = ref.rpartition("#")
     if not ASKS or not os.path.exists(ASKS): return []
     short = repo.rpartition("/")[2]
@@ -305,16 +331,15 @@ def main():
                 raise ValueError("state is not an object")
             if not isinstance(old.get("_deploy", {}), dict) or not isinstance(old.get("_pending", []), list):
                 raise ValueError("state _deploy or _pending has the wrong type")
-            refpat = re.compile(r"^[^\s#]+#[0-9]+$")
             for ref, ent in old.items():
                 if ref.startswith("_"):
                     continue
-                if not refpat.fullmatch(ref) or not isinstance(ent, dict) or not all(
+                if not valid_ref(ref) or not isinstance(ent, dict) or not all(
                         isinstance(ent.get(k), str) for k in ("title", "checks", "review")):
                     raise ValueError(f"state entry {ref} is malformed")
                 ent["title"] = clean(ent["title"])
             for ref, e in old.get("_deploy", {}).items():
-                if not (refpat.fullmatch(ref) and isinstance(e, dict)
+                if not (valid_ref(ref) and isinstance(e, dict)
                         and isinstance(e.get("sha"), str) and re.fullmatch(r"[A-Za-z0-9._-]+", e["sha"])
                         and isinstance(e.get("title"), str)
                         and isinstance(e.get("wf"), (int, str)) and not isinstance(e.get("wf"), bool)
