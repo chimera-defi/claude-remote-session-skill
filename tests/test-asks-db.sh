@@ -1333,8 +1333,6 @@ else:
 PY
 done
 
-if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi
-
 # 20. write_roots: XDG_CONFIG_HOME is already the config dir; REPEATS is confined to its own roots.
 XDG=$T/xdg; mkdir -p "$XDG/crss"
 python3 - "$A" "$XDG" <<'PY'
@@ -1344,10 +1342,11 @@ spec = importlib.util.spec_from_file_location("asks_wr", script)
 asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
 os.environ.pop("CRSS_HOME", None); os.environ.pop("CRSS_REPEATS", None)
 os.environ["XDG_CONFIG_HOME"] = xdg
-meta = {"source_path:REPEATS": f"{xdg}/crss/operator-repeats.md"}
-roots = asks.write_roots(meta, xdg, True, "operator-repeats.md")
+roots = asks.write_roots({}, xdg, True, "operator-repeats.md")
+home = os.path.expanduser("~")
 assert any(asks.under_root(pathlib.Path(f"{xdg}/crss/operator-repeats.md"), r) for r in roots), roots
-assert not any(asks.under_root(pathlib.Path(os.path.expanduser("~/other/operator-repeats.md")), r) for r in roots), roots
+assert not any(asks.under_root(pathlib.Path(f"{home}/.config/crss/operator-repeats.md"), r) for r in roots), roots
+assert not any(asks.under_root(pathlib.Path(f"{home}/other/operator-repeats.md"), r) for r in roots), roots
 PY
 eq "write_roots uses XDG_CONFIG_HOME/crss and not all of home" "$?" 0
 fresh r20; cp "$L/operator-repeats.md" "$D/"; run build --ledger "$D" --db "$D/db"
@@ -1360,3 +1359,5 @@ PY
 before=$(sum "$HOME/evil/operator-repeats.md" "$D/ASKS.md")
 run render --db "$D/db" --out "$D"; refused "render to a repointed repeats source under HOME" "$HOME/evil/operator-repeats.md" "$D/ASKS.md"
 chk "repointed repeats message" 1 "outside the folders this run may write into; nothing written"
+
+if [ "$fail" = 0 ]; then echo "PASS test-asks-db"; else echo "FAILED test-asks-db"; exit 1; fi

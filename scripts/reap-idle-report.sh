@@ -15,7 +15,7 @@ open="$T/open-rows"
 
 # Open ASKS rows: numeric table rows (leading pipe optional) not marked closed/archived/done/merged/etc.
 if [ -e "$LED" ] || [ -L "$LED" ]; then
-  { [ -d "$LED" ] && [ -r "$LED" ] && [ -x "$LED" ]; } || { echo "reap-idle-report: cannot read ledger $LED" >&2; exit 1; }
+  { [ -d "$LED" ] && [ -x "$LED" ]; } || { echo "reap-idle-report: cannot read ledger $LED" >&2; exit 1; }
 fi
 if [ -e "$LED/ASKS.md" ] || [ -L "$LED/ASKS.md" ]; then
   { [ -f "$LED/ASKS.md" ] && [ -r "$LED/ASKS.md" ]; } || { echo "reap-idle-report: cannot read $LED/ASKS.md" >&2; exit 1; }
