@@ -1061,7 +1061,7 @@ routine() { # NAME MESSAGE-FILE SESSION-ID [--file PATH]: true when the watcher 
 }
 
 hold() { # NAME MESSAGE-FILE [--file PATH]: caller holds paste_lock; 1 when no unacked row could be left
-  local s out helper=${SELF%/*}/bus-audit
+  local s out helper=${SELF%/*}/bus-audit posted=0
   [ -z "${key:-}" ] || [[ $(key_row "$1" "$key") != *$'\theld\t'* ]] || return 0 # a retry leaves no second row
   if [ -z "${CRSS_NO_BUS_MIRROR:-}" ]; then
     command -v bus >/dev/null 2>&1 || return 1
@@ -1069,8 +1069,12 @@ hold() { # NAME MESSAGE-FILE [--file PATH]: caller holds paste_lock; 1 when no u
     [ -x "$helper" ] || helper=$helper.py
     out=$(BUS_SENDER=${s:-crss} python3 "$helper" registered "$1" held "${3:-}" <"$2" 2>&1 >/dev/null) || return 1
     [[ $out == *'left unread'* && $out != *'not acked'* ]] || return 1
+    posted=1
   fi
-  [ -z "${key:-}" ] || key_mark "$1" "$key" held 0 - "$(msg_digest "$2")" || return 1
+  if [ -n "${key:-}" ] && ! key_mark "$1" "$key" held 0 - "$(msg_digest "$2")"; then
+    [ "$posted" = 0 ] || return 3 # the row is already unread: do not paste it as well
+    return 1
+  fi
 }
 
 owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has another owner; the send goes on either way
@@ -1081,18 +1085,18 @@ owner_hint() { # NAME MESSAGE-FILE: one line when an open ask about this has ano
 }
 
 cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
-  local n=${1:-} argc=$# f='' key='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline how orig=("$@") kp=0 urgent=${CRSS_SEND_NOW:-} pf=("${@:2}")
+  local n=${1:-} argc=$# f='' key='' before tmp want='' title0='' r s sid0 tf='' sz=0 cw='' rc=0 deadline how kp=0 urgent=${CRSS_SEND_NOW:-} pf=("${@:2}")
+  local -a sw=("$n")
   while [ ${#pf[@]} -gt 0 ]; do
     case ${pf[0]} in
-      --key) kp=1; pf=("${pf[@]:2}") ;;
-      --file|--expect-identity) pf=("${pf[@]:2}") ;;
+      --key) kp=1; sw+=("${pf[@]:0:2}"); pf=("${pf[@]:2}") ;;
+      --file|--expect-identity) sw+=("${pf[@]:0:2}"); pf=("${pf[@]:2}") ;;
       --now) pf=("${pf[@]:1}") ;;
-      *) break ;;
+      *) sw+=("${pf[@]}"); break ;;
     esac
   done
   if [ "$kp" = 0 ] && swarm_only "$n"; then
-    [ "${orig[1]:-}" != --now ] || orig=("$n" "${orig[@]:2}") # swarm takes no flag of ours
-    swarm_cli send "${orig[@]}"; return
+    swarm_cli send "${sw[@]}"; return # --now is ours, not swarm's
   fi
   [ $# -gt 0 ] || { known "$n"; return 2; }
   shift
@@ -1144,7 +1148,9 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   fi
   if { [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\theld\t'* ]]; } ||
     { [ "$urgent" != 1 ] && { [ -z "$key" ] || [ -z "$(key_row "$n" "$key")" ]; } && routine "$n" "$tmp" "$sid0" "$f"; }; then
-    if paste_lock "$n" hold "$n" "$tmp" "$f"; then
+    rc=0; paste_lock "$n" hold "$n" "$tmp" "$f" || rc=$?
+    if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then
+      [ "$rc" -ne 3 ] || echo "crss: $n: key $key could not be recorded; this held row will not be de-duplicated" >&2
       # a caller that posted its own row must not ack it: this exit keeps it unread
       [ -z "${CRSS_NO_BUS_MIRROR:-}" ] || { echo "UNVERIFIED: held"; return 1; }
       echo "held: goes with the next wake"; return 0
