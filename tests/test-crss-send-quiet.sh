@@ -5,7 +5,7 @@ set -uo pipefail
 # shellcheck source=tests/lib/crss-test-setup.sh
 . "$(dirname "$0")/lib/crss-test-setup.sh"
 unset CRSS_SEND_NOW CRSS_NO_BUS_MIRROR CRSS_MAILBOX_OWNERS
-export CRSS_MAILBOX_PAUSED=$T/paused CRSS_NO_PRECOMPACT=1
+export CRSS_MAILBOX_PAUSED=$T/paused CRSS_NO_PRECOMPACT=1 CRSS_MAILBOX_CURSORS=$T/cursors.json
 reg=$HOME/.config/agent-host/mailbox-owners.json
 printf '%s\n' '{"ignore":["*crypto*"],"mailboxes":[{"mailbox":"a1","owner_session_prefix":"ah_a1"},{"mailbox":"c-crypto","owner_session_prefix":"ah_a1"},{"mailbox":"rl","owner_session_prefix":"ah_a1","relay":{"kinds":["alert"]}}]}' >"$reg"
 got() { grep -cxF "\"$1\"" "$FAKE_LOG"; }
@@ -40,6 +40,17 @@ out=$(s a1 while-paused); idle a1; check "a paused mailbox pastes" [ "$(got whil
 rm -f "$T/p/a1"; mv "$reg" "$reg.on"; echo '{"mailboxes":[]}' >"$reg"
 out=$(s a1 unregistered); idle a1; check "an unregistered target pastes" [ "$(got unregistered)" = 1 ]
 mv "$reg.on" "$reg"
+
+# a session the watcher carries without a registry entry
+echo '{"unregistered":{"launcher":"x"},"mailboxes":[]}' >"$reg.imp"; mv "$reg" "$reg.on"; cp "$reg.imp" "$reg"
+cur() { printf '{"implicit":["a1"],"mailboxes":{"a1":{"cursor":1%s}}}' "$1" >"$T/cursors.json"; }
+cur ',"implicit_session":"ah_a1"'; : >"$BUSLOG"; out=$(s a1 implicit-held)
+check "a watcher-implicit session is held" [ "$out/$(got implicit-held)/$(cat "$BUSLOG")" = "held: goes with the next wake/0/BUS|post|a1|direct: implicit-held|note|orch" ]
+out=$(s a1 "implicit ready?"); idle a1; check "an urgent send to an implicit session pastes" [ "$(got "implicit ready?")" = 1 ]
+cur ''; out=$(s a1 other-session); idle a1; check "the watcher reads it into another tmux session: pasted" [ "$(got other-session)" = 1 ]
+cur ',"implicit_session":"ah_a1"'; echo '{"mailboxes":[]}' >"$reg"
+out=$(s a1 no-template); idle a1; check "no unregistered template, so nothing is carried: pasted" [ "$(got no-template)" = 1 ]
+mv "$reg.on" "$reg"; rm -f "$T/cursors.json"
 
 : >"$BUSLOG"
 out=$(s a1 --key k1 keyed); out2=$(s a1 --key k1 keyed); out3=$(s a1 --key k1 --now keyed)
