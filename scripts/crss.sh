@@ -856,8 +856,8 @@ cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
     0) echo "crss: suggest is off: set CRSS_SUGGEST=haiku (or codex) in $cfg" >&2; return 2 ;;
     *) echo "crss: bad CRSS_SUGGEST: $CRSS_SUGGEST (haiku, codex or 0)" >&2; return 2 ;;
   esac
-  h=$(helper suggest-next); [ -n "$h" ] || die "suggest-next not found beside $SELF: run scripts/install.sh --apply"
   [ "$*" != --check ] || return 0
+  h=$(helper suggest-next); [ -n "$h" ] || die "suggest-next not found beside $SELF: run scripts/install.sh --apply"
   [[ $# -ge 1 && $# -le 2 && $k =~ ^[123]$ ]] || { echo "crss: usage: crss suggest NAME [1|2|3] | --check" >&2; return 2; }
   known "$n" || return 2
   if env_ok "$n"; then load "$n"; else SID=$(field "$n" sessionId); fi
