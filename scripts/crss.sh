@@ -661,7 +661,7 @@ own_scope() { # sets the caller's scope: stopping a unit must not kill the share
   fi
 }
 cmd_up() {
-  local n ns cmd scope=() p rc=0
+  local n ns cmd scope=() p rc=0 unmarked
   load_ptree
   own_scope
   if [ $# -gt 0 ]; then local a; for a; do need "$a"; done; fi
@@ -669,14 +669,17 @@ cmd_up() {
   for n in $ns; do
     ( load "$n" ) || { echo "$n: bad env file, skipped" >&2; continue; }
     load "$n"
+    unmarked=0
     if [ -n "$REAPED" ]; then # reaped, worktree kept: only an explicit up NAME brings it back
       [ $# -gt 0 ] || continue
       sed_env "$n" '/^REAPED=/d' || die "cannot unmark $n"
+      unmarked=1
     fi
     if has_tmux "$n"; then sync_sid "$n"; continue; fi
     p=''
     if [ ${#CMD[@]} -eq 0 ]; then p=$(live_sid "$SID"); fi
     if [ -n "$p" ]; then
+      [ "$unmarked" = 0 ] || mark_reaped "$n" || echo "crss: $n: could not restore REAPED" >&2
       echo "$n: not started, claude $p already runs session $SID outside tmux ah_$n" >&2; continue
     fi
     big_transcript_note "$SID"
@@ -684,7 +687,11 @@ cmd_up() {
     # shellcheck disable=SC2086
     # CRSS_TMUX may carry words (default: env -u TMUX tmux)
     if ! "${scope[@]}" $CRSS_TMUX new-session -d -s "ah_$n" -x 220 -y 50 -c "$DIR" "$cmd"; then
-      has_tmux "$n" || { echo "$n: not started" >&2; rc=1; } # else another starter won
+      if has_tmux "$n"; then : # another starter won
+      else
+        [ "$unmarked" = 0 ] || mark_reaped "$n" || echo "crss: $n: could not restore REAPED" >&2
+        echo "$n: not started" >&2; rc=1
+      fi
       continue
     fi
     echo "$n: started"

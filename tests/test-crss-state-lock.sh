@@ -45,4 +45,9 @@ out=$("$C" reap s 2>&1); rc=$?
 rmdir "$SS/.s.env.lock"
 check "reap: an unusable state lock is reported as kept, not silently" bash -c '[[ $2 == *kept* && $2 == *cannot* ]] && ! grep -q ^REAPED= "$3/s.env"' _ "$rc" "$out" "$SS"
 
+# 4. An explicit up that cannot start keeps the reaped mark.
+mk
+out=$(CRSS_TMUX=false "$C" up s 2>&1); rc=$?
+check "up: a failed start keeps REAPED=1" bash -c '[ "$1" = 1 ] && [[ $2 == *"not started"* ]] && grep -qx REAPED=1 "$3/s.env"' _ "$rc" "$out" "$SS"
+
 [ "$F" = 0 ] || exit 1
