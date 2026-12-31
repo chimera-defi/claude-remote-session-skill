@@ -477,6 +477,8 @@ def proc_audit():
 def post_procs(found, pytest, pmax):
     by = {}
     for p in found:
+        if not live_ok:
+            p["skip_post"] = True
         if not p.get("unit") and not p.get("signalled") and not p.get("skip_post"): by.setdefault(p["owner"], []).append(p)
     for o, ps in by.items():
         key = hashlib.sha1(" ".join(sorted(f"{p['pid']}:{p['start']}" for p in ps)).encode()).hexdigest()[:12]
