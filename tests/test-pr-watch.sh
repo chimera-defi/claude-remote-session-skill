@@ -413,4 +413,25 @@ for body in ("https://github.com/fakeorg/r/pull/7", "fakeorg/r's PR 7", "FAKEORG
 assert run("fakeorg/claude-remote-session-skill#7", "https://github.com/fakeorg/claude-remote-session-skill/pull/7")[0].startswith("ASKS")
 assert run("fakeorg/claude-remote-session-skill#7", "claude-remote-session-skill's PR 7")[0].startswith("ASKS")
 PY
+# remote PR titles cannot carry Unicode line separators or bidi controls into state or digest
+rm -f "$F2/st/pr-watch.json" "$F2/digest"
+python3 - "$F2/search.json" <<'PY'
+import json,sys
+json.dump([{"repository":{"nameWithOwner":"o/r"},"number":7,"title":"Fix\u2028forged\u202eEVIL"}], open(sys.argv[1],"w"))
+PY
+echo '{"statusCheckRollup":[],"reviewDecision":""}' >"$F2/view.json"
+pwstate >/dev/null
+python3 - "$F2/st/pr-watch.json" <<'PY' || fail=1
+import json,sys
+t=json.load(open(sys.argv[1]))["o/r#7"]["title"]
+assert "\u2028" not in t and "\u202e" not in t, repr(t)
+PY
+echo '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviewDecision":""}' >"$F2/view.json"
+rm -f "$F2/digest"; pwstate >/dev/null
+python3 - "$F2/digest" <<'PY' || fail=1
+import sys
+s=open(sys.argv[1], encoding="utf-8").read()
+assert "\u2028" not in s and "\u202e" not in s, repr(s)
+assert len(s.splitlines()) == 1, repr(s)
+PY
 [ $fail = 0 ] && echo "ok pr-watch"; exit $fail

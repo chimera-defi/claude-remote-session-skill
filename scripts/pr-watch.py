@@ -44,7 +44,7 @@ REPO_RE = re.compile(rf"^{_SEG}/{_SEG}$")
 REF_RE = re.compile(rf"^{_SEG}/{_SEG}#[1-9][0-9]*$")
 
 def clean(s):
-    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", s)
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]", " ", s)
 
 def valid_ref(ref):
     return isinstance(ref, str) and bool(REF_RE.fullmatch(ref))
