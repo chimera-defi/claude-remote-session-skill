@@ -28,7 +28,7 @@ from pathlib import Path
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 
-def read_regular(path, errors="replace"):
+def read_regular(path, errors="strict"):
     """Read path only when it is a regular file: a FIFO or device must not hang the desk state."""
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     try:
@@ -117,7 +117,7 @@ def open_asks():
 def ready():
     try:
         hours = int((time.time() - LAND_READY.stat().st_mtime) / 3600)
-        text = read_regular(LAND_READY)
+        text = read_regular(LAND_READY, errors="replace")
     except OSError:
         return "? READY branches"
     n = sum(1 for line in text.splitlines() if line.split("\t")[5:6] == ["READY"])
