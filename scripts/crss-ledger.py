@@ -16,11 +16,30 @@ Subcommands (all stdlib, read each ledger once):
 Env: LAUNCHER_LEDGER, CRSS_HOME, CRSS_CONFIG, CRSS_TOOL_INDEX, CRSS_REPEATS, CRSS_STATE, CRSS_NAME, CRSS_NOW,
 CRSS_ROUTING (or SWARM_ROUTING), CRSS_METERS.
 """
-import argparse, hashlib, json, os, re, signal, subprocess, sys
+import argparse, hashlib, json, os, re, signal, stat, subprocess, sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+
+
+def read_regular(path, errors="strict", binary=False):
+    """Read path only when it is a regular file: a FIFO or device must not hang a ledger query."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{path} is not a regular file")
+        if binary:
+            with os.fdopen(fd, "rb") as f:
+                fd = None
+                return f.read()
+        with os.fdopen(fd, encoding="utf-8", errors=errors) as f:
+            fd = None
+            return f.read()
+    finally:
+        if fd is not None:
+            os.close(fd)
+
 
 H = os.path.expanduser("~")
 LEDGER = Path(os.environ.get("LAUNCHER_LEDGER") or f"{H}/.sessions/launcher-ledger")
@@ -120,7 +139,7 @@ def cmd_tasks(args):
     if not path.is_file():
         path = LEDGER / "TASKS.md"
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = read_regular(path, errors="replace")
     except OSError as e:
         print(f"crss tasks: {path}: {e.strerror or e}", file=sys.stderr)
         return 1
@@ -163,7 +182,7 @@ def id_match(cell, query):
 def older_than(digest, source):
     """True when a snapshot's recorded sha256 no longer matches its source."""
     try:
-        return bool(digest) and hashlib.sha256(source.read_bytes()).hexdigest() != digest
+        return bool(digest) and hashlib.sha256(read_regular(source, binary=True)).hexdigest() != digest
     except OSError:
         return False
 
@@ -200,7 +219,7 @@ def show_all(args, records):
 def cmd_asks(args):
     path = LEDGER / "ASKS_OPEN.json"
     try:
-        records = json.loads(path.read_text(encoding="utf-8"))
+        records = json.loads(read_regular(path))
     except OSError as e:
         print(f"crss asks: {path}: {e.strerror or e} (run asks-open)", file=sys.stderr)
         return 1
@@ -261,7 +280,7 @@ def operator_zone():
     """The zone named in CRSS_HOME/operator-tz, else None (this host's zone)."""
     try:
         from zoneinfo import ZoneInfo
-        return ZoneInfo((CRSS_HOME / "operator-tz").read_text(encoding="utf-8").strip())
+        return ZoneInfo(read_regular(CRSS_HOME / "operator-tz").strip())
     except (OSError, ValueError, ImportError, LookupError):
         return None
 
@@ -332,7 +351,7 @@ def current_name():
     if sid:
         try:
             for f in sorted(STATE.glob("*.env")):
-                body = f"\n{f.read_text(encoding='utf-8', errors='replace')}\n"
+                body = f"\n{read_regular(f, errors='replace')}\n"
                 if f"\nSID={sid}\n" in body:
                     return f.stem
         except OSError:
@@ -387,7 +406,7 @@ def cmd_fleet(args):
     view = LEDGER / "FLEET_TASKS_OPEN.md"
     raw = LEDGER / "FLEET_TASKS.md"
     try:
-        text = view.read_text(encoding="utf-8", errors="replace") if view.is_file() else None
+        text = read_regular(view, errors="replace") if view.is_file() else None
         made = re.search(r"^Source: .*sha256:([0-9a-f]{64})", text or "", re.M)
         if made and older_than(made.group(1), raw):
             print("crss fleet: FLEET_TASKS_OPEN.md is older than FLEET_TASKS.md; reading FLEET_TASKS.md", file=sys.stderr)
@@ -397,7 +416,7 @@ def cmd_fleet(args):
             rows = fleet_cells(text)
         else:
             source = raw
-            rows = fleet_from_raw(raw.read_text(encoding="utf-8", errors="replace"))
+            rows = fleet_from_raw(read_regular(raw, errors="replace"))
     except OSError as e:
         print(f"crss fleet: {e.strerror or e}", file=sys.stderr)
         return 1
@@ -442,7 +461,7 @@ def cmd_repeats(args):
         return 2
     path = REPEATS if REPEATS.is_file() or os.environ.get("CRSS_REPEATS") else DEFAULT_REPEATS
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = read_regular(path, errors="replace")
     except OSError as e:
         print(f"crss repeats: {path}: {e.strerror or e}", file=sys.stderr)
         return 1
@@ -481,7 +500,7 @@ def cmd_tool(args):
         return 2
     path = TOOL_INDEX
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = read_regular(path, errors="replace")
     except OSError as e:
         print(f"crss tool: {path}: {e.strerror or e}", file=sys.stderr)
         return 1
@@ -515,7 +534,7 @@ def cmd_lanes(args):
     if not os.access(routing, os.R_OK):
         return fail(f"lanes: no routing file at {routing}")
     try:
-        lanes = json.loads(Path(routing).read_text(encoding="utf-8"))
+        lanes = json.loads(read_regular(routing))
         lanes = lanes.get("lanes", {}) if isinstance(lanes, dict) else None
         if not isinstance(lanes, dict):
             raise ValueError("lanes is not an object")
@@ -523,7 +542,7 @@ def cmd_lanes(args):
         return fail(f"lanes: cannot read {routing}: {e}")
     latest = {}
     try:
-        meters = Path(os.environ.get("CRSS_METERS") or LEDGER / "swarm/METERS.md").read_text(encoding="utf-8", errors="replace")
+        meters = read_regular(os.environ.get("CRSS_METERS") or LEDGER / "swarm/METERS.md", errors="replace")
     except OSError:
         meters = ""
     for line in meters.splitlines():
@@ -562,7 +581,7 @@ def cmd_fable(args):
     if not path.is_file():
         return fail(f"fable: no ledger at {path}")
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = read_regular(path, errors="replace").splitlines()
     except OSError as e:
         return fail(f"fable: cannot read {path}: {e.strerror or e}")
     for n, line in enumerate(lines, 1):
@@ -612,7 +631,7 @@ def cmd_handoff(args):
     if not readable_root(path):
         return fail(f"handoff: {path} is outside the ledgers this session may read")
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = read_regular(path, errors="replace").splitlines()
     except OSError as e:
         return fail(f"handoff: cannot read {path}: {e.strerror or e}")
 

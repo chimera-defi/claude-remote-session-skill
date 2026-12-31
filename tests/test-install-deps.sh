@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 S="$TMP/stub"; mkdir -p "$S"
-for c in bash dirname grep id env tee mkdir chmod; do ln -s "$(command -v "$c")" "$S/$c"; done
+for c in bash dirname grep id env tee mkdir chmod rm mv; do ln -s "$(command -v "$c")" "$S/$c"; done
 cat > "$S/root" <<'EOS'
 #!/usr/bin/env bash
 printf 'root %s\n' "$*" >> "$LOG"
@@ -81,4 +81,20 @@ rm -f "$TMP/keyrings/githubcli-archive-keyring.gpg" "$TMP/sources/github-cli.lis
   bash "$ROOT/scripts/install-deps.sh" > "$TMP/out3" 2> "$TMP/err3")
 [[ $(stat -c %a "$TMP/keyrings/githubcli-archive-keyring.gpg") == 644 ]] || fail "keyring not mode 644"
 [[ $(stat -c %a "$TMP/sources/github-cli.list") == 644 ]] || fail "gh sources not mode 644"
+# A failed key download must not create or truncate the apt keyring.
+printf 'OLDDATA\n' > "$TMP/keyrings/githubcli-archive-keyring.gpg"
+cat > "$S/curl" <<'EOS'
+#!/usr/bin/env bash
+exit 22
+EOS
+chmod +x "$S/curl"
+if LOG="$TMP/log" PATH="$S" \
+  CRSS_DEPS_ROOT_CMD="$S/root" \
+  CRSS_DEPS_GH_KEYRING="$TMP/keyrings/githubcli-archive-keyring.gpg" \
+  CRSS_DEPS_GH_SOURCES="$TMP/sources/github-cli.list" \
+  bash "$ROOT/scripts/install-deps.sh" > "$TMP/out4" 2> "$TMP/err4"; then
+  fail "install-deps succeeded with failing curl"
+fi
+[[ $(cat "$TMP/keyrings/githubcli-archive-keyring.gpg") == OLDDATA ]] || fail "failed curl truncated keyring"
+[[ ! -e "$TMP/keyrings/githubcli-archive-keyring.gpg.new" ]] || fail "failed curl left temp keyring"
 echo "ok install-deps"

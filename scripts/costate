@@ -19,12 +19,28 @@ import os
 import re
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+
+
+def read_regular(path, errors="replace"):
+    """Read path only when it is a regular file: a FIFO or device must not hang the desk state."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{path} is not a regular file")
+        with os.fdopen(fd, encoding="utf-8", errors=errors) as f:
+            fd = None
+            return f.read()
+    finally:
+        if fd is not None:
+            os.close(fd)
+
 
 H = os.path.expanduser("~")
 CRSS_HOME = Path(os.environ.get("CRSS_HOME") or f"{os.environ.get('XDG_CONFIG_HOME') or H + '/.config'}/crss")
@@ -58,7 +74,7 @@ MAILBOXES = CONF["COSTATE_MAILBOXES"].split()
 
 def seq_of(name):
     try:
-        return int((STATE_ROOT / name / "bus.seq").read_text().strip())
+        return int(read_regular(STATE_ROOT / name / "bus.seq").strip())
     except (OSError, ValueError):
         return None
 
@@ -83,7 +99,7 @@ def unacked(name):
 
 def open_asks():
     try:
-        records = json.loads((LEDGER / "ASKS_OPEN.json").read_text(encoding="utf-8"))
+        records = json.loads(read_regular(LEDGER / "ASKS_OPEN.json"))
     except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(records, list):
@@ -101,7 +117,7 @@ def open_asks():
 def ready():
     try:
         hours = int((time.time() - LAND_READY.stat().st_mtime) / 3600)
-        text = LAND_READY.read_text(encoding="utf-8", errors="replace")
+        text = read_regular(LAND_READY)
     except OSError:
         return "? READY branches"
     n = sum(1 for line in text.splitlines() if line.split("\t")[5:6] == ["READY"])

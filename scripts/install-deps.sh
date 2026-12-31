@@ -40,8 +40,13 @@ apt install -y "${packages[@]}"
 if ! command -v gh >/dev/null 2>&1 || [[ ! -f "$GH_KEYRING" || ! -f "$GH_SOURCES" ]]; then
   arch=$(dpkg --print-architecture)
   as_root mkdir -p -m 755 -- "$(dirname -- "$GH_KEYRING")"
-  curl -fsSL -- "$GH_KEY_URL" | as_root tee -- "$GH_KEYRING" >/dev/null
-  as_root chmod 644 -- "$GH_KEYRING"
+  key_new="${GH_KEYRING}.new"
+  if ! curl -fsSL -- "$GH_KEY_URL" | as_root tee -- "$key_new" >/dev/null; then
+    as_root rm -f -- "$key_new"
+    exit 1
+  fi
+  as_root chmod 644 -- "$key_new"
+  as_root mv -f -- "$key_new" "$GH_KEYRING"
   as_root mkdir -p -m 755 -- "$(dirname -- "$GH_SOURCES")"
   printf 'deb [arch=%s signed-by=%s] %s stable main\n' "$arch" "$GH_KEYRING" "$GH_REPO" |
     as_root tee -- "$GH_SOURCES" >/dev/null
