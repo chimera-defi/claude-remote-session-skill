@@ -79,7 +79,7 @@ checked() {  # source target label repo-path...
   (( ! apply )) || verb=UPDATED
   base=$(git -C "$ROOT" rev-parse -q --verify origin/main) || base=HEAD
   past=$(git -C "$ROOT" rev-list --objects "$base" -- "$@")
-  if ! grep -q "^$(git hash-object --no-filters -- "$dst") " <<<"$past"; then
+  if [[ ! -L $dst ]] && ! grep -q "^$(git hash-object --no-filters -- "$dst") " <<<"$past"; then
     printf 'LIVE-PATCH %s\n' "$label"; [[ -L $dst ]] || diff -u -- "$dst" "$f" || true; guards_refused=1; return
   fi
   printf '%s %s (backup %s)\n' "$verb" "$label" "$bk/${dst##*/}"
@@ -107,7 +107,7 @@ guards() {
   for f in "$src"/*.py; do
     n=${f##*/}
     [[ $n != end-turn.py ]] || continue
-    if [[ ! -e $dst/$n ]]; then printf 'ABSENT guards/%s\n' "$n"; continue; fi
+    if [[ ! -e $dst/$n && ! -L $dst/$n ]]; then printf 'ABSENT guards/%s\n' "$n"; continue; fi
     checked "$f" "$dst/$n" "guards/$n" "hooks/guards/$n"
   done
   for f in "$dst"/*.py; do
