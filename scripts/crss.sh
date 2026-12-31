@@ -881,9 +881,10 @@ suggest_push() {
   valid_name "$n" && [ -n "$sid" ] && [ "$sid" = "$(field "$n" sessionId)" ] || return 0
   records open "$f" "${CRSS_SUGGEST_OPEN_MIN:-60}" || return 0
   msg=$(records last "$f") && [ -n "$msg" ] || return 0
-  stamp=$CRSS_STATE/$n.suggested; last=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
+  stamp=$CRSS_STATE/$n.suggested; state_file_ok "$stamp" || return 0
+  last=$(tail -n 50 "$f" | grep '"type":"assistant"' | tail -n 1 | cksum)
   [ "$last" != "$(cat "$stamp" 2>/dev/null)" ] || return 0 # a turn that stopped twice
-  echo "$last" >"$stamp"
+  ( umask 077; printf '%s\n' "$last" >"$stamp" ) || return 0
   h=$(helper suggest-next); mapfile -t r < <(python3 "$h" --lane "$CRSS_SUGGEST" <<<"$msg")
   [ "$last" = "$(cat "$stamp")" ] || return 0 # a later turn ended while the model wrote
   read -ra h <<<"$CRSS_SUGGEST_PUSH"

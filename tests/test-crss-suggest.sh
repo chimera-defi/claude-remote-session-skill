@@ -68,5 +68,8 @@ push; check "--push: his prompt is old: nothing" [ "$got" = "" ]
 prompt queued "$now" "$app"
 printf '#!/bin/sh\necho ran >>%s; echo noise; exit 1\n' "$T/pushed" >"$T/fake/push"; say p6 '"end_turn"' text text "Done, not pushed."
 push; check "--push: a failing command: run, exits 0, prints nothing" [ "$rc/$out/$got" = 0//ran ]
+rm -f "$CRSS_STATE/s1.suggested"; printf 'ORIGINAL\n' >"$T/victim"; ln -s "$T/victim" "$CRSS_STATE/s1.suggested"
+say p7 '"end_turn"' text text "Done, not pushed."
+push; check "--push: a symlinked state file is not written through" bash -c '[ "$(cat "$1")" = ORIGINAL ] && [ -L "$2" ] && [ -z "$3" ]' _ "$T/victim" "$CRSS_STATE/s1.suggested" "$got"
 [ "$F" = 0 ] && echo "ALL PASS"
 exit "$F"
