@@ -197,22 +197,25 @@ def _drop(work, session, entry):
     items = work["pending"].get(session, [])
     if entry in items: items.remove(entry)
     if session in work["pending"] and not items: work["pending"].pop(session, None)
+def _row_is(row, rows):
+    seq = _seq(row)
+    if seq is not None: return any(_seq(r) == seq for r in rows)
+    return row in rows
 def _add_row(work, session, mailbox, owner, row):
     entry = _entry(work, session, "mailbox", mailbox=mailbox) or _new(
         work, session, {"wake_kind": "mailbox", "mailbox": mailbox, "owner": owner, "rows": []})
     seq = _seq(row)
-    if (seq is not None and seq in {_seq(r) for r in entry["rows"]}) or (seq is None and row in entry["rows"]):
+    if seq is not None:
+        for i, existing in enumerate(entry["rows"]):
+            if _seq(existing) == seq:
+                entry["rows"][i] = row
+                return entry
+    elif row in entry["rows"]:
         return entry
     entry["rows"].append(row)
     return entry
 def _queue_rows(work, session, mailbox, owner, rows):
-    entry = _entry(work, session, "mailbox", mailbox=mailbox)
-    seen = {_seq(r) for r in (entry or {}).get("rows", []) if _seq(r) is not None}
-    for row in rows:
-        seq = _seq(row)
-        if seq is not None and seq in seen: continue
-        _add_row(work, session, mailbox, owner, row)
-        if seq is not None: seen.add(seq)
+    for row in rows: _add_row(work, session, mailbox, owner, row)
 def _block(caps, work, session, now):
     if caps: return caps[0]
     recent = [t for t in work["wakes_last_hour"].get(session, []) if t > now - 3600]
@@ -240,13 +243,13 @@ def _next_floor(work, session, mailbox, sent_rows, extra_handled=()):
     sent = [s for r in sent_rows for s in [_seq(r)] if s is not None]
     handled = set(work["delivered"].get(mailbox) or ()) | set(sent) | {s for s in extra_handled if s is not None}
     left = {s for e in work["pending"].get(session, []) if e.get("wake_kind") == "mailbox"
-            and e.get("mailbox") == mailbox for r in e.get("rows", []) if r not in sent_rows
+            and e.get("mailbox") == mailbox for r in e.get("rows", []) if not _row_is(r, sent_rows)
             for s in [_seq(r)] if s is not None}
     return _advance_floor(work["last_seq"].get(mailbox, 0), handled, left)
 def _mcommit(work, session, mailbox, sent_rows, now, extra_handled=()):
     for e in list(work["pending"].get(session, [])):
         if e.get("wake_kind") == "mailbox" and e.get("mailbox") == mailbox:
-            e["rows"] = [r for r in e.get("rows", []) if r not in sent_rows]
+            e["rows"] = [r for r in e.get("rows", []) if not _row_is(r, sent_rows)]
             if not e["rows"]: _drop(work, session, e)
     sent = [s for r in sent_rows for s in [_seq(r)] if s is not None]
     delivered = set(work["delivered"].get(mailbox) or ()) | set(sent)
@@ -318,7 +321,7 @@ def _mailbox(req, work, now, dry_run, send, caps, registry, open_asks, launcher)
     if rows and not live and not pending_before: return _skip("all_acked", dry_run)
     fresh = [r for r in live if _seq(r) is None or (_seq(r) > last_seq and _seq(r) not in delivered)]
     if rows and not fresh and not pending_before: return _skip("already_delivered", dry_run)
-    retry = [r for r in (queued or {}).get("rows", []) if _pass_row(r) and not _acked(r, now) and r not in fresh]
+    retry = [r for r in (queued or {}).get("rows", []) if _pass_row(r) and not _acked(r, now) and not _row_is(r, fresh)]
     classified = [(r, _urgent(r, open_asks), _pass_row(r)) for r in fresh + retry]
     normal = [r for r, why, bypass in classified if not why and not bypass]
     immediate = [(r, why, bypass) for r, why, bypass in classified if why]
