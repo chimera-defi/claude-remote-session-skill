@@ -32,6 +32,11 @@ tmux -L "$SOCK" kill-session -t =ah_down-1224
 is down-1224 none:2
 echo REAPED=1 >>"$CRSS_STATE/down-1224.env"
 is down-1224 down-1226
+"$C" spawn plain "$T/work" >/dev/null
+"$C" spawn plain-1230 "$T/work" >/dev/null
+tmux -L "$SOCK" kill-session -t =ah_plain-1230
+echo REAPED=1 >>"$CRSS_STATE/plain-1230.env"
+is plain-1230 plain
 idle solo-1226
 out=$("$C" send solo-1214 by-old-name 2>"$T/err"); rc=$?
 check "send to an older dated name reaches the live session and says so" [ "$rc/$out/$(cat "$T/err")" = "0/delivered/crss: solo-1214 is solo-1226 now, sent there" ]

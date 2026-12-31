@@ -109,7 +109,7 @@ resolve_name() { # NAME: the live session a seat name, registry old name, title 
     fi
     [ ${#hit[@]} -eq 1 ] || return 1
     # only forward in time: MMDD, wrapping at the new year
-    [ -z "$d" ] || { [[ ${hit[0]} =~ $re ]] && ((s = (10#${BASH_REMATCH[2]} - 10#$d + 1300) % 1300, s < 650)); } || return 1
+    if [ -n "$d" ] && [[ ${hit[0]} =~ $re ]]; then ((s = (10#${BASH_REMATCH[2]} - 10#$d + 1300) % 1300, s < 650)) || return 1; fi
   fi
   echo "${hit[0]}"
 }
