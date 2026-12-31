@@ -543,7 +543,7 @@ def confined_targets(meta, out, targets, to_ledger):
     """Refuse a write to any path outside the folders this run may write into."""
     for name, target in targets.items():
         roots = write_roots(meta, out, to_ledger, name)
-        if target.name != name:
+        if name != REPEATS and target.name != name:
             raise SystemExit(f"asks.py: {target} is not {name}; nothing written")
         if any(under_root(target, r) for r in roots):
             continue

@@ -1199,6 +1199,12 @@ run migrate --ledger "$RN/led" --work "$RN/w" --repeats "$RN/led/other.md"
 chk "other-name repeats migrate exits 0" 0 "cmp operator-repeats.md: OK"
 eq "other-name repeats rows" "$(q "$RN/w/asks.sqlite" 'select count(*) from repeats')" 1
 cmp -s "$RN/led/other.md" "$RN/w/out/operator-repeats.md" || { echo "FAIL other-name repeats render differs"; fail=1; }
+run build --ledger "$RN/led" --db "$RN/db" --repeats "$RN/led/other.md"
+editrep "$RN/db" "other-name edited rule"
+run note 1 "other-name note" --db "$RN/db"; chk "note with other-name repeats" 0 "noted 1"
+grep -qF '| 1 | other-name edited rule |' "$RN/led/other.md" || { echo "FAIL other-name repeats edit not in its source"; fail=1; }
+run render --db "$RN/db" --out "$RN/led"; chk "render to ledger with other-name repeats" 0 "render"
+[ ! -e "$RN/led/operator-repeats.md" ] || { echo "FAIL other-name repeats also written under default name"; fail=1; }
 
 # A direct md editor writing between the checks and the write is never clobbered.
 editor_race() { # what the editor does to ASKS.md between checks and write: refuse, keep its bytes
