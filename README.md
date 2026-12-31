@@ -3,7 +3,7 @@
 A [gstack](https://github.com/garrytan/gstack)-compatible Claude Code skill for long-lived Claude
 sessions on a Linux host, reachable from any device through Claude Code Remote Control.
 
-Background and write-ups: [Chimeric Labs research articles](https://chimericlabs.xyz/research/wren/).
+Write-up: [Wren: our own Claude Duet](https://chimericlabs.xyz/research/wren/)
 
 The session manager is one script, `scripts/crss.sh`. Each session is a tmux session `ah_NAME`
 running `claude --remote-control` in a restart loop that resumes the same conversation after a
