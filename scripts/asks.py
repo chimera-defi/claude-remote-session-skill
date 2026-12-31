@@ -1159,7 +1159,7 @@ def interrupted_state(old, new, current):
     return "unknown"
 
 
-def recover_pending(db):
+def recover_pending(db, out):
     """Roll back a render killed between writing files and committing.
 
     A file that holds the render's bytes, whole or cut short, gets its old bytes back, and what it
@@ -1178,14 +1178,23 @@ def recover_pending(db):
     with contextlib.closing(connect(db, readonly=True)) as con:
         row = con.execute("SELECT value FROM meta WHERE key='render_token'").fetchone()
         committed = row is not None and row[0] == payload.get("token")
+        meta = dict(con.execute("SELECT key,value FROM meta").fetchall())
     if committed:
         path.unlink(missing_ok=True)
         return
+    to_ledger = ("source_path:ASKS.md" in meta
+                 and out.resolve() == Path(meta["source_path:ASKS.md"]).parent.resolve())
     restore, unknown = [], []
     for item in reversed(payload.get("files", [])):
         target = Path(item["path"])
         old = base64.b64decode(item["old"]) if item.get("old") is not None else None
         new = base64.b64decode(item["new"]) if item.get("new") is not None else None
+        if target.name not in FILES:
+            raise SystemExit(f"asks.py: {target} is not a source file; refused")
+        expected = (Path(meta[f"source_path:{target.name}"])
+                    if to_ledger and f"source_path:{target.name}" in meta else out / target.name)
+        if target.resolve() != expected.resolve():
+            raise SystemExit(f"asks.py: {target} is outside the folders this run may write into; nothing written")
         if target.is_symlink():
             raise SystemExit(f"asks.py: {target} is a symlink; refused")
         current = read_regular(target, None)
@@ -1353,7 +1362,7 @@ def cmd_render(args):
     check_writable(args.db, out)
     with render_locks(args.db, out):
         with rsi_lock() if repeats_lock_needed(args.db, out) else contextlib.nullcontext():
-            recover_pending(args.db)
+            recover_pending(args.db, out)
             con = connect(args.db)
             replaced = []
             con.isolation_level = None
@@ -1474,7 +1483,7 @@ def edit_and_render(db, cmd, change):
     check_writable(db, out)
     with render_locks(db, out):
         with rsi_lock() if repeats_lock_needed(db, out) else contextlib.nullcontext():
-            recover_pending(db)
+            recover_pending(db, out)
             with contextlib.closing(connect(db)) as con:
                 con.isolation_level = None
                 replaced = []

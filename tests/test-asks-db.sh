@@ -975,6 +975,17 @@ eq "target symlink victim unchanged" "$(sum "$T/victim2")" "$was"
 fresh s3; before=$(state); ln -s "$D/db" "$D/linkdb"
 run render --db "$D/linkdb" --out "$D"; chk "render refuses a symlinked DB" 1 "is a symlink"
 same "render with a symlinked DB"
+fresh s4; kill_torn 0 note 1 whole; mkdir -p "$T/evil"; printf 'ORIGINAL\n' >"$T/evil/ASKS.md"
+python3 - "$D/db-render-pending.json" "$T/evil/ASKS.md" <<'PY'
+import base64, json, sys
+p, victim = sys.argv[1:]
+cur = open(victim, "rb").read()
+d = json.load(open(p))
+d["files"] = [{"path": victim, "old": base64.b64encode(b"PWNED\n").decode(), "new": base64.b64encode(cur).decode()}]
+open(p, "w").write(json.dumps(d))
+PY
+run render --db "$D/db" --out "$D"; chk "recovery refuses a journal target outside the run" 1 "outside the folders this run may write into"
+eq "journal victim unchanged" "$(cat "$T/evil/ASKS.md")" ORIGINAL
 
 # 10. operator-repeats.md: every column kept, byte-exact render, missing file tolerated.
 RR=$T/rr; rm -rf "$RR"; mkdir -p "$RR/led" "$RR/out"
