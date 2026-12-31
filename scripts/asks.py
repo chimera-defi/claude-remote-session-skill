@@ -58,6 +58,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -146,9 +147,26 @@ def ledger_module():
 LED = ledger_module()
 
 
+def regular_file(path):
+    try: st = path.stat()
+    except OSError: return False
+    return stat.S_ISREG(st.st_mode)
+
+
+def read_regular(path, missing=None):
+    """The file's bytes; missing returns missing; a FIFO, device or folder is refused."""
+    try: st = path.stat()
+    except FileNotFoundError: return missing
+    except OSError as e:
+        raise SystemExit(f"asks.py: {path} cannot be read: {e}; refused")
+    if not stat.S_ISREG(st.st_mode):
+        raise SystemExit(f"asks.py: {path} is not a regular file; refused")
+    return path.read_bytes()
+
+
 def read_source(path):
     """(text, sha256 of the bytes). Invalid UTF-8 is refused, never replaced."""
-    data = path.read_bytes()
+    data = read_regular(path)
     try:
         return data.decode("utf-8"), hashlib.sha256(data).hexdigest()
     except UnicodeDecodeError as e:
@@ -157,8 +175,9 @@ def read_source(path):
 
 def file_sha(path):
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
+        data = read_regular(path, None)
+        return hashlib.sha256(data).hexdigest() if data is not None else None
+    except (OSError, SystemExit):
         return None
 
 
@@ -480,11 +499,11 @@ def repeats_edited(con, meta):
 
 def pending_touches(db, target):
     """Whether a killed render's journal names target (the repeats source)."""
-    if target is None or not pending_path(db).exists():
-        return False
     try:
-        payload = json.loads(pending_path(db).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = read_regular(pending_path(db), None)
+        if raw is None: return False
+        payload = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, SystemExit):
         return False
     return any(Path(item.get("path", "")).resolve() == target for item in payload.get("files", []))
 
@@ -1061,9 +1080,8 @@ def merge_appended(con, meta):
     if f"source_sha256:{name}" not in meta:
         return 0, None
     source = Path(meta[f"source_path:{name}"])
-    try:
-        src_bytes = source.read_bytes()
-    except OSError:
+    src_bytes = read_regular(source, None)
+    if src_bytes is None:
         return 0, None
     base_text = meta.get(f"rendered_text:{name}", meta.get(f"source_text:{name}"))
     if base_text is None:
@@ -1150,11 +1168,11 @@ def recover_pending(db):
     anything else, nothing is merged or written: the run stops and names a copy of the old bytes.
     """
     path = pending_path(db)
-    if not path.exists():
-        return
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+        raw = read_regular(path, None)
+        if raw is None: return
+        payload = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError) as e:
         raise SystemExit(f"asks.py: an earlier render was cut off and its record {path} cannot be read ({e}). "
                          "Check the two files, then keep them as they are with build --force; nothing written") from e
     with contextlib.closing(connect(db, readonly=True)) as con:
@@ -1170,7 +1188,7 @@ def recover_pending(db):
         new = base64.b64decode(item["new"]) if item.get("new") is not None else None
         if target.is_symlink():
             raise SystemExit(f"asks.py: {target} is a symlink; refused")
-        current = target.read_bytes() if target.exists() else None
+        current = read_regular(target, None)
         what = interrupted_state(old, new, current)
         # Only legacy in-place journals can describe torn writes. A shorter
         # prefix after atomic publication is an editor deletion.
@@ -1248,7 +1266,7 @@ def publish(con, out, replaced, allow_append=False):
         # Once rendered, the built bytes on the source mean someone reverted an edit: not ours.
         ok = (meta.get(f"rendered_sha256:{n}", built), hashlib.sha256(data[n]).hexdigest())
         source = Path(meta[f"source_path:{n}"])
-        original = source.read_bytes() if source.exists() else None
+        original = read_regular(source, None)
         if consumed is not None and n == "ASKS.md":
             approved = original == consumed
         else:
@@ -1258,7 +1276,7 @@ def publish(con, out, replaced, allow_append=False):
                              "Building again takes the file as it is and would lose this DB's edits that are not in it")
         target = targets[n]
         if target != source.resolve():
-            original = target.read_bytes() if target.exists() else None
+            original = read_regular(target, None)
             if original is not None and hashlib.sha256(original).hexdigest() not in (*ok, built):
                 raise SystemExit(f"render: {target} differs from what was built; nothing written")
         olds.append((n, target, original))
@@ -1407,8 +1425,10 @@ def import_source_edits(con, name, meta):
     if source.is_symlink():
         return False
     try:
-        src = source.read_bytes()
-    except OSError:
+        src = read_regular(source, None)
+    except (OSError, SystemExit):
+        return False
+    if src is None:
         return False
     digest = hashlib.sha256(src).hexdigest()
     base_sha = meta.get(f"rendered_sha256:{name}", meta[f"source_sha256:{name}"])
