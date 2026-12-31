@@ -46,6 +46,8 @@ echo '{"type":"ai-title","aiTitle":"Tmux session naming schemes","sessionId":"'"
 check "ls title: ai-title shows" [ "$(tj n1)" = "Tmux session naming schemes" ]
 echo '{"type":"custom-title","customTitle":"Fleet naming study","sessionId":"'"$S1"'"}' >>"$HOME/.claude/projects/p/$S1.jsonl"
 check "ls title: custom-title wins" [ "$(tj n1)" = "Fleet naming study" ]
+{ printf '%s\n' '{"type":"custom-title","customTitle":"Long memory"}'; for _ in $(seq 500); do printf '%s\n' '{"type":"user","message":{"content":"x"}}'; done; } >"$T/long.jsonl"
+check "title: a custom title more than 400 lines back is still found" [ "$(python3 "$ROOT/scripts/crss-records.py" title "$T/long.jsonl")" = "Long memory" ]
 out=$("$C" ls n1); check "ls NAME: one row, title last" bash -c "[ \"\$(wc -l <<<'$out')\" = 1 ] && [[ '$out' == n1\ *'Fleet naming study' ]]"
 # 5b. BY: who started a session, as the NAME of a crss session, a transcript title, or the raw value
 byj() { "$C" ls "$1" --json | jq -r '.[0].by'; }

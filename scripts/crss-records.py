@@ -127,14 +127,31 @@ def tail(path, n=400):
     return lines[-n:]
 
 
-def title(lines):
+TITLE_LINES = (b'{"type":"custom-title"', b'{"type":"ai-title"')
+
+
+def title(path):
+    """Latest custom title in a transcript, else its latest AI title; read back from the end."""
     ai = ""
-    for raw in reversed(lines):
-        if raw.startswith((b'{"type":"custom-title"', b'{"type":"ai-title"')):
-            j = obj(raw.decode(errors="replace")) or {}
-            if j.get("customTitle"):
-                return text(j["customTitle"])
-            ai = ai or text(j.get("aiTitle") or None)
+    try:
+        if not os.path.isfile(path):
+            return ""
+        with open(path, "rb") as fh:
+            pos, carry = fh.seek(0, 2), b""
+            while pos > 0:
+                step = min(262144, pos)
+                pos -= step
+                fh.seek(pos)
+                parts = (fh.read(step) + carry).split(b"\n")
+                carry = parts.pop(0) if pos > 0 else b""
+                for raw in reversed(parts):
+                    if raw.startswith(TITLE_LINES):
+                        j = obj(raw.decode(errors="replace")) or {}
+                        if j.get("customTitle"):
+                            return text(j["customTitle"])
+                        ai = ai or text(j.get("aiTitle") or None)
+    except OSError:
+        return ""
     return ai
 
 
@@ -165,7 +182,7 @@ def when(j):
 
 
 def cmd_title(path):
-    print(title(tail(path)))
+    print(title(path))
 
 
 def cmd_ended(path):
@@ -254,7 +271,7 @@ def cmd_index(state, *sids):
         for f in want.keys() & set(listdir(f"{PROJECTS}/{folder}")):
             sid, path = want.pop(f), f"{PROJECTS}/{folder}/{f}"
             print("P", sid, path, sep="\x1f")
-            if t := title(tail(path)):
+            if t := title(path):
                 print("T", sid, t, sep="\x1f")
 
 
@@ -287,7 +304,7 @@ def cmd_others(hours, tmp, known):
             if not tmp and (entry == "sdk-cli" or re.match(r"(/private|/var)?/tmp(/|$)", cwd) or re.search(r"/scratchpad(/|$)", cwd)):
                 continue
             st = "live" if sid in running or age < 120 else "ended" if over(j) else "cut"
-            rows.append((age, sid, st, running.get(sid, "-"), entry, cwd, title(lines)))
+            rows.append((age, sid, st, running.get(sid, "-"), entry, cwd, title(path)))
     for age, sid, st, *rest in sorted(rows):
         print(sid, st, age, *rest, sep="\t")
 
