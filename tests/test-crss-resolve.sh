@@ -36,4 +36,8 @@ is down-1224 down-1226
 idle solo-1226
 out=$("$C" send solo-1214 by-old-name 2>"$T/err"); rc=$?
 check "send to an older dated name reaches the live session and says so" [ "$rc/$out/$(cat "$T/err")" = "0/delivered/crss: solo-1214 is solo-1226 now, sent there" ]
+"$C" spawn down-1230 "$T/work" >/dev/null
+"$C" spawn titled "$T/work" --title "down-1230" >/dev/null
+tmux -L "$SOCK" kill-session -t =ah_down-1230
+is down-1230 none:2
 exit "$F"
