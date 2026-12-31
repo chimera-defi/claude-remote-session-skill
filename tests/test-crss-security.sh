@@ -81,4 +81,9 @@ out=$(timeout 3 "$C" send n --file /dev/zero 2>&1); rc=$?
 check "send: a device file is refused without reading" [ "$rc:$out" = "2:crss: cannot read /dev/zero" ]
 out=$(timeout 3 "$C" spawn sp "$T/work" --brief /dev/zero 2>&1); rc=$?
 check "spawn: a device brief is refused without reading" [ "$rc:$out" = "1:crss: cannot read /dev/zero" ]
+
+# A symlinked state lock must not truncate or append to its target.
+printf 'ORIGINAL\n' >"$T/pinvictim"; ln -s "$T/pinvictim" "$CRSS_STATE/.pinned.lock"
+out=$(CRSS_PINNED="$T/pinned" "$C" pin pinned1 2>&1); rc=$?
+check "pin: symlinked state lock does not truncate its target" bash -c '[ "$1" != 0 ] && [ "$(cat "$2")" = ORIGINAL ] && [ -L "$3" ]' _ "$rc" "$T/pinvictim" "$CRSS_STATE/.pinned.lock"
 exit $F

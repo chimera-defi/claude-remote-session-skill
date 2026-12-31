@@ -75,6 +75,7 @@ git() { command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.s
 valid_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,199}$ ]]; }
 envf() { echo "$CRSS_STATE/$1.env"; }
 env_ok() { local f=$CRSS_STATE/$1.env; [ -f "$f" ] && [ ! -L "$f" ]; } # regular state files only: never source or edit through a symlink
+state_file_ok() { [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; }; } # a regular state file or none: never follow a symlink, FIFO or directory
 has_tmux() { tm has-session -t "=ah_$1" 2>/dev/null; }
 nosess_hint() { # " (did you mean: NAME?)": sessions that start with the typed name, else with it less its date (x-1214 -> x-1226); else nothing
   valid_name "$1" || return 0
@@ -90,6 +91,7 @@ nosess_hint() { # " (did you mean: NAME?)": sessions that start with the typed n
 }
 resolve_name() { # NAME: the live session a seat name, registry old name, title or older dated name means; exit 1 if none or several
   local n=$1 s stem hit=() d re='^(.*)-([0-9]{4})[a-z]?$'
+  [ -n "$n" ] || return 1
   if valid_name "$n"; then
     ! has_tmux "$n" || { echo "$n"; return 0; }
     s=$(mailbox_successor "$n" || true)
@@ -140,6 +142,7 @@ env_locked() { # NAME cmd...: run CMD with the session's state lock held; report
   local n=$1; shift
   local lk="$CRSS_STATE/.$n.env.lock"
   [ -d "$CRSS_STATE" ] || mkdir -p "$CRSS_STATE" 2>/dev/null
+  state_file_ok "$lk" || { echo "crss: $n: cannot open $lk" >&2; return 1; }
   ( umask 077; : >>"$lk" ) 2>/dev/null || { echo "crss: $n: cannot open $lk" >&2; return 1; }
   if command -v flock >/dev/null 2>&1; then
     ( flock -w 60 9 || { echo "crss: $n: state lock busy" >&2; exit 1; }; "$@" ) 9>>"$lk"
@@ -294,8 +297,10 @@ paste_lock() { # NAME CMD [ARG...]: run CMD with the per-session paste lock held
   # One paste+Enter per session at a time: two senders would otherwise submit both texts as one message
   local n=$1; shift
   if command -v flock >/dev/null 2>&1; then
+    local lock="$CRSS_STATE/.$n.paste.lock"
+    state_file_ok "$lock" || return 1
     ( umask 077; mkdir -p "$CRSS_STATE" ) || return 1
-    ( umask 077; exec {lk}>>"$CRSS_STATE/.$n.paste.lock" || exit 1
+    ( umask 077; exec {lk}>>"$lock" || exit 1
       flock -w 60 "$lk" || exit 1
       "$@" )
   else
@@ -325,6 +330,7 @@ submit_text() { # NAME FILE: submit the exact text already in the box, else past
 }
 key_mark() { # NAME KEY STATE [SIZE] [TRANSCRIPT] [DIGEST]: on disk before the caller goes on
   local f=$CRSS_STATE/.$1.sent
+  state_file_ok "$f" || return 1
   ( umask 077; printf '%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "${4:-0}" "${5:--}" "${6:-}" >>"$f" ) && { sync -d "$f" 2>/dev/null || true; }
 }
 msg_digest() { cksum <"$1" | cut -d' ' -f1; } # FILE: content checksum kept on a key's delivered row
@@ -1483,6 +1489,7 @@ reap_path() { # PATH
 
 pin_edit() { # NAME [ROW]: under one lock, drop NAME's own row and add ROW; 1 when it had none
   mkdir -p "$(dirname "$CRSS_PINNED")" "$CRSS_STATE"
+  state_file_ok "$CRSS_STATE/.pinned.lock" || { echo "crss: pin: $CRSS_STATE/.pinned.lock is not a regular file" >&2; return 2; }
   ( flock -w 10 9 || { echo "crss: pin: $CRSS_PINNED is locked" >&2; exit 3; }
     had=1; t=$(mktemp "$CRSS_PINNED.XXXXXX") || exit 2
     [ ! -e "$CRSS_PINNED" ] || awk -F'\t' -v n="$1" '$1 != n' "$CRSS_PINNED" >"$t" || { rm -f -- "$t"; exit 2; }
