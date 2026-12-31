@@ -88,7 +88,7 @@ cat > "$S/curl" <<'EOS'
 exit 22
 EOS
 chmod +x "$S/curl"
-if LOG="$TMP/log" PATH="$S" \
+if LOG="$TMP/log" LOG2="$TMP/log2" PATH="$S" \
   CRSS_DEPS_ROOT_CMD="$S/root" \
   CRSS_DEPS_GH_KEYRING="$TMP/keyrings/githubcli-archive-keyring.gpg" \
   CRSS_DEPS_GH_SOURCES="$TMP/sources/github-cli.list" \

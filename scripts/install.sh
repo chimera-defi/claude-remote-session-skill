@@ -99,7 +99,7 @@ guards() {
   local src=$ROOT/hooks/guards dst=$CLAUDE_DIR/hooks/guards f n
   local stop=$CLAUDE_DIR/hooks/end-turn/end-turn.py
   # end-turn is the one Stop hook, in its own folder; its history includes the name it was moved from
-  if [[ -f $stop ]] && ! cmp -s -- "$src/end-turn.py" "$stop"; then
+  if [[ -L $stop ]] || { [[ -f $stop ]] && ! cmp -s -- "$src/end-turn.py" "$stop"; }; then
     checked "$src/end-turn.py" "$stop" end-turn.py hooks/guards/end-turn.py hooks/chrome-tabs-stop.py
   else
     one "$src/end-turn.py" "$stop" 755
