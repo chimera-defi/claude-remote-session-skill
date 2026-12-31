@@ -46,6 +46,12 @@ for cmd in ("${x:-r}m -rf .", "r${x-m} -rf .", '"${x:-r}"m -rf .', "${x:-${y:-r}
     assert denied(dict(bypass, tool_input={"command":cmd})), cmd
 for cmd in ("echo ${x:-a}m", "echo ${PWD/#/x}", "echo {a,b}{c,d}{e,f}"):
     assert not denied(dict(bypass, tool_input={"command":cmd})), cmd
+# a script handed to a shell wrapper or eval re-parses there: braces and quotes reopen
+for cmd in ("bash -c 'r{m,} -rf .'", "bash -c \"{r,}m -rf .\"", "eval '{r,}m -rf .'",
+            "env bash -c 'r{m,} -rf .'", "bash -c 'r\\''m -rf .'"):
+    assert denied(dict(bypass, tool_input={"command":cmd})), cmd
+for cmd in ("bash -c 'echo make test'", "bash -c 'echo {a,b}'"):
+    assert not denied(dict(bypass, tool_input={"command":cmd})), cmd
 assert not denied(dict(bypass, tool_input={"command":"echo make test"}))
 assert not denied(dict(bypass, tool_input={"command":"echo '$'; echo make test # '"}))
 assert not denied(dict(bypass, tool_input={"command":"{r,m} -rf ."}))
