@@ -12,7 +12,7 @@ setting() { # VAR: its value from crss.env, else the environment
   # shellcheck disable=SC1090 # crss.env is sourced by design
   (c=${CRSS_CONFIG:-$HOME/.config/crss/crss.env}; if [ -f "$c" ]; then . "$c" >/dev/null; fi; printf %s "${!1:-}")
 }
-base() { local n=${1#ah_}; echo "${n#ah-}"; } # tmux ah_NAME or phone ah-NAME -> NAME
+base() { local n=$1; case $n in ah_*) n=${n#ah_} ;; ah-*) n=${n#ah-} ;; esac; echo "$n"; } # tmux ah_NAME or phone ah-NAME -> NAME
 ls_json() { # print crss ls --json after checking it is a session array
   local j; j=$("$CRSS" ls --json) || die "crss ls --json failed"
   jq -e 'type == "array" and all(.[]; type == "object" and (.name | type) == "string")' >/dev/null 2>&1 <<<"$j"     || die "crss ls --json did not return a session array"
