@@ -23,6 +23,25 @@ from pathlib import Path
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 
+def contained_read(path, errors="strict", binary=False):
+    """read_regular, but only inside the roots an env-named ledger may read."""
+    if not env_readable(path):
+        raise OSError(f"{path} is outside the ledgers this session may read")
+    return read_regular(path, errors=errors, binary=binary)
+
+
+def ledger_read(path, errors="strict", binary=False):
+    """read_regular of a file the ledger itself names: the ledger root is allowed wherever it is."""
+    try:
+        rp = os.path.realpath(path)
+    except OSError:
+        raise OSError(f"{path} is outside the ledgers this session may read")
+    roots = core_roots() + [os.path.realpath(LEDGER)]
+    if not any(rp == r or rp.startswith(r + os.sep) for r in roots if r):
+        raise OSError(f"{path} is outside the ledgers this session may read")
+    return read_regular(path, errors=errors, binary=binary)
+
+
 def read_regular(path, errors="strict", binary=False):
     """Read path only when it is a regular file: a FIFO or device must not hang a ledger query."""
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
@@ -139,7 +158,7 @@ def cmd_tasks(args):
     if not path.is_file():
         path = LEDGER / "TASKS.md"
     try:
-        text = read_regular(path, errors="replace")
+        text = ledger_read(path, errors="replace")
     except OSError as e:
         print(f"crss tasks: {path}: {e.strerror or e}", file=sys.stderr)
         return 1
@@ -182,7 +201,7 @@ def id_match(cell, query):
 def older_than(digest, source):
     """True when a snapshot's recorded sha256 no longer matches its source."""
     try:
-        return bool(digest) and hashlib.sha256(read_regular(source, binary=True)).hexdigest() != digest
+        return bool(digest) and hashlib.sha256(ledger_read(source, binary=True)).hexdigest() != digest
     except OSError:
         return False
 
@@ -219,7 +238,7 @@ def show_all(args, records):
 def cmd_asks(args):
     path = LEDGER / "ASKS_OPEN.json"
     try:
-        records = json.loads(read_regular(path))
+        records = json.loads(ledger_read(path))
     except OSError as e:
         print(f"crss asks: {path}: {e.strerror or e} (run asks-open)", file=sys.stderr)
         return 1
@@ -280,7 +299,7 @@ def operator_zone():
     """The zone named in CRSS_HOME/operator-tz, else None (this host's zone)."""
     try:
         from zoneinfo import ZoneInfo
-        return ZoneInfo(read_regular(CRSS_HOME / "operator-tz").strip())
+        return ZoneInfo(contained_read(CRSS_HOME / "operator-tz").strip())
     except (OSError, ValueError, ImportError, LookupError):
         return None
 
@@ -350,7 +369,7 @@ def current_name():
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if sid:
         try:
-            for f in sorted(STATE.glob("*.env")):
+            for f in sorted(STATE.glob("*.env")) if env_readable(STATE) else []:
                 body = f"\n{read_regular(f, errors='replace')}\n"
                 if f"\nSID={sid}\n" in body:
                     return f.stem
@@ -406,7 +425,7 @@ def cmd_fleet(args):
     view = LEDGER / "FLEET_TASKS_OPEN.md"
     raw = LEDGER / "FLEET_TASKS.md"
     try:
-        text = read_regular(view, errors="replace") if view.is_file() else None
+        text = ledger_read(view, errors="replace") if view.is_file() else None
         made = re.search(r"^Source: .*sha256:([0-9a-f]{64})", text or "", re.M)
         if made and older_than(made.group(1), raw):
             print("crss fleet: FLEET_TASKS_OPEN.md is older than FLEET_TASKS.md; reading FLEET_TASKS.md", file=sys.stderr)
@@ -416,7 +435,7 @@ def cmd_fleet(args):
             rows = fleet_cells(text)
         else:
             source = raw
-            rows = fleet_from_raw(read_regular(raw, errors="replace"))
+            rows = fleet_from_raw(ledger_read(raw, errors="replace"))
     except OSError as e:
         print(f"crss fleet: {e.strerror or e}", file=sys.stderr)
         return 1
@@ -460,8 +479,10 @@ def cmd_repeats(args):
         print("crss repeats: --desk must be one of P (perp-paper), K (kestrel), S (sterling), F (fleet)", file=sys.stderr)
         return 2
     path = REPEATS if REPEATS.is_file() or os.environ.get("CRSS_REPEATS") else DEFAULT_REPEATS
+    if not env_readable(path):
+        return fail(f"repeats: {path} is outside the ledgers this session may read")
     try:
-        text = read_regular(path, errors="replace")
+        text = contained_read(path, errors="replace")
     except OSError as e:
         print(f"crss repeats: {path}: {e.strerror or e}", file=sys.stderr)
         return 1
@@ -499,8 +520,10 @@ def cmd_tool(args):
         print("crss tool: usage: crss tool NAME", file=sys.stderr)
         return 2
     path = TOOL_INDEX
+    if not env_readable(path):
+        return fail(f"tool: {path} is outside the ledgers this session may read")
     try:
-        text = read_regular(path, errors="replace")
+        text = contained_read(path, errors="replace")
     except OSError as e:
         print(f"crss tool: {path}: {e.strerror or e}", file=sys.stderr)
         return 1
@@ -533,6 +556,8 @@ def cmd_lanes(args):
     routing = os.environ.get("CRSS_ROUTING") or os.environ.get("SWARM_ROUTING") or f"{xdg}/crss/routing.json"
     if not os.access(routing, os.R_OK):
         return fail(f"lanes: no routing file at {routing}")
+    if not env_readable(routing):
+        return fail(f"lanes: {routing} is outside the ledgers this session may read")
     try:
         lanes = json.loads(read_regular(routing))
         lanes = lanes.get("lanes", {}) if isinstance(lanes, dict) else None
@@ -541,8 +566,12 @@ def cmd_lanes(args):
     except (OSError, ValueError, RecursionError) as e:
         return fail(f"lanes: cannot read {routing}: {e}")
     latest = {}
+    meters_path = os.environ.get("CRSS_METERS") or LEDGER / "swarm/METERS.md"
     try:
-        meters = read_regular(os.environ.get("CRSS_METERS") or LEDGER / "swarm/METERS.md", errors="replace")
+        if os.environ.get("CRSS_METERS"):
+            if not env_readable(meters_path):
+                raise OSError(f"{meters_path} is outside the ledgers this session may read")
+        meters = ledger_read(meters_path, errors="replace")
     except OSError:
         meters = ""
     for line in meters.splitlines():
@@ -570,7 +599,7 @@ def cmd_fable(args):
             return fail(f"fable: bad date (want MM-DD or YYYY-MM-DD): {args.since}", 2)
     if args.file:
         path = Path(args.file)
-        if not readable_root(path):
+        if not env_readable(path):
             return fail(f"fable: {path} is outside the ledgers this session may read")
     else:  # fable-usage.md beside crss.env, else the only fable-*.md there
         home = Path(os.environ.get("CRSS_CONFIG") or f"{H}/.config/crss/crss.env").parent
@@ -578,6 +607,8 @@ def cmd_fable(args):
         if not path.is_file():
             found = list(home.glob("fable-*.md"))
             path = found[0] if len(found) == 1 else path
+        if not env_readable(path):
+            return fail(f"fable: {path} is outside the ledgers this session may read")
     if not path.is_file():
         return fail(f"fable: no ledger at {path}")
     try:
@@ -598,16 +629,13 @@ def cmd_fable(args):
     return 0
 
 
-def readable_root(p):
-    """The ledger queries read a file the caller names: keep the read inside $HOME, /tmp, the ledger,
-    this process's cwd, or a root passed in CRSS_LEDGER_ROOTS (crss.sh names the session's folder)."""
+def core_roots():
+    """$HOME, /tmp, this process's cwd, the TMP* dirs, and CRSS_LEDGER_ROOTS (crss.sh names the session's folder)."""
     try:
-        rp = os.path.realpath(p)
-        cwd = os.path.realpath(os.getcwd())
+        roots = [os.path.realpath(os.path.expanduser("~")), os.path.realpath("/tmp"),
+                 os.path.realpath(os.getcwd())]
     except OSError:
-        return False
-    roots = [os.path.realpath(os.path.expanduser("~")), os.path.realpath("/tmp"),
-             os.path.realpath(LEDGER), cwd]
+        roots = []
     for k in ("TMPDIR", "TMP", "TEMP"):
         v = os.environ.get(k)
         if v:
@@ -621,6 +649,19 @@ def readable_root(p):
                 roots.append(os.path.realpath(v))
             except OSError:
                 pass
+    return [r for r in roots if r]
+
+
+def env_readable(p):
+    """Env-named ledgers stay inside the core roots: an env LAUNCHER_LEDGER widens only when it is one itself."""
+    try:
+        rp = os.path.realpath(p)
+        led = os.path.realpath(LEDGER)
+    except OSError:
+        return False
+    roots = core_roots()
+    if any(led == r or led.startswith(r + os.sep) for r in roots if r):
+        roots.append(led)
     return any(rp == r or rp.startswith(r + os.sep) for r in roots if r)
 
 
@@ -628,7 +669,7 @@ def cmd_handoff(args):
     path = Path(args.file)
     if not path.is_file():
         return fail(f"handoff: no such file: {path}")
-    if not readable_root(path):
+    if not env_readable(path):
         return fail(f"handoff: {path} is outside the ledgers this session may read")
     try:
         lines = read_regular(path, errors="replace").splitlines()

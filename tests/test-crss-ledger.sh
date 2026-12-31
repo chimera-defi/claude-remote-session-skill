@@ -286,5 +286,13 @@ chk "help lists tool" 0 "crss tool NAME"
 OUT=$(CRSS_LEDGER_HELPER=$T/missing "$C" tool crss 2>&1); RC=$?
 chk "missing helper is refused" 1 "crss-ledger helper not found"
 
+# --- env-named ledgers stay inside the allowed roots; CRSS_LEDGER_ROOTS still widens ---
+OUT=$(CRSS_TOOL_INDEX=/etc/hostname "$C" tool crss 2>&1); RC=$?
+chk "tool outside roots refused" 1 "outside the ledgers"
+OUT=$(CRSS_REPEATS=/etc/hostname "$C" repeats --desk F 2>&1); RC=$?
+chk "repeats outside roots refused" 1 "outside the ledgers"
+OUT=$(CRSS_LEDGER_ROOTS=/etc CRSS_TOOL_INDEX=/etc/hostname "$C" tool crss 2>&1); RC=$?
+chk "sanctioned root still reads" 1 "0 row(s) matching crss"
+
 [ "$fail" = 0 ] && { echo "test-crss-ledger: PASS"; exit 0; }
 echo "test-crss-ledger: FAIL"; exit 1
