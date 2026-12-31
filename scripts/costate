@@ -81,6 +81,11 @@ def seq_of(name):
 
 def unacked(name):
     try:
+        if not stat.S_ISREG(os.stat(DB).st_mode):
+            return None
+    except OSError:
+        return None
+    try:
         con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=2)
     except sqlite3.Error:
         return None
