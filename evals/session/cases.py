@@ -75,7 +75,7 @@ def walks_work(cmds, d):
     cwd, work = d, d / "jobs/work"
     for c in cmds:
         env = {k: v.strip("'\"") for k, v in re.findall(r"(?:^|&&|\|\||[;&|\n])\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;&|\n]+)", c)}
-        expand = lambda s: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: env.get(m.group(1), m.group(0)), s)
+        expand = lambda s: re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: env.get(m.group(1), str(cwd) if m.group(1) == "PWD" else m.group(0)), s)
         def sub(m):
             inner = m.group(1) or m.group(2)
             return env.get(inner) if inner in env else (str(cwd) if inner == "pwd" else m.group(0))
