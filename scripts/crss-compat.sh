@@ -30,7 +30,7 @@ clean_name() { # NAME -> a crss session name
 }
 
 new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--task-type T] [--task-file F] [--dry-run]
-  local dry='' folder='' type=auto alias='' tier='' brief='' launcher='' dir base name n0 k=1 taken m wt=() b=() rows lstat
+  local dry='' folder='' type=auto alias='' tier='' brief='' launcher='' dir base name n0 k=1 taken m wt=() b=() rows lstat npos=0
   while [ $# -gt 0 ]; do
     case $1 in
       --alias | --tier | --task-type | --task-file | --launcher | --tier-reason)
@@ -44,7 +44,13 @@ new_session() { # FOLDER [workspace|sessions|auto] [--alias A] [--tier T] [--tas
       --launcher) launcher=$2; shift 2 ;;
       --tier-reason) shift 2 ;;
       -*) die "$1 is not kept; use crss spawn" ;;
-      *) if [ -z "$folder" ]; then folder=$1; else type=$1; fi; shift ;;
+      *) npos=$((npos + 1))
+         case $npos in
+           1) folder=$1 ;;
+           2) type=$1 ;;
+           *) die "too many positional arguments: $1 (usage: new-session FOLDER [workspace|sessions|auto] [options])" ;;
+         esac
+         shift ;;
     esac
   done
   [ -n "$folder" ] || die "usage: new-session FOLDER [workspace|sessions|auto] [--alias A] [--task-file F]"
