@@ -40,7 +40,7 @@ if [ -e "$LED/ASKS.md" ] || [ -L "$LED/ASKS.md" ]; then
           st = u
         }
       }
-      closed = (st != "" && st ~ /^[^A-Z0-9]*(DONE|CLOSED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)([^A-Z0-9]|$)/)
+      closed = (st != "" && st ~ /^[^A-Z0-9]*(DONE|CLOSED|VERIFIED|COMPLETED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)([^A-Z0-9]|$)/)
       openish = (st != "" && st ~ /^[^A-Z0-9]*(OPEN|PARTIAL|PARTLY|PENDING|BLOCKED|TODO|STILL DUE|WAITING|IN PROGRESS|REOPENED|NOT)([^A-Z0-9]|$)/)
       if (!closed && !openish) {
         for (i = 4; i <= n; i++) if (trim(c[i]) ~ /^\[CLOSED/) closed = 1
