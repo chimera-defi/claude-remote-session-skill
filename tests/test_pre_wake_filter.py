@@ -287,6 +287,18 @@ def test_31_nudge_foreign_recipient_reports_only():
         assert dec.action == "wake" and len(sent) == 1, recipient
 
 
+def test_32_pending_row_updated_by_sequence_not_duplicated():
+    state = pwf.new_state()
+    d1, _ = tick(state, req([row(5, kind="decision_request")]), NOW, ok=False)
+    dec, sent = tick(state, req([row(5, kind="decision_request", note="new")]), NOW + 1)
+    assert not d1.wakes and dec.action == "wake"
+    assert [[r["sequence"] for r in w.rows] for w in sent] == [[5]] and "s1" not in state["pending"]
+    state = pwf.new_state(); state["last_wake_ts"]["s1"] = NOW - 100
+    tick(state, req([row(6)]), NOW)
+    dec, sent = tick(state, req([row(6, kind="BLOCKER")]), NOW + 10)
+    assert [[r["sequence"] for r in w.rows] for w in sent] == [[6]] and "s1" not in state["pending"]
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0
