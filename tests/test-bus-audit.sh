@@ -48,6 +48,11 @@ CRSS_TMUX=false "$C" send absent lost 2>"$T/err" || [[ $? == 2 ]] # an audit row
 grep -qx 'bus #3: bus row not acked' "$T/err"
 mv -f "$T/bus-hold" "$T/bin/bus"
 
+cat >"$T/bin/crss" <<'SH'
+#!/bin/sh
+[ "$1" = resolve ] && [ "$2" = bs1 ] && echo bs1
+SH
+chmod +x "$T/bin/crss"
 hook() {
     : >"$BUSLOG"
     "$audit" --hook >"$T/out" 2>"$T/err"
@@ -57,9 +62,11 @@ hook <<<'{"tool_name":"SendMessage","tool_input":{"to":"bs1","message":"hello","
 [[ $(cat "$BUSLOG") == 'BUS|post|audit|to=bs1 outcome=delivered hello|note|orch
 BUS|ack|audit|msg-test17' ]]
 unset CRSS_NAME
-hook <<<'{"tool_name":"SendMessage","session_id":"abc","tool_input":{"to":"bs1","message":"before ghp_0123456789abcdef after"},"tool_response":{"success":false}}'
+: >"$BUSLOG"
+"$audit" --hook >"$T/out" 2>"$T/err" <<<'{"tool_name":"SendMessage","session_id":"abc","tool_input":{"to":"bs1","message":"before ghp_0123456789abcdef after"},"tool_response":{"success":false}}'
 [[ $(cat "$BUSLOG") == 'BUS|post|audit|to=bs1 outcome=refused body withheld|note|abc
 BUS|ack|audit|msg-test17' ]]
+[[ $(cat "$T/out") == '{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "SendMessage did not reach bs1; `crss send bs1` does."}}' ]]
 # The contract stub uses shell string length. Use UTF-8 characters, as on the bus.
 sed -i "1c#!/bin/bash" "$T/bin/bus"
 export LC_ALL=C.UTF-8
