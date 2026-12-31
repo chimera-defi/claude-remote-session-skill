@@ -69,6 +69,8 @@ sessions; the session is listed under the title in `crss ls` ([names](SKILL.md#c
 | `references/` | spawn guide, orchestration flow, troubleshooting, research deliverables, Telegram approvals |
 | `agents/` | subagent definitions deployed to `~/.claude/agents/` (diff before `install`) |
 
+Related: [Wren: our own Claude Duet](https://chimericlabs.xyz/research/wren/).
+
 ## License
 
 MIT
