@@ -14,6 +14,9 @@ unset CRSS_SUGGEST; sug s1; check "off by default: exit 2, says how to turn it o
 sug --check; check "--check: 2 when off" [ "$rc" = 2 ]
 export CRSS_SUGGEST=maybe; sug --check; check "a bad setting is refused" [ "$rc" = 2 ]
 export CRSS_SUGGEST=haiku; sug --check; check "--check: 0 when on, no call" [ "$rc/$(wc -c <"$T/asked")" = 0/0 ]
+mkdir -p "$T/nohelper"; cp "$C" "$ROOT/scripts/crss-records.py" "$T/nohelper/"
+out=$(PATH=$T/fake:$PATH "$T/nohelper/crss.sh" suggest --check 2>&1); rc=$?
+check "--check: 0 when on even without suggest-next beside crss" [ "$rc/$out" = 0/ ]
 sug nosuch; check "unknown session: 2" [ "$rc" = 2 ]
 sug s1 4; check "at most three" [ "$rc" = 2 ]
 
