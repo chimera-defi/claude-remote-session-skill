@@ -138,7 +138,7 @@ def table_rows(text):
             cells = [x.strip() for x in s.split("\t")]
         else:
             continue
-        if header is None and not re.match(r"^\d", cells[0]):
+        if header is None and not re.match(r"^\d", cells[0]) and not re.match(r"^[A-Za-z]+\d", cells[0]):
             header = [x.lower() for x in cells]
             continue
         yield n, cells, header

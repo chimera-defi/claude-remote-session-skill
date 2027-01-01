@@ -184,6 +184,24 @@ chk "fleet --owner wins over --mine" 0 "1 open rows for bravo"
 no "fleet --owner hides mine" "mine open"
 run fleet --owner nobody
 chk "fleet nobody exits 0" 0 "0 open rows for nobody"
+# headerless open view: first data row must not be mistaken for the header
+cat >"$T/led/FLEET_TASKS_OPEN.md" <<'X'
+| F1 | first row | Rook | OPEN | [L1](FLEET_TASKS.md#L1) |
+| F2 | second row | Rook | OPEN | [L2](FLEET_TASKS.md#L2) |
+X
+run fleet --owner Rook
+chk "fleet headerless keeps first row" 0 "first row"
+chk "fleet headerless keeps second row" 0 "second row"
+chk "fleet headerless count" 0 "2 open rows for Rook"
+cat >"$T/led/FLEET_TASKS_OPEN.md" <<'X'
+# Open fleet tasks
+| ID | task | owner | status | source |
+|---|---|---|---|---|
+| F1 | mine open | Rook | OPEN | [L1](FLEET_TASKS.md#L1) |
+| F2 | mine other | Rook | AMBIGUOUS | [L2](FLEET_TASKS.md#L2) |
+| F3 | bravo work | bravo | TWO STATES | [L3](FLEET_TASKS.md#L3) |
+| F4 | shared work | Rook (was bravo) | OPEN | [L4](FLEET_TASKS.md#L4) |
+X
 # fallback: no snapshot, derive open rows from FLEET_TASKS.md with the generator's rule
 mv "$T/led/FLEET_TASKS_OPEN.md" "$T/led/FLEET_TASKS_OPEN.good"
 cat >"$T/led/FLEET_TASKS.md" <<'X'
