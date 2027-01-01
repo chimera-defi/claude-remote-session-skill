@@ -40,7 +40,7 @@ crss resolve NAME                 print the live session NAME means (the same ru
                                   --key: safe to retry until 0, even after a kill; one key is pasted once per session
 crss restart (NAME... | --all) [--wait-idle]   /exit; the loop resumes the same session id
 crss reap NAME|PATH [--force] [--unpin] [--why TEXT]   kill tmux, remove a clean pushed worktree, drop the env file (kept, marked reaped, while the worktree is kept: reap again later, or crss up NAME to resume); a NAME that is no crss session drops the swarm job when it is a swarm job id (--why, default operator: crss reap); PATH: a linked worktree's top folder made outside crss, archived and removed with its branch kept, and --force skips no check
-crss pin [NAME|'PREFIX*' [--why TEXT]]   keep a session: reap, gc --reap, restart --all, the idle compaction sweep and a sent /clear leave it alone; PREFIX* also covers later sessions; no NAME lists the pins ($CRSS_PINNED, default pinned beside crss.env)
+crss pin [NAME|'PREFIX*' [--why TEXT]]   keep a session: reap, gc --reap, restart --all and a sent /clear leave it alone (idle compaction still runs); PREFIX* also covers later sessions; no NAME lists the pins ($CRSS_PINNED, default pinned beside crss.env)
 crss unpin NAME|'PREFIX*'         drop that pin; crss reap NAME --unpin does both
 crss gc [--reap --days N]         list down sessions with transcript age and worktree state; --reap removes only sessions whose transcript is older than N days (dirty or unpushed worktrees kept; the crss-up unit retries sessions crss reap marked but kept)
 crss fable --uses [--since D] [--file F]   fable-usage.md rows since D (MM-DD or YYYY-MM-DD)
@@ -956,7 +956,7 @@ idle_ctx() { # SESSION-ID
 # cached, not full price). Run by cmd_up with no names. Knobs CRSS_PRECOMPACT_SWEEP_FROM (3000 s), _TO (3420),
 # CRSS_PRECOMPACT_SWEEP_TOKENS (80000; CRSS_PRECOMPACT_TOKENS if only that is set); submits a /compact an earlier
 # run left alone in the box, however long idle; skips a pane whose input box is not empty (a draft would be sent with it); off with
-# CRSS_NO_PRECOMPACT, CRSS_NO_PRECOMPACT_SWEEP or NAME in CRSS_PRECOMPACT_SKIP. Never waits.
+# CRSS_NO_PRECOMPACT, CRSS_NO_PRECOMPACT_SWEEP or NAME (or PREFIX*) in CRSS_PRECOMPACT_SKIP. A pin does not skip it. Never waits.
 box_is() { # NAME TEXT: the input box (from the last line starting with ❯ down to its closing ─ rule) holds exactly TEXT,
   # ignoring whitespace, NBSP and dim ESC[2m suggestion text; fails closed (no box, no rule, anything else)
   tm capture-pane -p -e -t "=ah_$1:" 2>/dev/null | sed -E $'s/\x1b\\[2m[^\x1b]*//g; s/\x1b\\[[0-9;]*m//g; s/\xc2\xa0/ /g' |
@@ -974,6 +974,13 @@ paste_cmd() { # NAME /COMMAND: Enter only if the box then holds just it: text ty
   paste_to "$1" "$f" box_shows "$2" || rc=$?
   rm -f -- "$f"; return "$rc"
 }
+skips() { # NAME: CRSS_PRECOMPACT_SKIP lists it, by name or PREFIX*
+  local p; local -a a
+  read -ra a <<<"${CRSS_PRECOMPACT_SKIP:-}"
+  # shellcheck disable=SC2053 # unquoted: p may be PREFIX*
+  for p in "${a[@]}"; do [[ $1 != $p ]] || return 0; done
+  return 1
+}
 cmd_compact_idle() { # [NAME...]
   local n ns t tok ttl age from to min st
   [ -z "${CRSS_NO_PRECOMPACT:-}${CRSS_NO_PRECOMPACT_SWEEP:-}" ] || return 0
@@ -984,8 +991,7 @@ cmd_compact_idle() { # [NAME...]
   if [ $# -gt 0 ]; then local a; for a; do need "$a"; done; fi
   ns=$(names "$@") || return 1
   for n in $ns; do
-    [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || continue
-    if [ $# -eq 0 ] && pin_note "$n" >/dev/null; then continue; fi
+    ! skips "$n" || continue
     has_tmux "$n" && st=$(status_of "$n") && [[ $st == @(idle|parked) ]] || continue
     IFS=$'\t' read -r t tok ttl < <(idle_ctx "$(jf "$(rec "$n")" sessionId)") || continue
     [[ $t =~ ^[0-9]{1,15}$ ]] || continue
@@ -1007,13 +1013,12 @@ cmd_compact_idle() { # [NAME...]
 
 # A session idle past the 1h cache TTL pays full price to rebuild its context on the next message, so a big
 # one is compacted before the message goes in (references/troubleshooting.md#compact-or-recycle).
-# Off with CRSS_NO_PRECOMPACT=1 or NAME in CRSS_PRECOMPACT_SKIP; CRSS_PRECOMPACT_IDLE (3600 s), _TOKENS (120000), _WAIT (900 s).
+# Off with CRSS_NO_PRECOMPACT=1 or NAME (or PREFIX*) in CRSS_PRECOMPACT_SKIP; CRSS_PRECOMPACT_IDLE (3600 s), _TOKENS (120000), _WAIT (900 s).
 # Fail closed: a compact that does not finish refuses the send (exit 2).
 precompact() { # NAME FILE-TO-SEND SESSION-ID
   local n=$1 f t tok sz=0 idle=3600 min=120000 wait=900
   [ -z "${CRSS_NO_PRECOMPACT:-}" ] || return 0
-  [[ " ${CRSS_PRECOMPACT_SKIP:-} " != *" $n "* ]] || return 0
-  ! pin_note "$n" >/dev/null || return 0
+  ! skips "$n" || return 0
   idle=$(num_env CRSS_PRECOMPACT_IDLE "${CRSS_PRECOMPACT_IDLE:-3600}") || return 2
   min=$(num_env CRSS_PRECOMPACT_TOKENS "${CRSS_PRECOMPACT_TOKENS:-120000}") || return 2
   wait=$(num_env CRSS_PRECOMPACT_WAIT "${CRSS_PRECOMPACT_WAIT:-900}") || return 2

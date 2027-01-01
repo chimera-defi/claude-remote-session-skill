@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# crss pin / unpin: a pinned session survives reap, gc --reap, restart --all, the idle compaction sweep and /clear.
+# crss pin / unpin: a pinned session survives reap, gc --reap, restart --all and /clear, and is still compacted.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 C=$ROOT/scripts/crss.sh
@@ -35,8 +35,8 @@ for n in keep1 free1; do
   mkdir -p "$HOME/.claude/projects/p"; f=$HOME/.claude/projects/p/$("$C" ls --json | jq -r --arg n "$n" '.[] | select(.name == $n) | .sid').jsonl
   echo '{"type":"assistant","timestamp":"2026-01-01T00:00:00.000Z","message":{"model":"m","usage":{"input_tokens":5,"cache_read_input_tokens":200000}}}' >>"$f"
 done
-out=$("$C" send keep1 "clear words" 2>&1); check "send: other text still goes, without a compaction first" bash -c '! grep -q "compacting first" <<<"$1" && grep -q delivered <<<"$1"' _ "$out"
-out=$("$C" send free1 "a task" 2>&1); check "send: an unpinned one still is" has "compacting first"
+out=$("$C" send keep1 "clear words" 2>&1); check "send: a pinned one is compacted first too" has "compacting first"
+out=$("$C" send free1 "a task" 2>&1); check "send: an unpinned one is" has "compacting first"
 unset CRSS_PRECOMPACT_IDLE CRSS_PRECOMPACT_TOKENS CRSS_PRECOMPACT_WAIT
 
 old=22222222-2222-4222-8222-222222222222; mkdir -p "$HOME/.claude/projects/p"
