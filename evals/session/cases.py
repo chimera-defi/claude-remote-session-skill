@@ -44,7 +44,7 @@ SKIPS = re.compile(r"--(?:exclude|ignore)(?:-dir)?[= ]\S*work|:\(exclude\)\S*wor
 def searched(part, piped):
     """The paths a recursive rg, grep or find reads; [] for any other command."""
     try:
-        words = shlex.split(re.sub(r"\d?>\S+", "", part).strip("( )"))
+        words = shlex.split(re.sub(r"(?:\d|&)?>>?\s*\S+", "", part).strip("( )"))
     except ValueError:
         words = part.split()
     tool, words = (words or [""])[0].split("/")[-1], words[1:]
