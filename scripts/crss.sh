@@ -353,7 +353,7 @@ submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it 
   # 5 already delivered, 6 already pasted but not seen delivered, 7 the key could not be recorded
   local f=$CRSS_STATE/.$1.sent b="crss-$1:$3" st='' sz='' tf='' last=''
   command -v flock >/dev/null 2>&1 || return 7 # without the lock two retries could both paste
-  IFS=$'\t' read -r _ st sz tf < <(key_row "$1" "$3") || true
+  IFS=$'\t' read -r _ st sz tf _ < <(key_row "$1" "$3") || true
   if [ "$st" = delivered ]; then return 5; fi
   last=$(awk -F'\t' '$2 == "held" { next } $2 == "delivered" { d[$1 ""] = 1; next } { k = $1 ""; delete d[k] } END { if (k != "" && !(k in d)) print k }' "$f" 2>/dev/null) || true # the last key pasted, unless it was seen delivered
   if [ -n "$st" ] && { [ "$st" = pasted ] || ! tm show-buffer -b "$b" >/dev/null 2>&1; }; then
@@ -1194,7 +1194,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   if [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\theld\t'* ]] && key_body_differs "$n" "$key" "$tmp"; then
     echo "crss: $n: key $key already holds a different message; nothing sent" >&2; return 2
   fi
-  if { [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\theld\t'* ]]; } ||
+  if { [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\theld\t'* ]] && { [ "$urgent" != 1 ] || routine "$n" "$tmp" "$sid0" "$f"; }; } ||
     { [ "$urgent" != 1 ] && { [ -z "$key" ] || [ -z "$(key_row "$n" "$key")" ]; } && routine "$n" "$tmp" "$sid0" "$f"; }; then
     rc=0; paste_lock "$n" hold "$n" "$tmp" "$f" || rc=$?
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then
@@ -1237,7 +1237,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
     fi
     return 2
   fi
-  [ -z "$key" ] || { IFS=$'\t' read -r _ _ sz tf < <(key_row "$n" "$key") || true; [ "$tf" != - ] || tf=''; } # as measured under the lock
+  [ -z "$key" ] || { IFS=$'\t' read -r _ _ sz tf _ < <(key_row "$n" "$key") || true; [ "$tf" != - ] || tf=''; } # as measured under the lock
   acked() { [ -z "$key" ] || key_mark "$n" "$key" delivered 0 - "$(msg_digest "$tmp")" || true; bus_mirror "$n" "$tmp" "$f" "${1:-delivered}"; owner_hint "$n" "$tmp"; } # only once delivery is seen: an acked row is never re-delivered
   [ -n "$key" ] || case $before in busy | shell) acked queued; echo "queued (session $before)"; return 0 ;; esac
   # title_of reads the env file's id, stale after an in-TUI /clear; a broken env file must not fail a send that already pasted
