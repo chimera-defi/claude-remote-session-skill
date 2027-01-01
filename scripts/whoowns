@@ -13,7 +13,33 @@ import argparse, collections, contextlib, datetime, glob, importlib.machinery, i
 HOME = os.path.expanduser("~")
 SESSIONS = os.environ.get("WHOOWNS_SESSIONS") or HOME + "/.sessions"
 LEDGER = os.environ.get("LAUNCHER_LEDGER") or SESSIONS + "/launcher-ledger"
-BUS_DB = os.environ.get("WHOOWNS_BUS_DB") or HOME + "/agent-host-chat-control/state/state.sqlite"
+def bus_config():
+    cfg = os.environ.get("AGENT_HOST_BUS_CONFIG") or HOME + "/.config/agent-host/bus.json"
+    try:
+        with open(cfg, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def bus_board():
+    value = os.environ.get("AGENT_HOST_BUS_BACKEND") or bus_config().get("backend") or "old"
+    return str(value).strip().lower() == "board"
+
+
+def board_db():
+    cfg = bus_config()
+    value = os.environ.get("AGENT_HOST_BOARD_DB") or cfg.get("board_db")
+    if value:
+        return os.path.expanduser(str(value))
+    data_dir = (os.environ.get("AGENT_HOST_BOARD_DATA_DIR") or cfg.get("board_data_dir")
+                or HOME + "/agent-host-chat-control/state/board")
+    return os.path.join(os.path.expanduser(str(data_dir)), "board.db")
+
+
+BOARD = bus_board()
+BUS_DB = os.environ.get("WHOOWNS_BUS_DB") or (board_db() if BOARD else HOME + "/agent-host-chat-control/state/state.sqlite")
 STATE = os.environ.get("CRSS_STATE") or (os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state") + "/crss"
 STOP = set("""about after again all also and any are ask asks because been before but can cannot could did does done each every
 for from get gets had has have her him his how into its just keep like look make may more most must need needs new next not now off
@@ -153,8 +179,10 @@ def dups(hours, until):
         return 1
     with contextlib.closing(conn) as con:
         try:
-            rows = con.execute("select sender, recipient, summary from coordination_messages where created_at >= ? and created_at < ? order by sequence",
-                               (iso(end - datetime.timedelta(hours=hours)), iso(end))).fetchall()
+            query = ("select sender, recipient, summary from coordination_messages where class = 'mail' and created_at >= ? and created_at < ? order by sequence"
+                     if BOARD else
+                     "select sender, recipient, summary from coordination_messages where created_at >= ? and created_at < ? order by sequence")
+            rows = con.execute(query, (iso(end - datetime.timedelta(hours=hours)), iso(end))).fetchall()
         except sqlite3.Error as e:
             print(f"whoowns: no bus rows: {BUS_DB}: {e}", file=sys.stderr)
             return 1

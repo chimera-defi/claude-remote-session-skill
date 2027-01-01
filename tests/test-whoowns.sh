@@ -65,4 +65,33 @@ P
 out=$("$W" --dups 24 --until 2026-01-02T12:00:00+00:00)
 check "counts one topic to three sessions once, a forward included; replies, later parts, refused sends, mailboxes, scripts and older mail do not count" has "6 messages, 1 topics to 2+ sessions, 2 extra copies (33.3%)" "$out"
 check "summary names top recipient sessions, per-session counts over the same direct-message rows" has "top recipients to=pay-desk:2, to=pay-owner:2, to=a-owner:1, to=boss:1" "$out"
+# board backend: board.db from bus.json; copy rows do not count as duplicate mail
+python3 - "$T/board.sqlite" <<'P'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("create table coordination_messages(sequence integer primary key, sender, recipient, summary, created_at, class text not null default 'mail')")
+t = "The payment webhook drops the invoice total again, please fix the retries"
+rows = [("boss", "a-owner", t, "mail"), ("boss", "pay-desk", t, "mail"),
+        ("hook", "a-owner", "Zebra budget ledger reconciliation note", "copy"),
+        ("hook", "pay-desk", "Zebra budget ledger reconciliation note", "copy")]
+con.executemany("insert into coordination_messages(sender, recipient, summary, created_at, class) values (?,?,?,'2026-01-02T10:00:00+00:00',?)", rows)
+con.commit()
+P
+mkdir -p "$T/home/.config/agent-host"
+cat > "$T/home/.config/agent-host/bus.json" <<J
+{"backend":"board","board_db":"$T/board.sqlite"}
+J
+out=$(env -u WHOOWNS_BUS_DB AGENT_HOST_BUS_BACKEND=board HOME="$T/home" "$W" --dups 24 --until 2026-01-02T12:00:00+00:00)
+check "board dups excludes class=copy rows" has "2 messages, 1 topics to 2+ sessions, 1 extra copies (50.0%)" "$out"
+out=$(env -u WHOOWNS_BUS_DB HOME="$T/home" "$W" --dups 24 --until 2026-01-02T12:00:00+00:00)
+check "bus.json backend=board selects board_db" has "2 messages, 1 topics to 2+ sessions, 1 extra copies (50.0%)" "$out"
+python3 - "$T/board-alt.sqlite" <<'P'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("create table coordination_messages(sequence integer primary key, sender, recipient, summary, created_at, class text not null default 'mail')")
+con.execute("insert into coordination_messages(sender, recipient, summary, created_at) values ('boss','a-owner','Solo unique topic alpha','2026-01-02T10:00:00+00:00')")
+con.commit()
+P
+out=$(env WHOOWNS_BUS_DB="$T/board-alt.sqlite" HOME="$T/home" "$W" --dups 24 --until 2026-01-02T12:00:00+00:00)
+check "explicit WHOOWNS_BUS_DB wins over board default" has "1 messages, 0 topics" "$out"
 exit $F
