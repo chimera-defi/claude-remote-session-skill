@@ -236,10 +236,12 @@ check "sweep: it says it did not send" grep -q '^pc1: /compact not sent' <<<"$ou
 check "sweep: the mixed text was not submitted" bash -c '! grep -q "late" "$1"' _ "$FAKE_LOG"
 tmux -L "$SOCK" send-keys -t =ah_pc1: Enter; sleep 1
 setup '55 minutes'; CRSS_PRECOMPACT_SKIP="x pc1" "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_PRECOMPACT_SKIP is honoured" [ "$(n0)" = 0 ]
+setup '55 minutes'; CRSS_PRECOMPACT_SKIP="x pc*" "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_PRECOMPACT_SKIP takes PREFIX*" [ "$(n0)" = 0 ]
 CRSS_NO_PRECOMPACT_SWEEP=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT_SWEEP is honoured" [ "$(n0)" = 0 ]
 CRSS_NO_PRECOMPACT=1 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_NO_PRECOMPACT is honoured" [ "$(n0)" = 0 ]
 "$C" up pc1 >/dev/null 2>&1; sleep 2; check "sweep: crss up NAME does not sweep" [ "$(n0)" = 0 ]
 "$C" up >/dev/null 2>&1; check "sweep: crss up with no names does" wait_for 5 '[ "$(n0)" = 1 ]'
+"$C" pin pc1 >/dev/null 2>&1; setup '55 minutes'; "$C" compact-idle >/dev/null 2>&1; check "sweep: a pinned session is compacted too" wait_for 5 '[ "$(n0)" = 1 ]'; "$C" unpin pc1 >/dev/null 2>&1
 sweep '55 minutes' 90000; check "sweep: its threshold is 80k tokens" [ "$(n0)" = 1 ]
 sweep '55 minutes' 70000; check "sweep: 70k tokens is left alone" [ "$(n0)" = 0 ]
 setup '55 minutes' 90000; CRSS_PRECOMPACT_TOKENS=100000 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_PRECOMPACT_TOKENS alone still sets it" [ "$(n0)" = 0 ]
