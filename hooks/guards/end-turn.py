@@ -3,7 +3,7 @@
 Cleanup: Chrome tabs left open (more tabs_create_mcp than tabs_close_mcp calls, or a tab touched after the last close); servers/render workers/Chrome this session still owns (env CLAUDE_CODE_SESSION_ID in /proc/PID/environ, root override CRSS_PROC_ROOT; excused by a "kept running" line; MCP servers and the hook's ancestors are skipped); a turn that did work must end with "cleaned up:" or "kept running:", and its untracked scratch files and tmp/wip branches are named. A block for these adds paste-ready footer lines from this session's own processes and the crss sessions it started.
 Settings come from env or a JSON object at END_TURN_CONFIG (default ~/.config/crss/end-turn.json); a missing one skips its part. END_TURN_LINT: command fed the same stdin, printing a Stop block JSON (run with END_TURN_UNCHANGED=1 when the turn changed nothing and asked nothing). END_TURN_ROWS: command printing one open row per line, id first, that this session can move now; pushed once per distinct id set. END_TURN_STATE: state dir. END_TURN_SESSION: session name, else tmux. END_TURN_ASK_LIST: what waits for the user's yes, named in the ask text.
 A closing question or choice to the user with no numbered options asks for them, even when it is the only finding."""
-import atexit, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys
+import atexit, hashlib, json, os, re, shlex, shutil, signal, stat, subprocess, sys
 _codex_tmp = None
 def _drop_codex_tmp():
     global _codex_tmp
@@ -411,12 +411,39 @@ def keep_going(cfg, sess, sid):
         return []
     state = cfg.get("END_TURN_STATE") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "end-turn")
     mark = hashlib.sha1("\n".join(sorted({r.split()[0] for r in rows})).encode()).hexdigest()[:16]
-    path = os.path.join(state, "rows-" + re.sub(r"[^\w.-]", "_", sid or sess)[:120])
-    if mark in part(lambda: open(path).read().split(), []):
+    name = "rows-" + re.sub(r"[^\w.-]", "_", sid or sess)[:120]
+    try:
+        os.makedirs(state, mode=0o700, exist_ok=True)
+        dfd = os.open(state, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
         return []
-    os.makedirs(state, exist_ok=True)
-    with open(path, "a") as f:  # unwritable state raises: no push rather than a push on every turn
-        f.write(mark + "\n")
+    try:
+        try:
+            fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
+        except FileNotFoundError:
+            fd = None
+        except OSError:
+            return []
+        if fd is not None:
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    return []
+                with os.fdopen(fd, "r", errors="replace") as f:
+                    fd = None
+                    if mark in f.read().split():
+                        return []
+            finally:
+                if fd is not None:
+                    os.close(fd)
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600, dir_fd=dfd)
+        except OSError:
+            return []
+        with os.fdopen(fd, "a") as f:
+            if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                f.write(mark + "\n")
+    finally:
+        os.close(dfd)
     more = " (and %d more)" % (len(rows) - 8) if len(rows) > 8 else ""
     return ["keep going: these open rows can move now, take the next step on each before you end: " + " | ".join(r[:140] for r in rows[:8]) + more]
 

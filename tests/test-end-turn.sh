@@ -50,6 +50,10 @@ out=$(END_TURN_ROWS='echo "$END_TURN_SESSION-9 x"' run x); has session-env "me-9
 out=$(ACTIVE=true END_TURN_ROWS='echo 99 x' run x); quiet refire
 printf '{"END_TURN_ROWS":"echo 55 from-config"}' >"$T/cfg.json"
 out=$(END_TURN_CONFIG="$T/cfg.json" run x); has config-file "from-config"
+# a planted symlink at the rows state file is neither read nor appended through
+printf 'ORIGINAL\n' >"$T/victim"; mkdir -p "$T/symstate"; ln -s "$T/victim" "$T/symstate/rows-S1"
+out=$(END_TURN_STATE="$T/symstate" END_TURN_ROWS='echo 77 planted' run x); quiet symlink-rows-state
+[ "$(cat "$T/victim")" = ORIGINAL ] && [ -L "$T/symstate/rows-S1" ] || { echo "FAIL symlink rows state followed"; fail=1; }
 block='echo "{\"decision\":\"block\",\"reason\":\"LINTED u=$END_TURN_UNCHANGED\"}"'
 out=$(END_TURN_LINT="$block" run "All good."); has lint-unchanged "LINTED u=1"; hasnt no-footer "paste-ready"; hasnt no-ask "numbered reply"
 out=$(END_TURN_LINT="$block" run "Merge it?"); has asked-is-changed 'LINTED u=;'; has options "numbered reply options"
