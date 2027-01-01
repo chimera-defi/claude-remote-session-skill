@@ -1194,7 +1194,7 @@ cmd_send() { # exit 0 delivered or queued, 1 UNVERIFIED, 2 refused
   if [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\theld\t'* ]] && key_body_differs "$n" "$key" "$tmp"; then
     echo "crss: $n: key $key already holds a different message; nothing sent" >&2; return 2
   fi
-  if { [ "$urgent" != 1 ] && [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\theld\t'* ]]; } ||
+  if { [ -n "$key" ] && [[ $(key_row "$n" "$key") == *$'\theld\t'* ]] && { [ "$urgent" != 1 ] || routine "$n" "$tmp" "$sid0" "$f"; }; } ||
     { [ "$urgent" != 1 ] && { [ -z "$key" ] || [ -z "$(key_row "$n" "$key")" ]; } && routine "$n" "$tmp" "$sid0" "$f"; }; then
     rc=0; paste_lock "$n" hold "$n" "$tmp" "$f" || rc=$?
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then
