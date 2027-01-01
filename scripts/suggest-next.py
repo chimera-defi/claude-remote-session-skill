@@ -88,7 +88,7 @@ def main():
     message = sys.stdin.read().strip()[-6000:]
     if not message:
         return
-    message = message.replace("<message>", "< message>").replace("</message>", "< /message>")
+    message = re.sub(r"<(\s*/?\s*message\b[^<>]*)>", lambda m: m.group(0) if m.group(1)[:1] == " " else "< " + m.group(1) + ">", message, flags=re.IGNORECASE)
     message = "<message>\n%s\n</message>" % message
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as cwd:
