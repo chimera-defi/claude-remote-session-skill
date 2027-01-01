@@ -504,9 +504,9 @@ if "--procs" in sys.argv:  # fast path for the 15-min timer: no git walk, no fil
 
 GIT_STATUS_CACHE, WT_SAFE, REPO_META, REFLOG_CACHE = {}, {}, {}, {}
 
-def git_output(*a, cwd):
+def git_output(*a, cwd, errors="replace"):
     try:
-        r = subprocess.run(("git", *GIT_SAFE, *a), cwd=cwd, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(("git", *GIT_SAFE, *a), cwd=cwd, capture_output=True, text=True, errors=errors)
     except OSError:
         return None
     return r.stdout if r.returncode == 0 else None
@@ -514,7 +514,9 @@ def git_output(*a, cwd):
 def git_status(path):
     key = str(Path(path).resolve())
     if key not in GIT_STATUS_CACHE:
-        out = git_output("--no-optional-locks", "status", "--porcelain", "-z", cwd=path)
+        # Pathnames must round-trip to the on-disk bytes: errors="replace" would mangle a
+        # non-UTF-8 name into a path that does not exist, silently dropping it from old/big.
+        out = git_output("--no-optional-locks", "status", "--porcelain", "-z", cwd=path, errors="surrogateescape")
         entries = []
         if out is not None:
             fields = out.split("\0") if out else []
