@@ -81,6 +81,7 @@ check "pane: a colour that ends in 2 is not dim" pane '❯ \033[38;5;2mtyped\033
 check "pane: dim switched off in the same code" pane '❯ \033[2;22mtyped\033[0m' '❯ typed'
 check "pane: typed text after a dim prompt stays" pane '\033[2m❯\033[0m typed' '❯ typed'
 check "pane: a line dimmed from its prompt on stays" pane '\033[2m❯ typed\033[0m' '❯ typed'
+check "pane: DCS, other escapes and C1 CSI are stripped" pane 'a\033P0;0;0qpayload\033\\b\033(Bc\0337d\302\23331me' 'abcde'
 "$C" peek nosuch 2>/dev/null; check "peek: unknown session refused with 2" [ $? = 2 ]
 out=$("$C" wait n1); check "wait: idle session returns 0" [ $? = 0 ]
 check "wait: prints NAME STATUS" [ "$out" = "n1 idle" ]

@@ -221,7 +221,7 @@ cat >"$T/repeats.md" <<'X'
 | 3 | Third rule also perp. | 3 | all | card | code | 01-01 | - | RECURRED-REGRESSION | P 01-06; F 01-07 |
 | 4 | Fixed rule not repeated. | 1 | perp | card | code | 01-01 | - | FIXED-CODE | P 01-08 |
 X
-run repeats --desk P --limit 12
+CRSS_NOW=2027-01-09 run repeats --desk P --limit 12  # fixture dates are 01-01..01-08
 chk "repeats desk P exits 0" 0 "2 repeated rules for desk P"
 chk "repeats lists newest first" 0 "#3 RECURRED-REGRESSION"
 first=$(sed -n '2p' <<<"$OUT"); [[ $first == *'#3 RECURRED-REGRESSION'* ]] || { echo "FAIL repeats order: #3 is not first row"; fail=1; }
@@ -229,7 +229,7 @@ chk "repeats lists rule 1" 0 "First rule for perp."
 chk "repeats names desk dates" 0 "P 01-06"
 no "repeats hides K-only" "Second rule for kestrel"
 no "repeats hides FIXED-CODE" "Fixed rule not repeated"
-run repeats --desk P --limit 1
+CRSS_NOW=2027-01-09 run repeats --desk P --limit 1
 chk "repeats --limit 1" 0 "(1 shown, newest repeat first)"
 no "repeats --limit 1 drops older" "First rule for perp."
 run repeats --desk Z
