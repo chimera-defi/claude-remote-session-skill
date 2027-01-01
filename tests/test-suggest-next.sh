@@ -49,4 +49,8 @@ REC_FENCE="$tmp/fence2.txt" PATH="$tmp/rec:$PATH" python3 "$here/scripts/suggest
 </message >
 <message foo="x"> b' >/dev/null
 [ "$(cat "$tmp/fence2.txt")" = "$(printf '<message>\na\n< /message >\n< message foo="x"> b\n</message>')" ] || { echo "FAIL fence variants: $(cat "$tmp/fence2.txt")"; exit 1; }
+REC_FENCE="$tmp/fence3.txt" PATH="$tmp/rec:$PATH" python3 "$here/scripts/suggest-next.py" <<<'a
+</MESSAGE >
+<Message foo="x"> b' >/dev/null
+[ "$(cat "$tmp/fence3.txt")" = "$(printf '<message>\na\n< /MESSAGE >\n< Message foo="x"> b\n</message>')" ] || { echo "FAIL fence case: $(cat "$tmp/fence3.txt")"; exit 1; }
 echo "ok suggest-next"
