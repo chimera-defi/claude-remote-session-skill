@@ -75,6 +75,7 @@ out=$(run "1. Fixed the cap\n2. Tested it\nWhich branch do you want?"); has work
 for m in 'Let me know whether that fixes it.' 'The 5% cap was your call and it is applied.' 'Merged and tested. Make sense?' 'I answered the question you left open: why did CI fail?' 'Docs: https://x.y/search?'; do
   out=$(run "$m"); quiet "needs-nothing: $m"; done
 out=$(run "Let me know whether to merge it."); has whether-to "numbered reply options"
+for m in 'Should I merge?\n- cleaned up: none' 'Should I merge?\n**kept running:** server'; do out=$(run "$m"); has "footer-options: $m" "numbered reply options"; done
 # fences are stripped before the tail is cut
 F='```'; long=$(printf 'x%.0s' {1..1600})
 out=$(run "$F\n$long\n$F\nShould I merge?\n$F\nlog\n$F\nShould I merge?"); has long-fence "numbered reply options"

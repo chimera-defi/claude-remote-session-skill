@@ -446,7 +446,7 @@ DID = re.compile(r"[*_`]*(?:\w+ed|built|ran|wrote|made|sent|found|done|got|took|
 def wants_options(msg):
     """True when the closing line puts a decision to the user and no numbered options are offered for it. Conservative: when unsure, False."""
     lines = [re.sub(r'`[^`\n]*`|"[^"\n]*"|https?://\S+', " ", l).strip() for l in FENCED.sub(" ", msg)[-1500:].split("\n")]
-    lines = [l for l in lines if l and not l.startswith((">", "cleaned up:", "kept running:"))]
+    lines = [l for l in lines if l and not l.startswith(">") and not re.match(r"^[\s>*_-]*(?:cleaned up:|kept running:)", l, re.I)]
     if not lines:
         return False
     last = lines[-1]
