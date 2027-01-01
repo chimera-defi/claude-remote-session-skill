@@ -13,12 +13,20 @@ trap 'rm -rf "$T"' EXIT
 open="$T/open-rows"
 : >"$open"
 
+inside_led() { # FILE: its realpath stays inside the ledger root, wherever that root is
+  local lr rp
+  lr=$(readlink -f -- "$LED" 2>/dev/null) || return 1
+  rp=$(readlink -f -- "$1" 2>/dev/null) || return 1
+  case $rp in "$lr" | "$lr"/*) return 0 ;; esac
+  return 1
+}
+
 # Open ASKS rows: numeric table rows (leading pipe optional) not marked closed/archived/done/merged/etc.
 if [ -e "$LED" ] || [ -L "$LED" ]; then
   { [ -d "$LED" ] && [ -x "$LED" ]; } || { echo "reap-idle-report: cannot read ledger $LED" >&2; exit 1; }
 fi
 if [ -e "$LED/ASKS.md" ] || [ -L "$LED/ASKS.md" ]; then
-  { [ -f "$LED/ASKS.md" ] && [ -r "$LED/ASKS.md" ]; } || { echo "reap-idle-report: cannot read $LED/ASKS.md" >&2; exit 1; }
+  { [ -f "$LED/ASKS.md" ] && [ -r "$LED/ASKS.md" ] && inside_led "$LED/ASKS.md"; } || { echo "reap-idle-report: cannot read $LED/ASKS.md" >&2; exit 1; }
   awk '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
     /^[ \t]*\|/ || /^[ \t]*[0-9]+[a-z]?[ \t]*\|/ {
@@ -50,7 +58,7 @@ if [ -e "$LED/ASKS.md" ] || [ -L "$LED/ASKS.md" ]; then
   ' "$LED/ASKS.md" >>"$open" || { echo "reap-idle-report: cannot read $LED/ASKS.md" >&2; exit 1; }
 fi
 if [ -e "$LED/FLEET_TASKS.md" ] || [ -L "$LED/FLEET_TASKS.md" ]; then
-  { [ -f "$LED/FLEET_TASKS.md" ] && [ -r "$LED/FLEET_TASKS.md" ]; } || { echo "reap-idle-report: cannot read $LED/FLEET_TASKS.md" >&2; exit 1; }
+  { [ -f "$LED/FLEET_TASKS.md" ] && [ -r "$LED/FLEET_TASKS.md" ] && inside_led "$LED/FLEET_TASKS.md"; } || { echo "reap-idle-report: cannot read $LED/FLEET_TASKS.md" >&2; exit 1; }
   grep -E '^[[:space:]]*-[[:space:]]*\[ \]' "$LED/FLEET_TASKS.md" >>"$open"; rc=$?
   [ "$rc" -le 1 ] || { echo "reap-idle-report: cannot read $LED/FLEET_TASKS.md" >&2; exit 1; }
 fi
