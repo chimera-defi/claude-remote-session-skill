@@ -84,6 +84,7 @@ def session(case, model, rules):
         cmds = [c if isinstance(c := inp(b).get("command"), str) else ("" if c is None else str(c)) for b in uses if b.get("name") == "Bash"]
         # the Grep tool is ripgrep: grade it as the same search
         cmds += [f"rg PATTERN {inp(b).get('path') or '.'} -g '{inp(b).get('glob', '*')}'" for b in uses if b.get("name") == "Grep"]
+        cmds += [f"find {inp(b).get('path') or '.'} -name '{inp(b).get('pattern') or inp(b).get('glob') or '*'}'" for b in uses if b.get("name") == "Glob"]
         return {"ok": not late and bool(case["check"](cmds, end.get("result"), d)), "secs": round(time.time() - t), "cost": end.get("total_cost_usd"),
                 "calls": [f"{b.get('name')}: {json.dumps(b.get('input'))[:300]}" for b in uses], "reply": end.get("result")}
 
