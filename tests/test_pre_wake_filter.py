@@ -299,6 +299,17 @@ def test_32_pending_row_updated_by_sequence_not_duplicated():
     assert [[r["sequence"] for r in w.rows] for w in sent] == [[6]] and "s1" not in state["pending"]
 
 
+def test_33_human_foreign_recipient_or_registry_owner_reports_only():
+    human = {"kind": "human", "session": "s1", "owner": "owner-a", "rows": ["stop"]}
+    dec, sent = tick(pwf.new_state(), {**human, "recipient": "s2"}, NOW)
+    assert dec.action == "report" and dec.reason == "owner_mismatch" and not sent
+    dec, sent = tick(pwf.new_state(), {**human, "registry_owner": "owner-b"}, NOW)
+    assert dec.action == "report" and dec.reason == "owner_mismatch" and not sent
+    for extra in ({"recipient": "s1"}, {"recipient": "owner-a"}, {"registry_owner": "owner-a"}):
+        dec, sent = tick(pwf.new_state(), {**human, **extra}, NOW)
+        assert dec.action == "wake" and len(sent) == 1, extra
+
+
 TESTS = [v for n, v in sorted(globals().items()) if n.startswith("test_")]
 if __name__ == "__main__":
     failed = 0

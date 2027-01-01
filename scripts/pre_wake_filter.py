@@ -440,6 +440,10 @@ def _human(req, work, now, dry_run, send, caps, launcher):
     session, owner = req.get("session"), req.get("owner")
     if not isinstance(session, str) or not session:
         return Decision("report", "no_live_owner_wake_only", [], launcher, dry_run)
+    if req.get("registry_owner") and owner and req["registry_owner"] != owner:
+        return Decision("report", "owner_mismatch", [], launcher, dry_run)
+    if req.get("recipient") and req["recipient"] not in (session, owner):
+        return Decision("report", "owner_mismatch", [], launcher, dry_run)
     entry = _entry(work, session, "human") or _new(work, session, {"wake_kind": "human", "owner": owner, "rows": []})
     rows = _items(req.get("rows"))
     entry["rows"].extend(rows if rows else [req])
