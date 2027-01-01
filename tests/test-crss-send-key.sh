@@ -91,5 +91,10 @@ out=$("$C" send k1 --key j8 $'line a\nline b'); check "a long paste is recognise
 check "without --key the same text is sent each time" [ "$(pastes)/$(got msg-eight)" = 2/2 ]
 out=$("$C" send k1 --key 'a b' hi 2>&1); check "a key with a space is refused" [ "$?" = 2 ]
 out=$("$C" send k1 --key 2>&1); check "--key without a value is refused" [ "$?" = 2 ]
+idle k1
+d=$(printf '%s' msg-held | cksum | cut -d' ' -f1)
+printf 'h1\theld\t0\t-\t%s\n' "$d" >>"$CRSS_STATE/.k1.sent"
+out=$("$C" send k1 --key h1 --now msg-held); rc=$?
+check "--now: a held key is pasted now, not left held" [ "$rc/$out/$(got msg-held)" = 0/delivered/1 ]
 idle k1; "$C" reap k1 >/dev/null 2>&1; check "reap removes the key record" [ ! -e "$CRSS_STATE/.k1.sent" ]
 exit $F
