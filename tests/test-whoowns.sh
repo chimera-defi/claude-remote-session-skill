@@ -94,4 +94,9 @@ con.commit()
 P
 out=$(env WHOOWNS_BUS_DB="$T/board-alt.sqlite" HOME="$T/home" "$W" --dups 24 --until 2026-01-02T12:00:00+00:00)
 check "explicit WHOOWNS_BUS_DB wins over board default" has "1 messages, 0 topics" "$out"
+mkfifo "$T/fifo-db" "$T/fifo-cfg"
+out=$(timeout 5 env -u WHOOWNS_BUS_DB HOME="$T/home" AGENT_HOST_BUS_CONFIG="$T/fifo-cfg" "$W" --dups 24 2>&1); rc=$?
+check "a FIFO bus config does not hang" test "$rc" = 1
+out=$(timeout 5 env WHOOWNS_BUS_DB="$T/fifo-db" HOME="$T/home" "$W" --dups 24 2>&1); rc=$?
+check "a FIFO bus DB does not hang" test "$rc" = 1
 exit $F

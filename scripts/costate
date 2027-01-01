@@ -66,10 +66,9 @@ def settings():
 def bus_config():
     cfg = os.environ.get("AGENT_HOST_BUS_CONFIG") or f"{H}/.config/agent-host/bus.json"
     try:
-        with open(cfg, encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(read_regular(cfg))
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
 
 
