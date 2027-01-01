@@ -30,13 +30,16 @@ def listdir(path):
         return []
 
 
+CONTROLS = r"\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069"
+
+
 def text(v):
     """A field as one line of text; an absent one is empty."""
     if v is None:
         return ""
     if not isinstance(v, str):
         v = json.dumps(v, separators=(",", ":"))
-    return re.sub(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]", " ", v)
+    return re.sub(r"[\x00-\x1f\x7f-\x9f" + CONTROLS + r"]", " ", v)
 
 
 def obj(raw):
@@ -357,13 +360,19 @@ def cmd_trust(folder):
 
 # --- pane ---
 
-CODE = re.compile(r"\x1b\[([0-9;:?]*)([A-Za-z])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_X][\s\S]*?(?:\x1b\\|\x07|\x1b|$)|\x1b[ -/]*[0-~]|\x9b[0-9;:?]*[A-Za-z]|([^\x1b\x80-\x9f]+)")
+CODE = re.compile(
+    r"(?:\x1b\[|\x9b)([0-9;:?<=>]*[ -/]*)([@-~])"
+    r"|(?:\x1b[\]P^_X]|[\x90\x98\x9d\x9e\x9f])[\s\S]*?(?:\x07|\x1b\\|\x9c|(?=\x1b)|$)"
+    r"|\x1b[ -/]*[0-~]"
+    r"|([^\x1b\x80-\x9f]+)"
+)
 
 
 def undim(line, dim):
     """(the line without colour codes, the same without its dim text, whether dim is still on at its end)."""
     whole = kept = ""
     for codes, end, chars in CODE.findall(line):
+        chars = re.sub("[" + CONTROLS + "]", " ", chars)
         whole += chars
         kept += "" if dim else chars
         if end == "m":

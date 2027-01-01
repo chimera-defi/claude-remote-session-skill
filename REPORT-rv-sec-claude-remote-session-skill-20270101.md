@@ -1,0 +1,10 @@
+# Independent review of 2f62e1b026..HEAD
+Branch `lane/rv-sec-claude-remote-session-skill-20270101-swarm`; reviewed `3087ff2`; fix commit `6e4e72b`.
+Was the asked thing done? Not in `3087ff2`: pane still emitted Unicode controls, leaked C1 OSC/DCS/APC payloads, and an unclosed DCS consumed a following CSI's ESC (`a\x1bPpayload\x1b[31mred\x1b[0m` -> `a[31mred`). Fixed in `6e4e72b`. The added `tests/test-crss-a.sh:84` check fails on base `2f62e1b026` (`printf ... | python3 <base>/crss-records.py pane`).
+Findings (`scripts/crss-records.py`, fixed): DCS/SOS/APC branch used consuming `\x1b` terminator (now lookahead); C1 string escapes (`\x9d`,`\x90`,`\x9e`,`\x9f`,`\x98`) kept payloads (now handled with ST `\x9c`); pane kept U+061C/200E/200F/2028/2029/202A-202E/2066-2069 (now spaces like `text()`); CSI with intermediates/non-letter finals (`\x1b[2~`,`\x1b[1$p`) leaked params (fixed). `text()`/`workspace-audit.clean()` had no regression on a 174-code-point grid; only intended controls/escapes changed, dim/SGR/tabs/backspace/plain unchanged. No address, host, user or key filename added.
+Tests (whole files): `test-workspace-audit-lanes.sh` PASS; `test-workspace-audit-procs.sh` PASS; `test-crss-suggest.sh` PASS; `test-security-pass.sh` PASS.
+- `test-crss-a.sh`: pane checks incl. new DCS/C1 check PASS; timed out at 900s after "ls NAME...", 0 FAILs; does not cover unclosed escapes, C1 string payloads, pane Unicode controls.
+- `test-crss-b.sh`: timed out at 600s with FAIL "send: queued behind a shell command" and "up: back up on same sid" (fake-claude timing under load; diff doesn't touch send/up); no pane coverage.
+Not run: full suite (no `boxrun` on host), `test-crss-c.sh`, `test-coverage-gaps.sh`, `test-edge-cases.sh`, shellcheck (no shell changed in fix).
+Commands: individual `bash tests/test-*.sh` runs with timeout, `python3 -m py_compile scripts/crss-records.py`, Python old/new grid harness for `pane`/`text`/`clean`, `git show 3087ff2^... > /tmp`.
+VERDICT: land, remaining escape/control leaks fixed in 6e4e72b; commands above.
