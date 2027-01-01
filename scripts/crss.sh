@@ -881,6 +881,7 @@ cmd_suggest() { # nothing is sent: the caller picks one and uses crss send
 # talking to from the Claude app, which draws no suggestion. Prints nothing and exits 0 whatever happens.
 suggest_push() {
   local in n sid f msg h r=() stamp last
+  [[ ${CRSS_SUGGEST_PUSH:-} == *[![:space:]]* ]] || return 0
   [ -n "${CRSS_SUGGEST_PUSH:-}" ] && [ -n "${TMUX_PANE:-}" ] && in=$(cat) && f=$(jf "$in" transcript_path) && [ -f "$f" ] || return 0
   sleep "${CRSS_SUGGEST_WAIT:-10}" # another Stop hook may send the turn on, or a reply may already be there
   n=$(tm display-message -p -t "$TMUX_PANE" '#S'); n=${n#ah_}
@@ -894,7 +895,7 @@ suggest_push() {
   ( umask 077; printf '%s\n' "$last" >"$stamp" ) || return 0
   h=$(helper suggest-next); mapfile -t r < <(python3 "$h" --lane "$CRSS_SUGGEST" <<<"$msg")
   [ "$last" = "$(cat "$stamp")" ] || return 0 # a later turn ended while the model wrote
-  read -ra h <<<"$CRSS_SUGGEST_PUSH"
+  read -ra h <<<"$CRSS_SUGGEST_PUSH"; [ ${#h[@]} -gt 0 ] || return 0
   "${h[@]}" "$n" "${r[@]}" # no replies: the command clears what it showed for the last turn
 }
 cmd_wait() {
