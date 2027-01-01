@@ -52,6 +52,7 @@ B=11111111-1111-4111-8111-111111111111
 mk 130 1 120000 claude /user.slice/session-holder.scope x claude --session-id "$B"
 mk 131 1 120000 chrome /user.slice/app.slice/batch-131.scope "$B" /usr/bin/chrome --headless
 mk 132 1 120000 chrome /user.slice/app.slice/batch-132.scope 22222222-2222-4222-8222-222222222222 /usr/bin/chrome --headless
+mk 133 1 120000 python3 /user.slice/a x $'python3\nFAKE \033[31m' -m http.server 16
 mkdir -p "$T/cg/user.slice/session-ccd.scope" "$T/cg/user.slice/session-srv.scope" "$T/cg/user.slice/session-tmux.scope" "$T/cg/user.slice/session-dead.scope" "$T/cg/user.slice/shared.slice"
 printf '120\n121\n' >"$T/cg/user.slice/session-ccd.scope/cgroup.procs"
 printf '122\n123\n' >"$T/cg/user.slice/session-srv.scope/cgroup.procs"
@@ -80,7 +81,9 @@ chk "non-scope slice does not protect" 'orphan chrome pid=128 ' 1
 chk "arbitrary --headless=<any> matched" 'orphan chrome pid=129 ' 1
 chk "batch scope held by live claude" 'pid=131 ' 0
 chk "batch scope with no live holder" 'orphan chrome pid=132 ' 1
-chk "summary" 'procs: 12 orphans, pytest=0 (max 6)' 1
+chk "summary" 'procs: 13 orphans, pytest=0 (max 6)' 1
+printf '%s\n' "$o" | grep -q $'\033' && { echo "FAIL orphan cmd control chars"; fail=1; }
+chk "orphan cmd control chars become spaces" 'cmd=python3 FAKE  .31m' 1
 chmod 600 "$T/p/116/environ"
 [ -e "$T/out.md" ] && { echo "FAIL --procs wrote OUT"; fail=1; }
 for i in 1 2 3 4 5 6; do mk 20$i 50 10 python3 /user.slice/a x python3 -m pytest tests; done
