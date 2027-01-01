@@ -124,5 +124,22 @@ grep -q 'stale ask #15' <<<"$out" && { echo "FAIL inline 12-30 did not count: $o
 grep -q 'stale ask #16' <<<"$out" || { echo "FAIL a future ISO date refreshed the row: $out"; fail=1; }
 grep -q 'stale ask #14' <<<"$out" || { echo "FAIL stale row with ranges lost staleness: $out"; fail=1; }
 
+# A cell with an escaped pipe counts as one cell, matching the rendered ASKS.md row.
+printf '| id | date | words | owner | owed | state |\n| 1 | 12-30 | fix a \\| b | a1 | us | OPEN |\n' >"$T/led/ASKS.md"
+python3 - "$T/led" <<'P'
+import hashlib, json, sys
+from pathlib import Path
+d = Path(sys.argv[1])
+rows = [dict(line=2, cells=["1", "12-30", "fix a | b", "a1", "us", "OPEN"], open_status="OPEN")]
+rows[0]["source_sha256"] = hashlib.sha256((d / "ASKS.md").read_bytes()).hexdigest()
+(d / "ASKS_OPEN.json").write_text(json.dumps(rows))
+blob = json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+(d / "ASKS_OPEN.sha256").write_text("rows_sha256 " + hashlib.sha256(blob.encode()).hexdigest() + "\n")
+P
+: >"$T/led/DEADLINES.tsv"
+out=$(run '[]' asks 2>&1); rc=$?
+[ "$rc" = 0 ] || { echo "FAIL escaped pipe row exit $rc: $out"; fail=1; }
+has "$out" 'fix a | b' "escaped pipe row is reported from an intact snapshot"
+
 [ "$fail" = 0 ] && { echo "test-rook-report-edges: PASS"; exit 0; }
 echo "test-rook-report-edges: FAIL"; exit 1
