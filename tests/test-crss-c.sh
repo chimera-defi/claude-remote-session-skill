@@ -246,7 +246,7 @@ setup '55 minutes' 90000; CRSS_PRECOMPACT_TOKENS=100000 "$C" compact-idle pc1 >/
 setup '2 hours' 90000; "$C" send pc1 "mid size" >/dev/null 2>&1; check "send: 90k tokens is not compacted" [ "$(n0)" = 0 ]
 touch "$FAKE_LOG.slow"; sweep '55 minutes'; rm -f "$FAKE_LOG.slow"; check "sweep: a paste drawn 2 s late is still submitted" [ "$(n0)" = 1 ]
 boxed() { setup "$@"; tmux -L "$SOCK" send-keys -t =ah_pc1: -l /compact; wait_for 5 '[[ $(tmux -L "$SOCK" capture-pane -p -t =ah_pc1:) == *"/compact"* ]]'; }
-boxed '3 hours'; out=$("$C" compact-idle pc1 2>&1); check "sweep: a /compact left in the box is submitted, however long idle" [ "$(n0)" = 1 ]
+boxed '3 hours'; out=$("$C" compact-idle pc1 2>&1); check "sweep: a /compact left in the box is submitted, however long idle" wait_for 5 '[ "$(n0)" = 1 ]'
 check "sweep: it says it submitted it" grep -q '^pc1: submitted the /compact left in its input box$' <<<"$out"
 boxed '5 minutes'; "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a /compact typed just now is left alone" [ "$(n0)" = 0 ]
 out=$("$C" send pc1 "after stuck" 2>&1); rc=$?
@@ -260,7 +260,7 @@ check "send: a compact that fails refuses at once instead of waiting it out" bas
 idle pc1; "$C" send pc1 park >/dev/null 2>&1; wait_for 10 '[ "$(st pc1)" != busy ]'; bigline 200000; touch -d '-55 minutes' "$PF"
 N0=$(ncompact); "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a parked session is left alone" [ "$(n0)" = 0 ]
 tmux -L "$SOCK" send-keys -t =ah_pc1: -l /compact; wait_for 5 '[[ $(tmux -L "$SOCK" capture-pane -p -t =ah_pc1:) == *"/compact"* ]]'
-"$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a /compact left in a parked session's box is submitted" [ "$(n0)" = 1 ]
+"$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: a /compact left in a parked session's box is submitted" wait_for 5 '[ "$(n0)" = 1 ]'
 tmux -L "$SOCK" send-keys -t =ah_pc1: -l /compact; wait_for 5 '[[ $(tmux -L "$SOCK" capture-pane -p -t =ah_pc1:) == *"/compact"* ]]'
 out=$("$C" send pc1 "to parked" 2>&1); rc=$?; check "send: also before a message to a parked session" bash -c '[ "$1$2" = 02 ] && [ "$(tail -1 "$3")" = "\"to parked\"" ]' _ "$rc" "$(n0)" "$FAKE_LOG"
 boxed '5 minutes'; "$C" send pc1 --key ck1 /compact >/dev/null 2>&1; check "send --key: /compact submits the one already in the box" wait_for 5 '[ "$(n0)" = 1 ]'
