@@ -5,7 +5,7 @@ import sys
 
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)(\w+)\1")
 # a heredoc that one of these can read may be executed
-SHELL_WORD = re.compile(r"\b(?:bash|sh|zsh|dash|su|ssh|tmux|watch|eval|xargs|source)\b")
+SHELL_WORD = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|csh|tcsh|fish|sudo|su|ssh|tmux|watch|eval|xargs|source|python3?|perl|awk|gawk|mawk|node|ruby|php|lua|Rscript)\b")
 QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 
 
