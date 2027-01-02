@@ -98,10 +98,13 @@ has "COORD_DB in crss.env wins over the bus dir" 'box-a seq 42 unacked ?'
 run env -u COORD_DB CRSS_CONFIG="$T/other.env" CRSS_HOME="$T/overlay" "$C" box-a
 has "CRSS_CONFIG replaces crss.env" 'box-a seq 42 unacked 1'
 
-mkfifo "$T/fifo-db"
+mkfifo "$T/fifo-db" "$T/fifo-cfg"
 run timeout 10 env COORD_DB="$T/fifo-db" "$C" box-a
 [ "$rc" = 0 ] || fail "FIFO at COORD_DB hung the desk state: $out"
 has "fifo db is unknown" 'unacked ?'
+run timeout 10 env AGENT_HOST_BUS_CONFIG="$T/fifo-cfg" "$C" box-a
+[ "$rc" = 0 ] || fail "FIFO at AGENT_HOST_BUS_CONFIG hung the desk state: $out"
+has "fifo config leaves db known" 'box-a seq 42 unacked 1'
 
 run env -u COORD_DB -u LAUNCHER_LEDGER -u COSTATE_STATE_ROOT -u COSTATE_LAND_READY \
   -u COSTATE_MAILBOXES -u CRSS_HOME -u XDG_CONFIG_HOME HOME="$T/empty" "$C"
