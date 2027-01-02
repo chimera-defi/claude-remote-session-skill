@@ -356,7 +356,7 @@ submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it 
   IFS=$'\t' read -r _ st sz tf _ < <(key_row "$1" "$3") || true
   if [ "$st" = delivered ]; then return 5; fi
   last=$(awk -F'\t' '$2 == "held" { next } $2 == "delivered" { d[$1 ""] = 1; next } { k = $1 ""; delete d[k] } END { if (k != "" && !(k in d)) print k }' "$f" 2>/dev/null) || true # the last key pasted, unless it was seen delivered
-  if [ -n "$st" ] && { [ "$st" = pasted ] || ! tm show-buffer -b "$b" >/dev/null 2>&1; }; then
+  if [ -n "$st" ] && [ "$st" != held ] && { [ "$st" = pasted ] || ! tm show-buffer -b "$b" >/dev/null 2>&1; }; then
     if [ "$tf" = - ]; then
       tf=$4
       if [ "$st" = held ]; then [ -z "$tf" ] || sz=$(wc -c <"$tf" 2>/dev/null || echo 0); else sz=0; fi
