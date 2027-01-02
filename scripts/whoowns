@@ -172,6 +172,14 @@ def dups(hours, until):
     except ValueError:
         print(f"whoowns: bad --until: {until}", file=sys.stderr)
         return 1
+    if not math.isfinite(hours) or hours < 0:
+        print(f"whoowns: bad --dups: {hours:g}", file=sys.stderr)
+        return 1
+    try:
+        start = end - datetime.timedelta(hours=hours)
+    except OverflowError:
+        print(f"whoowns: bad --dups: {hours:g}", file=sys.stderr)
+        return 1
     iso = lambda t: t.astimezone(datetime.timezone.utc).isoformat()[:19]
     try:
         if not stat.S_ISREG(os.stat(BUS_DB).st_mode):
@@ -185,7 +193,7 @@ def dups(hours, until):
             query = ("select sender, recipient, summary from coordination_messages where class = 'mail' and created_at >= ? and created_at < ? order by sequence"
                      if BOARD else
                      "select sender, recipient, summary from coordination_messages where created_at >= ? and created_at < ? order by sequence")
-            rows = con.execute(query, (iso(end - datetime.timedelta(hours=hours)), iso(end))).fetchall()
+            rows = con.execute(query, (iso(start), iso(end))).fetchall()
         except sqlite3.Error as e:
             print(f"whoowns: no bus rows: {BUS_DB}: {e}", file=sys.stderr)
             return 1

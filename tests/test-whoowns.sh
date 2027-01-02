@@ -99,4 +99,9 @@ out=$(timeout 5 env -u WHOOWNS_BUS_DB HOME="$T/home" AGENT_HOST_BUS_CONFIG="$T/f
 check "a FIFO bus config does not hang" test "$rc" = 1
 out=$(timeout 5 env WHOOWNS_BUS_DB="$T/fifo-db" HOME="$T/home" "$W" --dups 24 2>&1); rc=$?
 check "a FIFO bus DB does not hang" test "$rc" = 1
+for h in nan inf -5 1e300; do
+  out=$(WHOOWNS_BUS_DB="$T/board-alt.sqlite" "$W" --dups "$h" 2>&1); rc=$?
+  case $out in "whoowns: bad --dups: "*) ok=1 ;; *) ok=0 ;; esac
+  check "bad --dups $h is refused without a traceback" test "$rc:$ok" = 1:1
+done
 exit $F
