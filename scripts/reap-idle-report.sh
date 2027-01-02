@@ -40,16 +40,9 @@ if [ -e "$LED/ASKS.md" ] || [ -L "$LED/ASKS.md" ]; then
       }
       if (trim(c[1]) !~ /^[0-9]+[a-z]?$/) next
       start = state_col ? state_col : 6
-      st = ""
-      for (i = start; i <= n; i++) {
-        x = trim(c[i]); u = toupper(x)
-        if (st == "" && x !~ /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/ &&
-            u ~ /^[^A-Z0-9]*(OPEN|PARTIAL|PARTLY|PENDING|BLOCKED|TODO|STILL DUE|WAITING|IN PROGRESS|DONE|CLOSED|VERIFIED|COMPLETED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED|SENT|DELIVERED|SPAWNED|REOPENED|RELAYED|REPORTED|RECORDED|SWEPT|NOT)([^A-Z0-9]|$)/) {
-          st = u
-        }
-      }
-      closed = (st != "" && st ~ /^[^A-Z0-9]*(DONE|CLOSED|VERIFIED|COMPLETED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)([^A-Z0-9]|$)/)
-      openish = (st != "" && st ~ /^[^A-Z0-9]*(OPEN|PARTIAL|PARTLY|PENDING|BLOCKED|TODO|STILL DUE|WAITING|IN PROGRESS|REOPENED|NOT)([^A-Z0-9]|$)/)
+      u = (start <= n) ? toupper(trim(c[start])) : ""
+      closed = (u ~ /^[^A-Z0-9]*(DONE|CLOSED|VERIFIED|COMPLETED|DROPPED|DEDUP|SUPERSEDED|ARCHIVED|FOLDED|MERGED)([^A-Z0-9]|$)/)
+      openish = (u ~ /(^|[^A-Z0-9])(OPEN|PARTIAL|PARTLY|PENDING|BLOCKED|TODO|STILL DUE|WAITING|IN PROGRESS|REOPENED|NOT)([^A-Z0-9]|$)/)
       if (!closed && !openish) {
         for (i = 4; i <= n; i++) if (trim(c[i]) ~ /^\[CLOSED/) closed = 1
       }

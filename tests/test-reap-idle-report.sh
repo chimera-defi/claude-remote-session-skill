@@ -25,6 +25,7 @@ cat >"$T/led/ASKS.md" <<'X'
 | 7 | 12-20 | pending with old note | asks-pending | us | PENDING | [CLOSED 12-01 earlier] | - |
 | 8 | 12-20 | verified ask | asks-verified | us | VERIFIED | e | - |
 | 9 | 12-20 | completed ask | asks-completed | us | COMPLETED | e | - |
+| 10 | 12-20 | still open ask | asks-still | us | STILL OPEN | [CLOSED 12-15 earlier] | - |
 X
 cat >"$T/led/FLEET_TASKS.md" <<'X'
 - [ ] T1 | p | task | tasks-open | cmd | status
@@ -39,6 +40,7 @@ cat >"$T/sessions.json" <<'X'
  {"name":"asks-pending","status":"idle","sid":"s-pend","dir":"/d/p"},
  {"name":"asks-verified","status":"idle","sid":"s-verd","dir":"/d/p"},
  {"name":"asks-completed","status":"idle","sid":"s-comp","dir":"/d/p"},
+ {"name":"asks-still","status":"idle","sid":"s-still","dir":"/d/p"},
  {"name":"prefix","status":"idle","sid":"s-prefix","dir":"/d/p"},
  {"name":"tasks-open","status":"idle","sid":"s-task","dir":"/d/p"},
  {"name":"tasks-closed","status":"idle","sid":"s-tclose","dir":"/d/p"},
@@ -52,7 +54,7 @@ cat >"$T/sessions.json" <<'X'
  {"name":"under-score","status":"idle","sid":"s-under","dir":"/d/p_q.r"}
 ]
 X
-for s in s-free s-asks s-aclose s-anote s-pend s-prefix s-task s-tclose s-busy s-down s-done s-nopipe s-bad s-verd s-comp; do
+for s in s-free s-asks s-aclose s-anote s-pend s-prefix s-task s-tclose s-busy s-down s-done s-nopipe s-bad s-verd s-comp s-still; do
   : >"$T/proj/-d-p/$s.jsonl"
   touch -d '3 hours ago' "$T/proj/-d-p/$s.jsonl"
 done
