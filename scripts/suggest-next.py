@@ -97,7 +97,7 @@ def main():
             replies = parse(text, a.n)
         except subprocess.TimeoutExpired:
             fail("no answer from %s in 90 s" % a.lane)
-        except (ValueError, AttributeError, TypeError) as e:
+        except (ValueError, AttributeError, TypeError, RecursionError) as e:
             fail("unexpected output from %s: %s" % (a.lane, e))
         except OSError as e:
             fail("%s not usable: %s" % (a.lane, e))
