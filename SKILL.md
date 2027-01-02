@@ -30,7 +30,7 @@ crss restart NAME... | --all [--wait-idle]
 crss up [NAME...]                # start what should be running and isn't
 crss compact-idle [NAME...]      # compact a big idle session once, 50-57 min idle, while its cache is warm (crss up with no names does it)
 crss reap NAME [--force] [--unpin] [--why TEXT]
-crss pin NAME|'PREFIX*' [--why TEXT] | crss unpin NAME   # a pinned session is left alone by reap, gc, restart --all and sweeps
+crss pin NAME|'PREFIX*' [--why TEXT] | crss unpin NAME   # a pinned session is left alone by reap, gc, restart --all and /clear; idle compaction still runs
 crss gc [--reap --days N]        # list down sessions with transcript age and worktree state; --reap removes only those idle over N days (dirty or unpushed worktrees kept)
 crss review BRANCH               # queue a swarm review brief for a branch checked out in a worktree and ahead of its base
 crss fable --uses [--since D] [--file F]  # fable-usage.md rows since D (MM-DD or YYYY-MM-DD)

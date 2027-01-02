@@ -4,7 +4,9 @@
 Everything else stays byte for byte. Never fails the commit: any error leaves the file as it was,
 and so does a message that would end up empty (git would abort the commit).
 """
+import os
 import re
+import stat
 import sys
 
 TRAILER = re.compile(rb"(?i)^claude-session:")
@@ -24,13 +26,17 @@ def strip(message):
 
 
 def main(path):
-    with open(path, "rb") as handle:
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    with os.fdopen(fd, "r+b") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return
         old = handle.read()
-    new = strip(old)
-    if new == old or not any(l.strip() and not l.startswith(b"#") for l in new.splitlines()):
-        return
-    with open(path, "wb") as handle:
+        new = strip(old)
+        if new == old or not any(l.strip() and not l.startswith(b"#") for l in new.splitlines()):
+            return
+        handle.seek(0)
         handle.write(new)
+        handle.truncate()
 
 
 if __name__ == "__main__":

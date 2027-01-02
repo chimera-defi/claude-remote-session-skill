@@ -88,6 +88,16 @@ def claim_marker(sid):
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
                      0o600, dir_fd=dfd)
     except FileExistsError:
+        try:
+            efd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+                          dir_fd=dfd)
+            try:
+                if os.fstat(efd).st_mode & 0o170000 == 0o100000:  # regular file
+                    os.fchmod(efd, 0o600)
+            finally:
+                os.close(efd)
+        except OSError:
+            pass
         return False
     except OSError:
         return None

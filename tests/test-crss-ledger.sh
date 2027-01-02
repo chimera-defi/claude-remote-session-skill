@@ -311,6 +311,8 @@ OUT=$(CRSS_REPEATS=/etc/hostname "$C" repeats --desk F 2>&1); RC=$?
 chk "repeats outside roots refused" 1 "outside the ledgers"
 OUT=$(CRSS_LEDGER_ROOTS=/etc CRSS_TOOL_INDEX=/etc/hostname "$C" tool crss 2>&1); RC=$?
 chk "sanctioned root still reads" 1 "0 row(s) matching crss"
+OUT=$(CRSS_LEDGER_ROOTS=/ CRSS_TOOL_INDEX=/etc/hostname "$C" tool crss 2>&1); RC=$?
+chk "root / as sanctioned root reads" 1 "0 row(s) matching crss"
 
 [ "$fail" = 0 ] && { echo "test-crss-ledger: PASS"; exit 0; }
 echo "test-crss-ledger: FAIL"; exit 1

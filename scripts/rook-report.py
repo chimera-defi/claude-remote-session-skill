@@ -195,8 +195,20 @@ def ask_cells():
         # Match asks-loop, including empty snapshots, which have no hash.
         # asks-open preserves short rows and extra columns, so widths vary by line.
         text = StringIO(data.decode("utf-8", errors="replace"), newline=None)
-        shape = [(m[1], line.strip().strip("|").count("|") + 1)
-                 for line in text if (m := re.match(r"^\|\s*(\d+[\w-]*)\s*\|", line))]
+        def row_shape(line):
+            m = re.match(r"^\|\s*(\d+[\w-]*)\s*\|", line)
+            if not m:
+                return None
+            s = line.strip()
+            if s.startswith("|"): s = s[1:]
+            if s.endswith("|") and not s.endswith("\\|"): s = s[:-1]
+            n, esc = 1, False
+            for ch in s:
+                if esc: esc = False
+                elif ch == "\\": esc = True
+                elif ch == "|": n += 1
+            return m[1], n
+        shape = [x for line in text if (x := row_shape(line))]
         if shape != [(r["cells"][0], len(r["cells"])) for r in records]:
             return None
         if records and records[0].get("source_sha256") != hashlib.sha256(data).hexdigest():
