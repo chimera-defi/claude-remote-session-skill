@@ -49,18 +49,21 @@ KEYS = ("COSTATE_MAILBOXES", "COORD_DB", "CRSS_AUDIT_BUS_DIR", "LAUNCHER_LEDGER"
 
 def settings():
     """KEYS from the environment, else from crss.env. That file is shell, so bash sources it, as crss does."""
-    env = {k: os.environ.get(k) or "" for k in KEYS}
+    env = {k: os.environ.get(k) for k in KEYS}
     cfg = os.environ.get("CRSS_CONFIG") or str(CRSS_HOME / "crss.env")
-    if all(env.values()) or not os.path.isfile(cfg):
-        return env
+    blank = {k: v or "" for k, v in env.items()}
+    if all(v is not None for v in env.values()) or not os.path.isfile(cfg):
+        return blank
     script = '. "$COSTATE_CFG" >/dev/null 2>&1; printf "%s\\0" ' + " ".join(f'"${{{k}:-}}"' for k in KEYS)
     try:
         p = subprocess.run(["bash", "-c", script], env={**os.environ, "COSTATE_CFG": cfg},
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
     except (OSError, ValueError, subprocess.SubprocessError):
-        return env
+        return blank
     found = p.stdout.split("\0")[:-1]
-    return {k: env[k] or v for k, v in zip(KEYS, found)} if len(found) == len(KEYS) else env
+    if len(found) != len(KEYS):
+        return blank
+    return {k: (env[k] if env[k] is not None else v) for k, v in zip(KEYS, found)}
 
 
 def bus_config():
