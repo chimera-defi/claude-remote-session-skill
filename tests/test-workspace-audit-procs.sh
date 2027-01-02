@@ -82,7 +82,7 @@ chk "arbitrary --headless=<any> matched" 'orphan chrome pid=129 ' 1
 chk "batch scope held by live claude" 'pid=131 ' 0
 chk "batch scope with no live holder" 'orphan chrome pid=132 ' 1
 chk "summary" 'procs: 13 orphans, pytest=0 (max 6)' 1
-printf '%s\n' "$o" | grep -q $'\033' && { echo "FAIL orphan cmd control chars"; fail=1; }
+grep -q $'\033' <<<"$o" && { echo "FAIL orphan cmd control chars"; fail=1; }
 chk "orphan cmd control chars become spaces" 'cmd=python3 FAKE  .31m' 1
 chmod 600 "$T/p/116/environ"
 [ -e "$T/out.md" ] && { echo "FAIL --procs wrote OUT"; fail=1; }
