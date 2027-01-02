@@ -9,6 +9,7 @@ Reads open ASKS rows, FLEET_HIERARCHY.md, BRIEF.md and STATE.md of live sessions
 LAUNCHER_LEDGER, WHOOWNS_SESSIONS, WHOOWNS_BUS_DB and CRSS_STATE name other places.
 """
 import argparse, collections, contextlib, datetime, glob, importlib.machinery, importlib.util, json, math, os, re, sqlite3, stat, sys
+from pathlib import Path
 
 HOME = os.path.expanduser("~")
 SESSIONS = os.environ.get("WHOOWNS_SESSIONS") or HOME + "/.sessions"
@@ -184,7 +185,7 @@ def dups(hours, until):
     try:
         if not stat.S_ISREG(os.stat(BUS_DB).st_mode):
             raise OSError(f"{BUS_DB} is not a regular file")
-        conn = sqlite3.connect(f"file:{BUS_DB}?mode=ro", uri=True)
+        conn = sqlite3.connect(Path(BUS_DB).resolve().as_uri() + "?mode=ro", uri=True)
     except (OSError, sqlite3.Error) as e:
         print(f"whoowns: no bus rows: {BUS_DB}: {e}", file=sys.stderr)
         return 1
