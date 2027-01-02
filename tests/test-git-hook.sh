@@ -30,6 +30,9 @@ git commit -q --allow-empty -m "three" -m "$url"
 git commit -q --allow-empty -m "unrelated https://example.com/docs/claude.ai/code/session_01ABCdef and https://notclaude.ai/code/session_01ABCdef"
 [[ $(msg) == "unrelated https://example.com/docs/claude.ai/code/session_01ABCdef and https://notclaude.ai/code/session_01ABCdef" ]] || fail "unrelated URL changed: $(msg)"
 
+git commit -q --allow-empty -m "$(printf 'dash\n-claude.ai/code/session_01ABCdef\nhttps://claude.ai/code/session_A/claude.ai/code/session_B')"
+[[ $(msg) == "dash" ]] || fail "attached-dash or adjacent links left: $(msg)"
+
 git commit -q --allow-empty -m "Claude-Session: $url" || fail "a message that is only a link blocked the commit"
 
 git checkout -q -b side; git commit -q --allow-empty -m side; git checkout -q main; git commit -q --allow-empty -m main2
@@ -58,6 +61,16 @@ git commit -q --allow-empty -m four -m "Claude-Session: $url"
 [[ $(msg) == $'four\n\nown' ]] || fail "crss.hooksPath hook: $(msg)"
 git config crss.hooksPath "$H"
 git commit -q --allow-empty -m five || fail "hooks path pointing back at itself"
+
+# a trailer-only message with a host comment character other than # is still comment-only
+git config core.commentChar ';'
+cat >"$TMP/ed" <<'EOF'
+#!/bin/sh
+printf '%s\n' '; Please enter the commit message for your changes.' 'Claude-Session: https://claude.ai/code/session_01ABCdef' >"$1"
+EOF
+chmod +x "$TMP/ed"
+GIT_EDITOR="$TMP/ed" git commit -q --allow-empty || fail "custom commentChar aborted the commit"
+git config --unset core.commentChar
 
 # a symlinked message file is left alone, not rewritten through the link
 printf 'keep\nClaude-Session: %s\n' "$url" >"$TMP/victim"
