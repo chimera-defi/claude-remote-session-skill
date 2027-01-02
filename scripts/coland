@@ -120,6 +120,7 @@ def mark_landed(branches, repo, base):
                         f.write("\n")
                     f.write(b + "\n")
                     old += b + "\n"
+                    done.add(b)
         return
     sys.path.insert(0, str(src))
     try:
@@ -146,6 +147,7 @@ def main(argv=None):
     mode.add_argument("--local", action="store_true")
     ap.add_argument("--test", default=None)
     a = ap.parse_args(argv)
+    a.lanes = list(dict.fromkeys(a.lanes))
 
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.tag) or ".." in a.tag or a.tag.endswith("."):
         raise SystemExit(f"refused: bad tag: {a.tag!r}")
@@ -154,6 +156,8 @@ def main(argv=None):
     for lane in a.lanes:
         if not lane or lane.startswith("-"):
             raise SystemExit(f"refused: bad lane: {lane!r}")
+        if lane == a.base:
+            raise SystemExit(f"refused: lane {lane!r} is the base itself")
     repo = resolve_repo(a.repo)
     if git(repo, "status", "--porcelain").stdout.strip():
         raise SystemExit(f"refused: {repo.name} working tree is dirty")
