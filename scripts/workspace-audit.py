@@ -612,7 +612,7 @@ for repo in ws_repos:
     wts = linked[primary] = set(roots[1:])
     stray = [w for w in wts if not any(in_root(d, w) for d in dirs.values() if d) and safe_worktree(w)]
     try:
-        scr = [c.name for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
+        scr = [clean(c.name) for c in repo.iterdir() if c.is_dir() and any(k in c.name.lower() for k in SCRATCH)]
     except FileNotFoundError:  # Worktree reaped during the audit.
         continue
     for line in branches.splitlines():
@@ -626,10 +626,10 @@ for repo in ws_repos:
             owner = branch_owner(primary, b, wtb.get(b))
             count = run("git", "rev-list", "--count", f"refs/heads/{b}", "--not", "--remotes", cwd=repo).strip() or "?"
             end = " -- " if b.startswith("-") else " "
-            command = f"git -C {shlex.quote(str(repo))} branch -d{end}{shlex.quote(b)}"
-            add(owner, f"branch {b} in {repo.name} {age / 3600:.0f}h old, "
+            command = f"git -C {shlex.quote(clean(str(repo)))} branch -d{end}{shlex.quote(b)}"
+            add(owner, f"branch {b} in {clean(repo.name)} {age / 3600:.0f}h old, "
                        f"{count} commits on no remote: {command}")
-    rows.append(dict(repo=repo.name, dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))
+    rows.append(dict(repo=clean(repo.name), dirty=len(st), old=old, big=big, stray=len(stray), scratch=scr, owner=owners(repo)))
 
 # gh search prs does not expose headRefName.
 query = """
@@ -673,7 +673,7 @@ except OSError:
 for d in sess_dirs:
     try:
         if d.is_dir() and d.name not in dirs and now - d.stat().st_mtime > 7 * 86400 and d.name != "launcher-ledger":
-            stale.append(d.name)
+            stale.append(clean(d.name))
     except OSError:
         continue
 
