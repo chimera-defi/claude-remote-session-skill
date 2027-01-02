@@ -102,5 +102,20 @@ d=$(printf '%s' msg-held2 | cksum | cut -d' ' -f1)
 printf 'h2\theld\t0\t-\t%s\n' "$d" >>"$CRSS_STATE/.k1.sent"
 out=$(CLAUDE_CODE_SESSION_ID=x CRSS_MAILBOX_OWNERS=$T/owners-k1.json "$C" send k1 --key h2 --now msg-held2 2>&1); rc=$?
 check "--now: a held routine key is pasted now too" [ "$rc/$out/$(got msg-held2)" = 0/delivered/1 ]
+idle k1; "$C" send k1 same-text >/dev/null; idle k1
+held=$(CLAUDE_CODE_SESSION_ID=x CRSS_MAILBOX_OWNERS=$T/owners-k1.json "$C" send k1 --key h5 same-text 2>&1)
+out=$(CLAUDE_CODE_SESSION_ID=x CRSS_MAILBOX_OWNERS=$T/owners-k1.json "$C" send k1 --key h5 --now same-text 2>&1); rc=$?
+check "--now: a held key whose text was already in the transcript is still pasted" [ "$held/$rc/$out/$(got same-text)" = "UNVERIFIED: held/0/delivered/2" ]
+idle k1; "$C" send k1 msg-repeat >/dev/null; idle k1
+d=$(printf '%s' msg-repeat | cksum | cut -d' ' -f1)
+printf 'h4\theld\t0\t-\t%s\n' "$d" >>"$CRSS_STATE/.k1.sent"
+out=$("$C" send k1 --key h4 --now msg-repeat); rc=$?
+check "--now: a held key is pasted even if the same text was sent before" [ "$rc/$out/$(got msg-repeat)" = 0/delivered/2 ]
+idle k1
+printf '{"mailboxes":[]}\n' >"$T/owners-k1.json"
+d=$(printf '%s' msg-held3 | cksum | cut -d' ' -f1)
+printf 'h3\theld\t0\t-\t%s\n' "$d" >>"$CRSS_STATE/.k1.sent"
+out=$(CLAUDE_CODE_SESSION_ID=x CRSS_MAILBOX_OWNERS=$T/owners-k1.json "$C" send k1 --key h3 msg-held3 2>&1); rc=$?
+check "a held key the watcher cannot carry is pasted, not stuck held" [ "$rc/$out/$(got msg-held3)" = 0/delivered/1 ]
 idle k1; "$C" reap k1 >/dev/null 2>&1; check "reap removes the key record" [ ! -e "$CRSS_STATE/.k1.sent" ]
 exit $F
