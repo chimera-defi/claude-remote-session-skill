@@ -55,9 +55,11 @@ out=$(s a1 no-template); idle a1; check "no unregistered template, so nothing is
 mv "$reg.on" "$reg"; rm -f "$T/cursors.json"
 
 : >"$BUSLOG"
-out=$(s a1 --key k1 keyed); out2=$(s a1 --key k1 keyed); out3=$(s a1 --key k1 --now keyed)
-check "a key retried while held leaves one row and no paste" [ "$out|$out2|$out3|$(rows post)/$(rows ack)/$(got keyed)" = "held: goes with the next wake|held: goes with the next wake|held: goes with the next wake|1/0/0" ]
-out=$(s a1 --key k1 other-body); rc=$?; check "a held key with a new body is refused" [ "$rc/$(rows post)" = 2/1 ]
+out=$(s a1 --key k1 keyed); out2=$(s a1 --key k1 keyed)
+check "a key retried while held leaves one row and no paste" [ "$out|$out2|$(rows post)/$(rows ack)/$(got keyed)" = "held: goes with the next wake|held: goes with the next wake|1/0/0" ]
+out=$(s a1 --key k1 other-body 2>&1); rc=$?; check "a held key with a new body is refused" [ "$rc/$(rows post)" = 2/1 ]
+out=$(s a1 --key k1 --now keyed); rc=$?
+check "--now: a held key pastes now instead of holding it again" [ "$rc/${out##*$'\n'}/$(rows post)/$(rows ack)/$(got keyed)" = "0/delivered/2/1/1" ]
 
 : >"$BUSLOG"
 out=$(CRSS_NO_BUS_MIRROR=1 "$C" send a1 notice 2>&1); rc=$?

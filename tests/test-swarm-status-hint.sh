@@ -59,6 +59,12 @@ h2=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).
 mkdir -p "$T/loose/crss/swarm-status-hint"; chmod 755 "$T/loose/crss/swarm-status-hint"
 run loose "$(hintjson SL 'grep STATUS.tsv x')" hint "$T/loose"
 [ "$(stat -c %a "$T/loose/crss/swarm-status-hint")" = 700 ] || { echo "FAIL loose dir not tightened"; fail=1; }
+# a marker file left permissive by an old version is tightened
+mkdir -p "$T/old/crss/swarm-status-hint"; chmod 755 "$T/old/crss/swarm-status-hint"
+ho=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' SO)
+printf '1\n' > "$T/old/crss/swarm-status-hint/$ho"; chmod 644 "$T/old/crss/swarm-status-hint/$ho"
+run oldmarker "$(hintjson SO 'grep STATUS.tsv x')" none "$T/old"
+[ "$(stat -c %a "$T/old/crss/swarm-status-hint/$ho")" = 600 ] || { echo "FAIL old marker not tightened"; fail=1; }
 # a symlinked marker dir is not followed
 mkdir -p "$T/link/crss" "$T/link-target"; ln -s "$T/link-target" "$T/link/crss/swarm-status-hint"
 run linked "$(hintjson SM 'grep STATUS.tsv x')" hint "$T/link"

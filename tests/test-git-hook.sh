@@ -59,6 +59,13 @@ git commit -q --allow-empty -m four -m "Claude-Session: $url"
 git config crss.hooksPath "$H"
 git commit -q --allow-empty -m five || fail "hooks path pointing back at itself"
 
+# a symlinked message file is left alone, not rewritten through the link
+printf 'keep\nClaude-Session: %s\n' "$url" >"$TMP/victim"
+cp "$TMP/victim" "$TMP/victim.expected"
+ln -s "$TMP/victim" "$TMP/linkmsg"
+python3 -I "$H/strip-session-links.py" "$TMP/linkmsg"
+cmp -s "$TMP/victim" "$TMP/victim.expected" || fail "stripper rewrote a symlink target"
+
 # the stripper failing never blocks a commit
 git config --unset crss.hooksPath
 rm "$H/strip-session-links.py"

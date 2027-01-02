@@ -50,6 +50,10 @@ out=$(END_TURN_ROWS='echo "$END_TURN_SESSION-9 x"' run x); has session-env "me-9
 out=$(ACTIVE=true END_TURN_ROWS='echo 99 x' run x); quiet refire
 printf '{"END_TURN_ROWS":"echo 55 from-config"}' >"$T/cfg.json"
 out=$(END_TURN_CONFIG="$T/cfg.json" run x); has config-file "from-config"
+# a planted symlink at the rows state file is neither read nor appended through
+printf 'ORIGINAL\n' >"$T/victim"; mkdir -p "$T/symstate"; ln -s "$T/victim" "$T/symstate/rows-S1"
+out=$(END_TURN_STATE="$T/symstate" END_TURN_ROWS='echo 77 planted' run x); quiet symlink-rows-state
+[ "$(cat "$T/victim")" = ORIGINAL ] && [ -L "$T/symstate/rows-S1" ] || { echo "FAIL symlink rows state followed"; fail=1; }
 block='echo "{\"decision\":\"block\",\"reason\":\"LINTED u=$END_TURN_UNCHANGED\"}"'
 out=$(END_TURN_LINT="$block" run "All good."); has lint-unchanged "LINTED u=1"; hasnt no-footer "paste-ready"; hasnt no-ask "numbered reply"
 out=$(END_TURN_LINT="$block" run "Merge it?"); has asked-is-changed 'LINTED u=;'; has options "numbered reply options"
@@ -75,6 +79,7 @@ out=$(run "1. Fixed the cap\n2. Tested it\nWhich branch do you want?"); has work
 for m in 'Let me know whether that fixes it.' 'The 5% cap was your call and it is applied.' 'Merged and tested. Make sense?' 'I answered the question you left open: why did CI fail?' 'Docs: https://x.y/search?'; do
   out=$(run "$m"); quiet "needs-nothing: $m"; done
 out=$(run "Let me know whether to merge it."); has whether-to "numbered reply options"
+for m in 'Should I merge?\n- cleaned up: none' 'Should I merge?\n**kept running:** server'; do out=$(run "$m"); has "footer-options: $m" "numbered reply options"; done
 # fences are stripped before the tail is cut
 F='```'; long=$(printf 'x%.0s' {1..1600})
 out=$(run "$F\n$long\n$F\nShould I merge?\n$F\nlog\n$F\nShould I merge?"); has long-fence "numbered reply options"

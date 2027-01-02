@@ -30,6 +30,11 @@ def contained_read(path, errors="strict", binary=False):
     return read_regular(path, errors=errors, binary=binary)
 
 
+def in_root(p, r):
+    """True when p is r or inside it; "/" is a root of everything."""
+    return p == r or p.startswith("/" if r == "/" else r + os.sep)
+
+
 def ledger_read(path, errors="strict", binary=False):
     """read_regular of a file the ledger itself names: the ledger root is allowed wherever it is."""
     try:
@@ -37,7 +42,7 @@ def ledger_read(path, errors="strict", binary=False):
     except OSError:
         raise OSError(f"{path} is outside the ledgers this session may read")
     roots = core_roots() + [os.path.realpath(LEDGER)]
-    if not any(rp == r or rp.startswith(r + os.sep) for r in roots if r):
+    if not any(in_root(rp, r) for r in roots if r):
         raise OSError(f"{path} is outside the ledgers this session may read")
     return read_regular(path, errors=errors, binary=binary)
 
@@ -660,9 +665,9 @@ def env_readable(p):
     except OSError:
         return False
     roots = core_roots()
-    if any(led == r or led.startswith(r + os.sep) for r in roots if r):
+    if any(in_root(led, r) for r in roots if r):
         roots.append(led)
-    return any(rp == r or rp.startswith(r + os.sep) for r in roots if r)
+    return any(in_root(rp, r) for r in roots if r)
 
 
 def cmd_handoff(args):

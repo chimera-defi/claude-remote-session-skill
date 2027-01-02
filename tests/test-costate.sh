@@ -111,5 +111,48 @@ grep -q 'seq' <<<"$out" && fail "empty env still lists default mailboxes: $out"
 has "empty env asks unknown" 'asks: ?'
 has "empty env ready unknown" 'ready: ? READY branches'
 
+# board backend: bus.json selects board_data_dir/board.db; copy rows are not unacked
+mkdir -p "$T/board" "$T/home/.config/agent-host"
+python3 - "$T/board/board.db" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.executescript("""
+CREATE TABLE coordination_messages(message_id TEXT, sequence INTEGER, sender TEXT,
+    recipient TEXT, created_at TEXT, kind TEXT, summary TEXT, class TEXT NOT NULL DEFAULT 'mail');
+CREATE TABLE coordination_acks(message_id TEXT, recipient TEXT, note TEXT);
+CREATE TABLE coordination_unacked(recipient TEXT, sequence INTEGER, message_id TEXT);
+INSERT INTO coordination_messages VALUES
+ ('m1',1,'x','box-a','t','report','one','mail'),
+ ('m2',2,'x','box-a','t','report','two','mail'),
+ ('m3',3,'x','box-a','t','report','mirror','copy');
+INSERT INTO coordination_acks VALUES ('m2','box-a','read');
+INSERT INTO coordination_unacked VALUES ('box-a',1,'m1');
+""")
+con.commit()
+PY
+cat > "$T/home/.config/agent-host/bus.json" <<J
+{"backend":"board","board_data_dir":"$T/board"}
+J
+run env -u COORD_DB -u CRSS_AUDIT_BUS_DIR CRSS_HOME="$T/nohome" "$C" box-a
+[ "$rc" = 0 ] || fail "board exit $rc: $out"
+has "board unacked ignores copy" 'box-a seq 42 unacked 1'
+
+# explicit COORD_DB still wins over the board default
+cp "$T/board/board.db" "$T/board/alt.db"
+python3 - "$T/board/alt.db" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("INSERT INTO coordination_unacked VALUES ('box-a',4,'m4')")
+con.commit()
+PY
+run env -u CRSS_AUDIT_BUS_DIR COORD_DB="$T/board/alt.db" CRSS_HOME="$T/nohome" "$C" box-a
+has "explicit COORD_DB wins in board mode" 'box-a seq 42 unacked 2'
+
+# env AGENT_HOST_BOARD_DB wins over bus.json, and env backend=old overrides bus.json
+run env -u COORD_DB -u CRSS_AUDIT_BUS_DIR CRSS_HOME="$T/nohome" AGENT_HOST_BOARD_DB="$T/board/alt.db" "$C" box-a
+has "AGENT_HOST_BOARD_DB override" 'box-a seq 42 unacked 2'
+run env -u CRSS_AUDIT_BUS_DIR AGENT_HOST_BUS_BACKEND=old COORD_DB="$T/db.sqlite" CRSS_HOME="$T/nohome" "$C" box-a
+has "env old overrides bus.json board" 'box-a seq 42 unacked 1'
+
 [ "$F" = 0 ] && echo "PASS test-costate"
 exit "$F"

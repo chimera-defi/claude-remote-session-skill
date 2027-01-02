@@ -75,7 +75,7 @@ def main(argv):
         path = os.environ.get("CF2_NOW")
     if path is None:
         root = os.environ.get("CF2_ROOT") or os.path.join(os.path.expanduser("~"), "workspace", "claudefolio-2")
-        path = os.path.join(root, "NOW.md")
+        path = os.path.join(os.path.expanduser(root), "NOW.md")
         if not os.path.exists(path) and os.path.exists("NOW.md"):
             path = "NOW.md"
     path = os.path.expanduser(path)

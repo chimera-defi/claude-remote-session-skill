@@ -63,9 +63,36 @@ def settings():
     return {k: env[k] or v for k, v in zip(KEYS, found)} if len(found) == len(KEYS) else env
 
 
+def bus_config():
+    cfg = os.environ.get("AGENT_HOST_BUS_CONFIG") or f"{H}/.config/agent-host/bus.json"
+    try:
+        with open(cfg, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def bus_board():
+    value = os.environ.get("AGENT_HOST_BUS_BACKEND") or bus_config().get("backend") or "old"
+    return str(value).strip().lower() == "board"
+
+
+def board_db():
+    cfg = bus_config()
+    value = os.environ.get("AGENT_HOST_BOARD_DB") or cfg.get("board_db")
+    if value:
+        return Path(str(value)).expanduser()
+    data_dir = (os.environ.get("AGENT_HOST_BOARD_DATA_DIR") or cfg.get("board_data_dir")
+                or f"{H}/agent-host-chat-control/state/board")
+    return Path(str(data_dir)).expanduser() / "board.db"
+
+
 CONF = settings()
 BUS = CONF["CRSS_AUDIT_BUS_DIR"]
-DB = Path(CONF["COORD_DB"] or (f"{BUS}/state/state.sqlite" if BUS else CRSS_HOME / "state.sqlite"))
+BOARD = bus_board()
+DB = Path(CONF["COORD_DB"]) if CONF["COORD_DB"] else (board_db() if BOARD else
+      Path(f"{BUS}/state/state.sqlite" if BUS else CRSS_HOME / "state.sqlite"))
 LEDGER = Path(CONF["LAUNCHER_LEDGER"] or f"{H}/.sessions/launcher-ledger")
 STATE_ROOT = Path(CONF["COSTATE_STATE_ROOT"] or f"{H}/.sessions")
 LAND_READY = Path(CONF["COSTATE_LAND_READY"] or LEDGER / "swarm/LAND_READY.tsv")
@@ -90,12 +117,11 @@ def unacked(name):
     except sqlite3.Error:
         return None
     try:
-        return con.execute(
-            "select count(*) from coordination_messages m "
-            "left join coordination_acks a on a.message_id=m.message_id and a.recipient=m.recipient "
-            "where m.recipient=? and a.message_id is null",
-            (name,),
-        ).fetchone()[0]
+        query = ("select count(*) from coordination_unacked where recipient=?" if BOARD else
+                 "select count(*) from coordination_messages m "
+                 "left join coordination_acks a on a.message_id=m.message_id and a.recipient=m.recipient "
+                 "where m.recipient=? and a.message_id is null")
+        return con.execute(query, (name,)).fetchone()[0]
     except sqlite3.Error:
         return None
     finally:

@@ -139,6 +139,14 @@ lines "cf2 CF2_ROOT" 1
 run env CF2_NOW="$T/NOW.md" "$CF2" now --claims --limit 1
 [ "$rc" = 0 ] || fail "cf2 CF2_NOW exit $rc"
 lines "cf2 CF2_NOW" 1
+mkdir -p "$T/fakehome/cf2root" "$T/cwd"
+printf -- '- **From tilde root.** tilde claim\n' >"$T/fakehome/cf2root/NOW.md"
+printf -- '- **From cwd.** cwd claim\n' >"$T/cwd/NOW.md"
+tilde='~'
+out=$(cd "$T/cwd" && HOME="$T/fakehome" CF2_ROOT="$tilde/cf2root" "$CF2" now --claims 2>&1); rc=$?
+[ "$rc" = 0 ] || fail "cf2 tilde CF2_ROOT exit $rc: $out"
+has "cf2 tilde CF2_ROOT" 'tilde claim'
+lacks "cf2 tilde CF2_ROOT cwd" 'cwd claim'
 run "$CF2" now --file "$T/NOW.md"
 [ "$rc" = 2 ] || fail "cf2 no --claims exit $rc"
 run "$CF2" now --claims --limit x --file "$T/NOW.md"
