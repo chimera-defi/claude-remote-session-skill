@@ -1184,16 +1184,18 @@ def recover_pending(db, out):
         return
     to_ledger = ("source_path:ASKS.md" in meta
                  and out.resolve() == Path(meta["source_path:ASKS.md"]).parent.resolve())
+    expected = {name: (Path(meta[f"source_path:{name}"])
+                       if to_ledger and f"source_path:{name}" in meta else out / name)
+                for name in FILES}
     restore, unknown = [], []
     for item in reversed(payload.get("files", [])):
         target = Path(item["path"])
         old = base64.b64decode(item["old"]) if item.get("old") is not None else None
         new = base64.b64decode(item["new"]) if item.get("new") is not None else None
-        if target.name not in FILES:
-            raise SystemExit(f"asks.py: {target} is not a source file; refused")
-        expected = (Path(meta[f"source_path:{target.name}"])
-                    if to_ledger and f"source_path:{target.name}" in meta else out / target.name)
-        if target.resolve() != expected.resolve():
+        name = next((n for n, p in expected.items() if target.resolve() == p.resolve()), None)
+        if name is None:
+            if target.name not in FILES:
+                raise SystemExit(f"asks.py: {target} is not a source file; refused")
             raise SystemExit(f"asks.py: {target} is outside the folders this run may write into; nothing written")
         if target.is_symlink():
             raise SystemExit(f"asks.py: {target} is a symlink; refused")
@@ -1206,13 +1208,13 @@ def recover_pending(db, out):
         if what == "restore":
             restore.append((target, old, current))
         elif what == "unknown":
-            unknown.append((target, old))
+            unknown.append((target, old, name))
     if unknown:  # change nothing, and stay stopped until the file is put right
-        for target, old in unknown:
-            write_whole(before_path(path, target), old or b"")
+        for target, old, name in unknown:
+            write_whole(before_path(path, Path(name)), old or b"")
         raise SystemExit("asks.py: an earlier render was cut off and "
-                         + "; ".join(f"{t} was changed after it: its bytes from before are in {before_path(path, t)}"
-                                     for t, _ in unknown)
+                         + "; ".join(f"{t} was changed after it: its bytes from before are in "
+                                     f"{before_path(path, Path(name))}" for t, _, name in unknown)
                          + ". Copy that file back, run this again, then add any newer rows at the end; or keep the "
                          "files as they are with build --force; nothing written")
     for target, old, current in restore:
