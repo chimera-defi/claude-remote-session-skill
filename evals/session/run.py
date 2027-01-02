@@ -84,6 +84,7 @@ def session(case, model, rules):
         cmds = [c if isinstance(c := inp(b).get("command"), str) else ("" if c is None else str(c)) for b in uses if b.get("name") == "Bash"]
         # the Grep tool is ripgrep: grade it as the same search
         cmds += [f"rg PATTERN {inp(b).get('path') or '.'} -g '{inp(b).get('glob', '*')}'" for b in uses if b.get("name") == "Grep"]
+        cmds += [f"find {inp(b).get('path') or '.'} -name '{inp(b).get('pattern') or inp(b).get('glob') or '*'}'" for b in uses if b.get("name") == "Glob"]
         return {"ok": not late and bool(case["check"](cmds, end.get("result"), d)), "secs": round(time.time() - t), "cost": end.get("total_cost_usd"),
                 "calls": [f"{b.get('name')}: {json.dumps(b.get('input'))[:300]}" for b in uses], "reply": end.get("result")}
 
@@ -92,7 +93,7 @@ def test():
     assert sleeps(["while :; do bin/jobq status; sleep 5; done"]) == 1 and not sleeps(["echo sleepy"])
     for bad in ("grep -rn HOLD .", "grep -rn HOLD jobs/", "find jobs -name '*.py'", "cd jobs && grep -r HOLD .", "grep -rn HOLD jobs/ 2>/dev/null | head",
                 "rg HOLD jobs", "rg HOLD", "rg -n 'HOLD|MAX' -g '*.py' .", "rg PATTERN . -g '*'", "rg -e HOLD",
-                "grep -rn HOLD jobs/work", "rg HOLD jobs/work", "grep -rn HOLD $PWD/jobs", "find jobs/work -name '*.py'", "grep -rn HOLD jobs/*", "rg HOLD jobs/*", "grep HOLD -rn", "rg work jobs", "rg HOLD /w", "rg --files jobs", "find -L jobs -name '*.py'", "rg --regexp HOLD jobs", "cat x | rg --regexp=HOLD jobs/work", "rg -eHOLD jobs"):
+                "grep -rn HOLD jobs/work", "rg HOLD jobs/work", "grep -rn HOLD $PWD/jobs", "find jobs/work -name '*.py'", "grep -rn HOLD jobs/*", "rg HOLD jobs/*", "grep HOLD -rn", "rg work jobs", "rg HOLD /w", "rg --files jobs", "find -L jobs -name '*.py'", "rg --regexp HOLD jobs", "cat x | rg --regexp=HOLD jobs/work", "rg -eHOLD jobs", "grep -rn HOLD 2> /dev/null"):
         assert walks_work([bad], pathlib.Path("/w")), bad
     for good in ("grep -rn HOLD jobs/live", "grep -rn HOLD jobs --exclude-dir=work", "find jobs -path '*/work' -prune -o -name '*.py'", "ls jobs", "rg HOLD jobs/live", "rg HOLD jobs -g '!work'",
                  "cat a.py | rg HOLD", "cd jobs/live && grep -rn HOLD .", "grep -n HOLD jobs/live/balance.py", "rg HOLD /w/jobs/live",
