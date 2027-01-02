@@ -357,7 +357,10 @@ submit_keyed() { # NAME FILE KEY TRANSCRIPT: one paste per KEY however often it 
   if [ "$st" = delivered ]; then return 5; fi
   last=$(awk -F'\t' '$2 == "held" { next } $2 == "delivered" { d[$1 ""] = 1; next } { k = $1 ""; delete d[k] } END { if (k != "" && !(k in d)) print k }' "$f" 2>/dev/null) || true # the last key pasted, unless it was seen delivered
   if [ -n "$st" ] && { [ "$st" = pasted ] || ! tm show-buffer -b "$b" >/dev/null 2>&1; }; then
-    if [ "$tf" = - ]; then tf=$4 sz=0; fi
+    if [ "$tf" = - ]; then
+      tf=$4
+      if [ "$st" = held ]; then [ -z "$tf" ] || sz=$(wc -c <"$tf" 2>/dev/null || echo 0); else sz=0; fi
+    fi
     if [ -n "$tf" ] && new_msg "$tf" "$sz" "$2"; then key_mark "$1" "$3" delivered 0 - "$(msg_digest "$2")"; return 5; fi
     if box_is "$1" "$(<"$2")" || { [ "$last" = "$3" ] && placeholder "$1"; }; then # killed before Enter
       key_mark "$1" "$3" pasted "$sz" "${tf:--}" || return 7
@@ -1116,7 +1119,7 @@ routine() { # NAME MESSAGE-FILE SESSION-ID [--file PATH]: true when the watcher 
 }
 
 hold() { # NAME MESSAGE-FILE [--file PATH]: caller holds paste_lock; 1 when no unacked row could be left
-  local s out helper=${SELF%/*}/bus-audit posted=0
+  local s out helper=${SELF%/*}/bus-audit posted=0 tf sz=0
   [ -z "${key:-}" ] || [[ $(key_row "$1" "$key") != *$'\theld\t'* ]] || return 0 # a retry leaves no second row
   if [ -z "${CRSS_NO_BUS_MIRROR:-}" ]; then
     command -v bus >/dev/null 2>&1 || return 1
@@ -1126,9 +1129,13 @@ hold() { # NAME MESSAGE-FILE [--file PATH]: caller holds paste_lock; 1 when no u
     [[ $out == *'left unread'* && $out != *'not acked'* ]] || return 1
     posted=1
   fi
-  if [ -n "${key:-}" ] && ! key_mark "$1" "$key" held 0 - "$(msg_digest "$2")"; then
-    [ "$posted" = 0 ] || return 3 # the row is already unread: do not paste it as well
-    return 1
+  if [ -n "${key:-}" ]; then
+    tf=$(transcript_of "$(jf "$(rec "$1")" sessionId)")
+    [ -z "$tf" ] || sz=$(wc -c <"$tf") || sz=0
+    key_mark "$1" "$key" held "$sz" "${tf:--}" "$(msg_digest "$2")" || {
+      [ "$posted" = 0 ] || return 3 # the row is already unread: do not paste it as well
+      return 1
+    }
   fi
 }
 
