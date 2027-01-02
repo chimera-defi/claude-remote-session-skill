@@ -112,4 +112,12 @@ mkfifo "$TMP/fifo"; ln -s "$TMP/fifo" "$TMP/bin/costate"
 if timeout 5 bash "$ROOT/scripts/install.sh" --check > /dev/null 2> "$TMP/fifo.err"; then fail "FIFO symlink target refused"; fi
 grep -q 'is not a regular file; refusing' "$TMP/fifo.err" && [[ -L $TMP/bin/costate ]] || fail "FIFO symlink target left alone"
 rm -f "$TMP/bin/costate" "$TMP/fifo"
+# a permissive umask must not make the commands dir or guard backups group/world-writable
+U="$TMP/umask"; mkdir -p "$U/claude/hooks/guards"
+git -C "$ROOT" show "$oldrev:hooks/guards/_hook.py" > "$U/claude/hooks/guards/_hook.py"
+(umask 000; CRSS_BIN_DIR="$U/bin" CRSS_UNIT_DIR="$U/units" CRSS_CLAUDE_DIR="$U/claude" CRSS_GITHOOKS_DIR="$U/githooks" CRSS_STATE="$U/state" \
+  bash "$ROOT/scripts/install.sh" --apply > /dev/null)
+[[ $(stat -c %a "$U/claude/commands") == 700 ]] || fail "commands dir follows permissive umask"
+bkdir=$(find "$U/state/guards-backup" -mindepth 1 -maxdepth 1 -type d | head -n1)
+[[ -n $bkdir && $(stat -c %a "$bkdir") == 700 ]] || fail "guard backup dir follows permissive umask"
 echo "ok install"

@@ -86,7 +86,7 @@ checked() {  # source target label repo-path...
   [[ -L $dst ]] || diff -u -- "$dst" "$f" || true
   differs=1
   if (( apply )); then
-    mkdir -p -- "$bk"; live_mode=$(stat -Lc %a -- "$dst" 2>/dev/null || true)
+    (umask 077; mkdir -p -- "$bk"); live_mode=$(stat -Lc %a -- "$dst" 2>/dev/null || true)
     if [[ -L $dst ]]; then live_mode=$(stat -c %a -- "$f"); fi
     install -m "$live_mode" -- "$f" "$dst.new.$$"
     # the backup is the live file itself where a hard link works, so an edit saved during this run is in it;
@@ -133,7 +133,7 @@ cmd_link() {  # .claude/commands/create-session.md symlink
     return
   fi
   printf 'LINK commands/create-session.md -> .claude/commands/create-session.md\n'; differs=1
-  (( apply )) && { mkdir -p -- "$CLAUDE_DIR/commands"; rm -f -- "$dst"; ln -sT -- "$src" "$dst"; }
+  (( apply )) && { (umask 077; mkdir -p -- "$CLAUDE_DIR/commands"); rm -f -- "$dst"; ln -sT -- "$src" "$dst"; }
   return 0
 }
 link() {  # name -> crss-compat
