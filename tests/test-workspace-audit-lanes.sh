@@ -391,8 +391,9 @@ mkdir -p "$sess5/$(printf 'old\033[2JBOOM')"; touch -d '9 days ago' "$sess5/$(pr
 printf '#!/bin/sh\necho '"'"'[]'"'"'\n' >"$T/bin/crss"; chmod +x "$T/bin/crss"
 out5="$T/out5.md"
 o5=$(CRSS_AUDIT_WORKSPACE="$ws5" CRSS_AUDIT_SESSIONS="$sess5" CRSS_AUDIT_PROC="$T/p5" CRSS_AUDIT_OUT="$out5" CRSS_AUDIT_SAMPLE_S=0 python3 "$S" --no-post 2>&1)
-if printf '%s' "$o5" | grep -q $'\033' || grep -q $'\033' "$out5"; then echo "FAIL control characters escaped into audit report"; fail=1; fi
-if printf '%s\n' "$o5" | grep -q '^FAKE'; then echo "FAIL newline in scratch folder injected a report line"; fail=1; fi
+if grep -q $'\033' <<<"$o5"; then echo "FAIL control characters escaped into audit stdout"; fail=1; fi
+if grep -q $'\033' "$out5"; then echo "FAIL control characters escaped into audit report"; fail=1; fi
+if grep -q '^FAKE' <<<"$o5"; then echo "FAIL newline in scratch folder injected a report line"; fail=1; fi
 grep -qF '| evil [31mRED |' "$out5" && grep -qF '| tmp FAKE |' "$out5" || { echo "FAIL sanitized repo/scratch name missing from report"; fail=1; }
 grep -qxF 'old [2JBOOM' "$out5" || { echo "FAIL stale session folder name not sanitized"; fail=1; }
 
