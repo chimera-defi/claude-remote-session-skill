@@ -246,7 +246,7 @@ sweep '55 minutes' 90000; check "sweep: its threshold is 80k tokens" [ "$(n0)" =
 sweep '55 minutes' 70000; check "sweep: 70k tokens is left alone" [ "$(n0)" = 0 ]
 setup '55 minutes' 90000; CRSS_PRECOMPACT_TOKENS=100000 "$C" compact-idle pc1 >/dev/null 2>&1; check "sweep: CRSS_PRECOMPACT_TOKENS alone still sets it" [ "$(n0)" = 0 ]
 setup '2 hours' 90000; "$C" send pc1 "mid size" >/dev/null 2>&1; check "send: 90k tokens is not compacted" [ "$(n0)" = 0 ]
-touch "$FAKE_LOG.slow"; sweep '55 minutes'; rm -f "$FAKE_LOG.slow"; check "sweep: a paste drawn 2 s late is still submitted" [ "$(n0)" = 1 ]
+touch "$FAKE_LOG.slow"; sweep '55 minutes'; rm -f "$FAKE_LOG.slow"; check "sweep: a paste drawn 2 s late is still submitted" wait_for 5 '[ "$(n0)" = 1 ]'
 boxed() { setup "$@"; tmux -L "$SOCK" send-keys -t =ah_pc1: -l /compact; wait_for 5 '[[ $(tmux -L "$SOCK" capture-pane -p -t =ah_pc1:) == *"/compact"* ]]'; }
 boxed '3 hours'; out=$("$C" compact-idle pc1 2>&1); check "sweep: a /compact left in the box is submitted, however long idle" wait_for 5 '[ "$(n0)" = 1 ]'
 check "sweep: it says it submitted it" grep -q '^pc1: submitted the /compact left in its input box$' <<<"$out"
