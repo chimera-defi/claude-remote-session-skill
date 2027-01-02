@@ -36,7 +36,7 @@ async function review() {
   const raw = atob(request.replaceAll("-", "+").replaceAll("_", "/"));
   const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
   const [expires, title, ...lines] = new TextDecoder("utf-8", {fatal:true}).decode(bytes).split("\n");
-  if (!/^\d+$/.test(expires) || !/^Claude Code · [a-f0-9]{32}$/.test(title)) return;
+  if (!/^\d{1,12}$/.test(expires) || !/^Claude Code · [a-f0-9]{32}$/.test(title)) return;
   const body = lines.slice(0,-1).join("\n");
   const {tool, session, cwd} = JSON.parse(body);
   const literal = s => JSON.stringify(s, null, 2).replace(/[\u007f-\uffff]/g, c =>
