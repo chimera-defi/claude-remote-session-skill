@@ -460,7 +460,7 @@ def proc_audit():
     lines = []
     for p in found:
         age = f"{p['age']/60:.0f}m" if p.get("hot") or p["age"] < 3600 else f"{p['age']/3600:.0f}h"
-        lines.append(f"proc: orphan {p['kind']} pid={p['pid']} age={age} cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={prog(p['argv'])}")
+        lines.append(f"proc: orphan {p['kind']} pid={p['pid']} age={age} cpu={p['cpu']:.1f}% owner={p['owner'] or '-'} cmd={clean(prog(p['argv']))}")
     reap = "--procs" in sys.argv and ("--reap" in sys.argv or os.environ.get("CRSS_AUDIT_REAP") == "1")
     if reap and not live_ok:
         lines.append("proc: skipped reap (crss ls failed or returned no sessions)")
@@ -483,7 +483,7 @@ def post_procs(found, pytest, pmax):
     for o, ps in by.items():
         key = hashlib.sha1(" ".join(sorted(f"{p['pid']}:{p['start']}" for p in ps)).encode()).hexdigest()[:12]
         bus_post(f"procs-{o or 'none'}-{key}", o or PTO,
-            "Orphan processes: " + "; ".join(f"{p['pid']} {p['kind']} {prog(p['argv'])}" for p in ps) + f". kill by PID after checking it is yours: kill {' '.join(p['pid'] for p in ps)}")
+            "Orphan processes: " + "; ".join(f"{p['pid']} {p['kind']} {clean(prog(p['argv']))}" for p in ps) + f". kill by PID after checking it is yours: kill {' '.join(p['pid'] for p in ps)}")
     if pytest > pmax:
         bus_post(f"procs-pytest-{time.strftime('%Y%m%d%H')}-{pytest}", PTO, f"{pytest} concurrent pytest runs (max {pmax})")
 
