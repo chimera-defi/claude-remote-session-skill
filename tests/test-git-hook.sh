@@ -30,6 +30,9 @@ git commit -q --allow-empty -m "three" -m "$url"
 git commit -q --allow-empty -m "unrelated https://example.com/docs/claude.ai/code/session_01ABCdef and https://notclaude.ai/code/session_01ABCdef"
 [[ $(msg) == "unrelated https://example.com/docs/claude.ai/code/session_01ABCdef and https://notclaude.ai/code/session_01ABCdef" ]] || fail "unrelated URL changed: $(msg)"
 
+git commit -q --allow-empty -m "$(printf 'dash\n-claude.ai/code/session_01ABCdef\nhttps://claude.ai/code/session_A/claude.ai/code/session_B')"
+[[ $(msg) == "dash" ]] || fail "attached-dash or adjacent links left: $(msg)"
+
 git commit -q --allow-empty -m "Claude-Session: $url" || fail "a message that is only a link blocked the commit"
 
 git checkout -q -b side; git commit -q --allow-empty -m side; git checkout -q main; git commit -q --allow-empty -m main2

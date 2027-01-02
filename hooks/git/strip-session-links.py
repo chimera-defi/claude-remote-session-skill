@@ -10,7 +10,7 @@ import stat
 import sys
 
 TRAILER = re.compile(rb"(?i)^claude-session:")
-LINK = re.compile(rb"(?i)(?<![\w./-])(?:(?:https?:)?//)?(?:www\.)?claude\.ai/code/session[\w/?=&%#-]*")
+LINK = re.compile(rb"(?i)(?<![\w./-])(-)?(?:(?:https?:)?//)?(?:www\.)?claude\.ai/code/session[\w/?=&%#.:-]*")
 
 
 def strip(message):
