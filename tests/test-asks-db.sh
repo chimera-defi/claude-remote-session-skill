@@ -1216,6 +1216,30 @@ run note 1 "other-name note" --db "$RN/db"; chk "note with other-name repeats" 0
 grep -qF '| 1 | other-name edited rule |' "$RN/led/other.md" || { echo "FAIL other-name repeats edit not in its source"; fail=1; }
 run render --db "$RN/db" --out "$RN/led"; chk "render to ledger with other-name repeats" 0 "render"
 [ ! -e "$RN/led/operator-repeats.md" ] || { echo "FAIL other-name repeats also written under default name"; fail=1; }
+# A killed render of an other-name repeats file recovers on the next run.
+RN2=$T/rn2; rm -rf "$RN2"; mkdir -p "$RN2/led"
+cp "$L/ASKS.md" "$L/OPERATOR_TODO.md" "$RN/led/other.md" "$RN2/led/"
+run build --ledger "$RN2/led" --db "$RN2/db" --repeats "$RN2/led/other.md"
+editrep "$RN2/db" "recovered edit"
+ASKS_OPEN_BIN=$STUB python3 - "$A" "$RN2/db" "$RN2/led" >/dev/null 2>&1 <<'PY'
+import importlib.util, os, signal, sqlite3, sys
+script, db, out = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("asks_rn_kill", script)
+asks = importlib.util.module_from_spec(spec); spec.loader.exec_module(asks)
+real_connect = sqlite3.connect
+class Con(sqlite3.Connection):
+    def execute(self, sql, *a):
+        if sql == "COMMIT":
+            os.kill(os.getpid(), signal.SIGKILL)
+        return super().execute(sql, *a)
+sqlite3.connect = lambda *a, **k: real_connect(*a, factory=Con, **k)
+sys.argv = [script, "render", "--db", db, "--out", out]
+asks.main()
+PY
+[ -f "$RN2/db-render-pending.json" ] || { echo "FAIL other-name kill left no pending marker"; fail=1; }
+run render --db "$RN2/db" --out "$RN2/led"; chk "recover other-name repeats render" 0 "undid an unfinished render"
+grep -qF '| 1 | recovered edit |' "$RN2/led/other.md" || { echo "FAIL other-name repeats edit lost after recovery"; fail=1; }
+eq "other-name recovery leaves no pending files" "$(find "$RN2" -name 'db-render-pending*' | wc -l)" 0
 
 # A direct md editor writing between the checks and the write is never clobbered.
 editor_race() { # what the editor does to ASKS.md between checks and write: refuse, keep its bytes
