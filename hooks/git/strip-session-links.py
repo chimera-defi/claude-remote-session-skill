@@ -7,10 +7,27 @@ and so does a message that would end up empty (git would abort the commit).
 import os
 import re
 import stat
+import subprocess
 import sys
 
 TRAILER = re.compile(rb"(?i)^claude-session:")
 LINK = re.compile(rb"(?i)(?<![\w./-])(-)?(?:(?:https?:)?//)?(?:www\.)?claude\.ai/code/session[\w/?=&%#.:-]*")
+
+
+def comment_prefix():
+    for key in ("core.commentString", "core.commentChar"):
+        try:
+            out = subprocess.run(
+                ["git", "config", "--get", key],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            ).stdout.rstrip(b"\n")
+        except Exception:
+            continue
+        if out and out != b"auto":
+            return out
+    return b"#"
 
 
 def strip(message):
@@ -32,7 +49,10 @@ def main(path):
             return
         old = handle.read()
         new = strip(old)
-        if new == old or not any(l.strip() and not l.startswith(b"#") for l in new.splitlines()):
+        if new == old:
+            return
+        prefix = comment_prefix()
+        if not any(l.strip() and not l.startswith(prefix) for l in new.splitlines()):
             return
         handle.seek(0)
         handle.write(new)

@@ -62,6 +62,16 @@ git commit -q --allow-empty -m four -m "Claude-Session: $url"
 git config crss.hooksPath "$H"
 git commit -q --allow-empty -m five || fail "hooks path pointing back at itself"
 
+# a trailer-only message with a host comment character other than # is still comment-only
+git config core.commentChar ';'
+cat >"$TMP/ed" <<'EOF'
+#!/bin/sh
+printf '%s\n' '; Please enter the commit message for your changes.' 'Claude-Session: https://claude.ai/code/session_01ABCdef' >"$1"
+EOF
+chmod +x "$TMP/ed"
+GIT_EDITOR="$TMP/ed" git commit -q --allow-empty || fail "custom commentChar aborted the commit"
+git config --unset core.commentChar
+
 # a symlinked message file is left alone, not rewritten through the link
 printf 'keep\nClaude-Session: %s\n' "$url" >"$TMP/victim"
 cp "$TMP/victim" "$TMP/victim.expected"
