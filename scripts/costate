@@ -112,7 +112,7 @@ def unacked(name):
     except OSError:
         return None
     try:
-        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=2)
+        con = sqlite3.connect(Path(DB).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
     except sqlite3.Error:
         return None
     try:
